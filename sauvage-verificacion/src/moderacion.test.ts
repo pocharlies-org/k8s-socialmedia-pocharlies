@@ -80,6 +80,8 @@ interface OpcionesApi {
   dmFalla?: string[];
   /** El ban a estos miembros les responde no-200 (falla la expulsión). */
   banFalla?: string[];
+  /** El ban a estos miembros falla con este mensaje concreto (p. ej. USER_ADMIN_INVALID). */
+  banError?: Record<string, string>;
 }
 
 function fakeApi(o: OpcionesApi) {
@@ -104,6 +106,7 @@ function fakeApi(o: OpcionesApi) {
     async ban(userId) {
       ops.push(`ban:${userId}`);
       if (o.banFalla?.includes(userId)) throw new Error(`ban fallo status=503 ID=${userId}`);
+      if (o.banError?.[userId]) throw new Error(o.banError[userId]);
     },
     async unban(userId) {
       ops.push(`unban:${userId}`);
@@ -590,6 +593,42 @@ test('C1 (INFRA-1561): el fallo al expulsar a un miembro no deja sin acción a l
   );
   // La guía no se reenvía al pendiente (una guía por usuario mientras no cumpla).
   assert.equal(acciones.filter(a => a.user_id === '6468280801' && a.action === 'dm').length, 1);
+});
+
+test('un admin (USER_ADMIN_INVALID) y la cuenta del bot (PARTICIPANT_ID_INVALID) se registran como no expulsables y no cuentan como fallo', async () => {
+  const { db, acciones } = fakeDb({
+    veredictos: [
+      ['6468280801', 'sin_cara'],
+      ['8425738595', 'sin_cara'],
+      ['721652387', 'sin_cara'],
+    ],
+    reloj: relojFijo('2026-11-29T22:50:00.000Z', 150),
+  });
+  const { api } = fakeApi({
+    enGrupo: ['6468280801', '8425738595', '721652387'],
+    banError: {
+      '6468280801': 'ban fallo status=500 {"error":"Error: Telegram API error 400: USER_ADMIN_INVALID"}',
+      '8425738595': 'ban fallo status=500 {"error":"Error: Telegram API error 400: PARTICIPANT_ID_INVALID"}',
+    },
+  });
+  // La pasada completa sin fallo: los dos no expulsables quedan registrados y
+  // el resto recibe su ciclo normal (medido el 29-11: abortaban el ciclo entero).
+  const { r: res } = await correr(cfg, db, api);
+  assert.equal(res.fallos, 0);
+  assert.equal(res.omitidos, 2);
+  assert.equal(res.ban, 1);
+  assert.ok(
+    acciones.some(a => a.user_id === '6468280801' && a.action === 'omitido' && a.motivo === 'no_expulsable'),
+    'el admin queda registrado como no expulsable para el informe'
+  );
+  assert.ok(
+    !acciones.some(a => a.user_id === '6468280801' && a.action === 'pendiente'),
+    'un no expulsable no deja pendiente: el ban no va a completarse nunca'
+  );
+  assert.deepEqual(
+    acciones.filter(a => a.user_id === '721652387').map(a => a.action),
+    ['dm', 'ban']
+  );
 });
 
 test('C2 (INFRA-1561): el pendiente se cierra en la pasada siguiente expulsando, sin repetir la guía', async () => {
