@@ -707,6 +707,8 @@ spec:
           value: postgresql://$(DB_USER):$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp
         - name: CONNECTOR_BASE_URL
           value: http://telegram-connector.whatsapp-mcp.svc.cluster.local:3002
+        - name: STT_TURBO_URL
+          value: http://stt-turbo.llm.svc.cluster.local:8000
         - name: S3_ENDPOINT
           value: https://s3.sbg.io.cloud.ovh.net
         - name: S3_BUCKET
@@ -894,6 +896,8 @@ spec:
           value: professional
         - name: CONNECTOR_BASE_URL
           value: http://telegram-connector-professional.whatsapp-mcp.svc.cluster.local:3002
+        - name: STT_TURBO_URL
+          value: http://stt-turbo.llm.svc.cluster.local:8000
         - name: S3_ENDPOINT
           value: https://s3.sbg.io.cloud.ovh.net
         - name: S3_BUCKET
