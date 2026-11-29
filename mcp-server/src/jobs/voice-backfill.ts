@@ -94,7 +94,7 @@ async function main(): Promise<void> {
   // 3. Consume the queue (unless this run was just for reporting).
   if (!DRY_RUN && RUN_AFTER_MARK) {
     const minio = new MinIOClient(
-      process.env.MINIO_ENDPOINT || 'whatsapp-mcp-minio.whatsapp-mcp.svc.cluster.local',
+      process.env.MINIO_ENDPOINT || '',
       process.env.MINIO_ACCESS_KEY || process.env.AWS_ACCESS_KEY_ID || '',
       process.env.MINIO_SECRET_KEY || process.env.AWS_SECRET_ACCESS_KEY || '',
       process.env.MINIO_BUCKET || 'socialmedia-media',

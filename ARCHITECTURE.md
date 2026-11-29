@@ -1,7 +1,7 @@
 # ARCHITECTURE.md — k8s-socialmedia-pocharlies
 
 > `mcp-socialmedia` (el repo GitHub histórico se llama `whatsappmcp`): conectores de WhatsApp, Telegram e Instagram, servidor MCP y
-> manifiestos. Guarda mensajes en Postgres+pgvector, caché Redis, ficheros MinIO, eventos NATS. **Monorepo código + k8s.**
+> manifiestos. Guarda mensajes en Postgres+pgvector, caché Redis, ficheros en OVH Object Storage (S3), eventos NATS. **Monorepo código + k8s.**
 > Escrito por `architect` (SC-1426).
 
 ## 1. Clientes y versiones
@@ -27,7 +27,7 @@ Los clientes de producto (Hermes, Claude, Synapse) consumen el MCP vía AgentGat
 - **Frontera con Synapse (DGX-1982)** — este repo y `dgx-messages` son un producto que se instala sin la plataforma: la regla y
   la tabla «Dónde va cada cosa» viven en `dgx-messages/ARCHITECTURE.md` §«Frontera con Synapse» (fuente única; aquí no se copian).
   Un arreglo de las épicas DGX-1982/1983/1984 que mueva una pieza de aquí actualiza esa tabla en el mismo cambio.
-- **Depende de** — Postgres compartido + pgvector, Redis/Valkey, MinIO, NATS (`whatsapp-mcp-nats.whatsapp-mcp`), LiteLLM, Meta Graph/Cloud
+- **Depende de** — Postgres compartido + pgvector, Redis/Valkey, OVH Object Storage (`skirmshop-drive`, legacy `socialmedia-media`), NATS (`whatsapp-mcp-nats.whatsapp-mcp`), LiteLLM, Meta Graph/Cloud
   API, Baileys parcheado (`patches/@whiskeysockets__baileys@7.0.0-rc13.patch`), Harbor, 1Password/ExternalSecrets.
 - **Búsqueda semántica → Hindsight** (banco `personal`, ruta de máquina `/hindsight-personal` de AgentGateway con el principal
   `socialmedia-hindsight` de solo lectura; SC-4304 S8; SC-5827 retiró el Brain y Qdrant). Hacia el otro lado, Hindsight depende de
@@ -162,7 +162,7 @@ Total de casos Jest: **pendiente de medir**.
   429 si es mayor. La 8.ª falla contada (`MEDIA_RECOVERY_MAX_ATTEMPTS`, 8 por defecto) deja el mensaje `unavailable` y `pending_media` y los elegibles del
   atraso ya no lo eligen (siguen en `total_missing`); un 429 o un 503 del conector espera pero no cuenta. El recuperador corre cada `MEDIA_RECOVERY_INTERVAL_S` (60 s por defecto: sus dos consultas barren `messages` en `personal`, 0,3 a 0,8 s)
   y toma 5 mensajes por ciclo. Tiempo real e historia no cambian: solo el recuperador reintenta; comparten con él `db.media_transaction`
-  (`SELECT … FOR UPDATE` del mensaje, que se mantiene durante la descarga y la subida a MinIO: `idle_in_transaction_session_timeout` debe ser 0 o
+  (`SELECT … FOR UPDATE` del mensaje, que se mantiene durante la descarga y la subida a S3: `idle_in_transaction_session_timeout` debe ser 0 o
   mayor que `CONNECTOR_MEDIA_TIMEOUT`, 150 s). `attachments` de prod solo guarda la clave en `file_url` (no hay `storage_key`). El primer arranque lanza el
   atraso entero. El conector corta una descarga de medio a los 120 s y la foto de perfil a los 20 s (504), un `FLOOD_WAIT` sale como 429 y se conserva
   el `Proxy` de `telegramReadClient`: mtcute pasa `floodSleepThreshold: Infinity` explícito en sus descargas y `withParams()` deja ganar los parámetros explícitos.

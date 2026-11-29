@@ -4,8 +4,8 @@
 # can shrink toward a residential-only worker.
 #
 # STILL on ubuntu's residential IP (NOT moved):
-#  - whatsapp-connector{,-professional} + whatsapp-open-worker-professional: Baileys/WhatsApp
-#    Web — WhatsApp flags datacenter IPs. They also carry Longhorn RWO session/profile PVCs,
+#  - whatsapp-connector{,-professional}: Baileys/WhatsApp
+#    Web — WhatsApp flags datacenter IPs. They also carry Longhorn RWO session PVCs,
 #    and the Longhorn CSI DaemonSet does NOT tolerate dedicated=llm:NoSchedule → no CSI driver
 #    on the arm64 GPU nodes → those PVCs can't attach there. Moving these needs (a) a
 #    dedicated=llm toleration on the Longhorn CSI/engine DaemonSets and (b) a WIP-free arm64
@@ -25,8 +25,8 @@
 #
 # MOVED to node-pool=ks5-nvme (no IP-bound session): instagram-connector (Graph API tokens),
 # mcp-server, mcp-sse, brain-windows (INFRA-364; it replaces brain-ingest, whose CronJob was
-# retired with the per-message ingest), and the nats/minio backends. nats/minio carry RWO
-# Longhorn PVCs but use strategy: Recreate, so the cross-node move is safe. topology:null
+# retired with the per-message ingest), and the nats backend. nats carries an RWO
+# Longhorn PVC but uses strategy: Recreate, so the cross-node move is safe. topology:null
 # deletes the inherited topology=lan key; mcp-sse also drops its explicit hostname=ubuntu pin.
 ---
 apiVersion: apps/v1
@@ -40,23 +40,6 @@ spec:
       nodeSelector:
         topology: null
         node-pool: ks5-nvme
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: whatsapp-mcp-minio
-  namespace: whatsapp-mcp
-spec:
-  template:
-    spec:
-      nodeSelector:
-        topology: null
-        node-pool: ks5-nvme
-        # SC-2842 (23-10): el pin a ks5-cp-2 era provisional porque la imagen solo
-        # estaba cacheada en ese nodo y no se podía volver a tirar de docker.io.
-        # La imagen ya está espejada en Harbor (harbor.e-dani.com/homelab/minio,
-        # ver k8s/base/manifest.yaml), así que cualquier nodo del pool la pulla:
-        # cae el pin a hostname.
 ---
 apiVersion: apps/v1
 kind: Deployment

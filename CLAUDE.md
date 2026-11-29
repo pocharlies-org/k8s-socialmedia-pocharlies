@@ -2,7 +2,7 @@
 
 ## Qué es
 
-Servidor MCP multi-plataforma (WhatsApp + Telegram + Instagram) que expone tools a Claude/LLMs por SSE. Almacena mensajes en Postgres+pgvector, usa Redis (cache), MinIO (ficheros) y NATS (event bus). LLM vía LiteLLM.
+Servidor MCP multi-plataforma (WhatsApp + Telegram + Instagram) que expone tools a Claude/LLMs por SSE. Almacena mensajes en Postgres+pgvector, usa Redis (cache), S3 (ficheros: OVH Object Storage en prod, MinIO en el compose local) y NATS (event bus). LLM vía LiteLLM.
 
 ## Dónde corre
 

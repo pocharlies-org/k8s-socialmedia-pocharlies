@@ -45,38 +45,6 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: whatsapp-mcp-allow-dashboard-media
-  namespace: whatsapp-mcp
-spec:
-  podSelector:
-    matchLabels:
-      app: whatsapp-mcp-minio
-  ingress:
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: control-nexus
-          podSelector:
-            matchLabels:
-              app: dgx-dashboard-backend
-        # dgx-messages salio del dashboard a su propio namespace y sirve los
-        # adjuntos (stickers, notas de voz) de socialmedia-media: sin esta regla
-        # el default-deny le devuelve connection refused.
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: messages
-          podSelector:
-            matchLabels:
-              app: dgx-messages
-      ports:
-        - protocol: TCP
-          port: 9000
-  policyTypes:
-    - Ingress
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
   name: whatsapp-mcp-allow-traefik-http
   namespace: whatsapp-mcp
 spec:

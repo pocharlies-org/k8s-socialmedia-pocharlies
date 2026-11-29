@@ -58,8 +58,8 @@ spec:
               node --import tsx src/jobs/voice-transcribe-worker.ts
           env:
             - { name: DATABASE_URL, value: "postgresql://$(DB_USER):$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp" }
-            # MinIO: bucket nuevo (skirmshop-drive, prefijo socialmedia) +
-            # legacy (socialmedia-media en el minio del ns). Idéntico al
+            # OVH S3: bucket nuevo (skirmshop-drive, prefijo socialmedia) +
+            # legacy (socialmedia-media). Idéntico al
             # bloque del mcp-server; las refs `s3://…` y crudas se resuelven
             # con parseStorageRef en minio-client.ts.
             - { name: S3_ENDPOINT, value: "https://s3.sbg.io.cloud.ovh.net" }
