@@ -71,6 +71,32 @@ describe('InstagramIngestionService account isolation', () => {
   });
 });
 
+// DGX-1978: the connector publishes our own sends with direction OUTBOUND.
+describe('InstagramIngestionService outbound sends', () => {
+  it('stores an OUTBOUND dm without overwriting the thread name', async () => {
+    const { calls, service } = capture();
+    await service.handleEvent({
+      ...dm('skirmshop'),
+      direction: 'OUTBOUND',
+      senderId: '17841444094675941',
+      senderUsername: undefined,
+      conversationId: '17841400000000001-17841444094675941',
+      messageId: 'sent-m1',
+      text: 'gracias!',
+    });
+    const msg = insertInto(calls, 'messages');
+    expect(msg[8]).toBe('OUTBOUND');
+    expect(msg[2]).toBe('ig_skirmshop_17841444094675941');
+    expect(insertInto(calls, 'conversations')[1]).toBeNull(); // name kept by COALESCE
+  });
+
+  it('keeps inbound events INBOUND (direction absent in the payload)', async () => {
+    const { calls, service } = capture();
+    await service.handleEvent(dm('skirmshop'));
+    expect(insertInto(calls, 'messages')[8]).toBe('INBOUND');
+  });
+});
+
 // SKIRM-107: Instagram files its rows under `ig_<account>_…` keys and never goes
 // through accountKey, so the cross-account guard leaves this path as it was.
 describe('InstagramIngestionService and the cross-account guard', () => {

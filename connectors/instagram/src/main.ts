@@ -588,7 +588,22 @@ export async function createInstagramApp(opts: InstagramAppOptions): Promise<Exp
     if (!entry) return res.status(404).json({ error: `Account '${req.params.account}' not found` });
     try {
       const { recipient_id, message } = req.body;
-      res.json(await entry.api.sendMessage(recipient_id, message));
+      const result = await entry.api.sendMessage(recipient_id, message);
+      // Meta sends no webhook for our own DMs — publish the row ourselves so
+      // sends show up in /messages (DGX-1978). conversationId mirrors the
+      // webhook's `${sender}-${recipient}` so it lands in the same thread.
+      const ownId = entry.api.ownUserId();
+      publisher.publish(req.params.account, {
+        type: 'dm',
+        direction: 'OUTBOUND',
+        senderId: ownId,
+        conversationId: `${recipient_id}-${ownId}`,
+        messageId: result.message_id,
+        text: message,
+        timestamp: new Date().toISOString(),
+        raw: result,
+      });
+      res.json(result);
     } catch (error) {
       res.status(500).json({ error: String(error) });
     }

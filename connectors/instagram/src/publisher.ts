@@ -271,7 +271,8 @@ export class InstagramEventPublisher {
    * prefix; production always lands on the subjects consumers already read.
    */
   protected subjectFor(account: string, event: WebhookEvent): string {
-    return `instagram.${account}.${event.type}.received`;
+    const dir = event.direction === 'OUTBOUND' ? 'sent' : 'received';
+    return `instagram.${account}.${event.type}.${dir}`;
   }
 
   publish(account: string, event: WebhookEvent): void {
@@ -288,6 +289,7 @@ export class InstagramEventPublisher {
       text: event.text,
       mediaId: event.mediaId,
       timestamp: event.timestamp,
+      direction: event.direction ?? 'INBOUND',
     });
     const key = `ig:${account}:${event.type}:${event.messageId ?? stableHash({ s: event.senderId, c: event.conversationId, t: event.timestamp, x: event.text })}`;
 

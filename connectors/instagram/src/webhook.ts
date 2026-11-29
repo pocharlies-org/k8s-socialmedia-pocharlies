@@ -20,6 +20,8 @@ export interface WebhookEvent {
   text?: string;
   mediaId?: string;
   timestamp: string;
+  /** Absent = INBOUND (webhook). Set by the send route for our own DMs (DGX-1978). */
+  direction?: 'INBOUND' | 'OUTBOUND';
   raw: unknown;
 }
 

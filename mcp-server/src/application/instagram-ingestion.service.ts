@@ -23,6 +23,8 @@ export interface InstagramEvent {
   text?: string;
   mediaId?: string;
   timestamp: string;
+  /** Absent = INBOUND (webhook). OUTBOUND = our own send, published by the connector (DGX-1978). */
+  direction?: 'INBOUND' | 'OUTBOUND';
 }
 
 export class InstagramIngestionService {
@@ -53,9 +55,12 @@ export class InstagramIngestionService {
       let waMessageId: string;
       let content = event.text || '';
 
+      const outbound = event.direction === 'OUTBOUND';
       if (event.eventType === 'dm') {
         convId = `ig_${event.account}_thread_${event.conversationId || event.senderId}`;
-        convName = event.senderUsername || event.senderId;
+        // On our own send, senderId is US — naming the thread after ourselves
+        // would overwrite the peer's name (COALESCE keeps it when null).
+        convName = outbound ? null : event.senderUsername || event.senderId;
         convType = 'INDIVIDUAL';
         messageType = 'TEXT';
         waMessageId = event.messageId
@@ -146,7 +151,7 @@ export class InstagramIngestionService {
         `INSERT INTO messages (
            wa_message_id, conversation_id, sender_wa_id, wa_timestamp,
            direction, content, message_type, is_forwarded, platform, metadata, account
-         ) VALUES ($1, $2, $3, $4, 'INBOUND', $5, $6, false, 'instagram', $7, $8)
+         ) VALUES ($1, $2, $3, $4, $9, $5, $6, false, 'instagram', $7, $8)
          ON CONFLICT (wa_message_id) DO NOTHING`,
         [
           waMessageId,
@@ -157,6 +162,7 @@ export class InstagramIngestionService {
           messageType,
           JSON.stringify(metadata),
           account,
+          outbound ? 'OUTBOUND' : 'INBOUND',
         ]
       );
 
