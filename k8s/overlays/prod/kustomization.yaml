@@ -78,9 +78,11 @@ images:
   # que reescribe por nombre y aquí solo fija el tag). Digest comprobado en Harbor (crane digest).
   # DGX-1921 27-11: candidate-45956524062-1 -> v1.3.207 (Release Production run 46076242990):
   # telegram-sync mantiene telegram_bot_commands (migración 047) de los bots de cada chat.
+  # DGX-1966 29-11: v1.3.207 -> v1.3.211 (run 46310236381, deploy/prod@381ed41): modo servicio
+  # STT_TURBO_URL — el audio se transcribe en stt-turbo (whisper large-v3-turbo) y no con el `small` local.
   - name: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync
-    newTag: v1.3.207
-    digest: sha256:a05c4bb2e446b50cc2fd3794d88febdd1931b69c3e2a48a5830df971eb7b6c1c
+    newTag: v1.3.211
+    digest: sha256:21874b91539c73412a8137cc6383996cc7d918e0856f60eb513638dd6daaeff6
   # SC-1214 C4 re-pin: v1.3.55 (run 36075936408, deploy/prod@7d6c030 — after
   # ee71b15, the SC-1143/P1 merge) carries the IG pairing flow + credential
   # resolution (resolveCredential) + the oauth callback route, still dark:
