@@ -6,6 +6,7 @@ Servidor MCP multi-plataforma (WhatsApp + Telegram + Instagram) que expone tools
 
 ## Dónde corre
 
+- **Frontera con Synapse** (DGX-1982): qué va aquí y qué va a un plugin, en `dgx-messages/ARCHITECTURE.md` §«Frontera con Synapse».
 - **Producción actual: k8s namespace `whatsapp-mcp`** (sauvage / ubuntu node)
 - ArgoCD app: `socialmedia` → repo `pocharlies/k8s-socialmedia-pocharlies`, branch `deploy/prod`, path `k8s/overlays/prod`
 - Promoción: workflow_dispatch en `.github/workflows/release.yml` o tag push
