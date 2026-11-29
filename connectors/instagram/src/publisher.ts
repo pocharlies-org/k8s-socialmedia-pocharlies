@@ -1,6 +1,7 @@
 /**
  * Instagram Event Publisher — Multi-account.
  * NATS subjects include account name: instagram.{account}.{type}.received
+ * (webhook events) or instagram.{account}.{type}.sent (our own sends, DGX-1978).
  *
  * INFRA-290 (P3 of INFRA-112): events arriving while NATS is unreachable are no
  * longer discarded. They go into a bounded in-memory retainer (entry cap + age
