@@ -112,9 +112,13 @@ images:
   # 46107006329, deploy/prod@661a81d = #543: la fila del store con fbAccessToken sirve
   # Facebook Login primary, para que el MCP vea los hilos de la bandeja de business).
   # Digest en Harbor (crane digest).
+  # DGX-1978 29-11: instagram-661a81d -> v1.3.211 (Release Production run 46310236381,
+  # deploy/prod@381ed41 = #549: la ruta de envío publica el OUTBOUND en
+  # instagram.{cuenta}.dm.sent — Meta no manda webhook de lo propio — para que los
+  # envíos por MCP queden guardados en /messages). Digest en Harbor (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-instagram-connector
-    newTag: instagram-661a81db9f880718f2ec8b746a53484df08dcf57
-    digest: sha256:8f0be46d8375a0e08fd5ee0ab87ba818cabbc587d981b1c3d457c1348d8d3fe8
+    newTag: v1.3.211
+    digest: sha256:cc7d6040dfdb4437d9729aefdf5dddf780e181326abaa413b1f0d3aa0809d71f
   # fase 3: v1.3.64 (run 36568095620) trajo las migraciones 009/010 (#95/#108);
   # v1.3.65 (run 36603533264, deploy/prod@c8cce97) añade PR-3 #110 (social_delete_message
   # por POST /messages/delete); v1.3.66 (run 36612247560, deploy/prod@c36993e) añade la
@@ -250,9 +254,12 @@ images:
   # (telegram_bot_commands) que aplica el Job PreSync whatsapp-mcp-migrate.
   # DGX-1980 29-11: v1.3.207 -> v1.3.210 (run 46304518086, deploy/prod@d0a2615): lleva las migraciones
   # 048 (ya en el ledger) y 049 (triggers pg_notify de la consola) que aplica el Job PreSync whatsapp-mcp-migrate.
+  # DGX-1978 29-11: v1.3.210 -> v1.3.211 (run 46310236381, deploy/prod@381ed41, que contiene #549):
+  # la ingesta IG escribe direction OUTBOUND de los envíos publicados por el conector, sin pisar el
+  # nombre del hilo. Conserva las migraciones 048/049 de DGX-1980. Digest en Harbor (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.210
-    digest: sha256:88bba5186efa9176e8e7e7aa7c6457f9d85c159cb64d936c7b66a76b5cb51d2c
+    newTag: v1.3.211
+    digest: sha256:6101397053570e05b9f79f5a2dd3ea29b61aabb58823b5774112ec98bb2c7e19
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).
