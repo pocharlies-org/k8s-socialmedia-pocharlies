@@ -24,6 +24,9 @@ Los clientes de producto (Hermes, Claude, Synapse) consumen el MCP vía AgentGat
 
 ## 2. Dependencias, en ambos sentidos
 
+- **Frontera con Synapse (DGX-1982)** — este repo y `dgx-messages` son un producto que se instala sin la plataforma: la regla y
+  la tabla «Dónde va cada cosa» viven en `dgx-messages/ARCHITECTURE.md` §«Frontera con Synapse» (fuente única; aquí no se copian).
+  Un arreglo de las épicas DGX-1982/1983/1984 que mueva una pieza de aquí actualiza esa tabla en el mismo cambio.
 - **Depende de** — Postgres compartido + pgvector, Redis/Valkey, OVH Object Storage (`skirmshop-drive`, legacy `socialmedia-media`), NATS (`whatsapp-mcp-nats.whatsapp-mcp`), LiteLLM, Meta Graph/Cloud
   API, Baileys parcheado (`patches/@whiskeysockets__baileys@7.0.0-rc13.patch`), Harbor, 1Password/ExternalSecrets.
 - **Búsqueda semántica → Hindsight** (banco `personal`, ruta de máquina `/hindsight-personal` de AgentGateway con el principal

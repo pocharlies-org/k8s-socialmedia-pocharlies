@@ -262,7 +262,9 @@ spec:
     spec:
       containers:
         - name: telegram-sync
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync:candidate-45956524062-1@sha256:0024fa76206fc280906c175c4606532be67854c22e0c5fdb90c460177bb25f77
+          # DGX-1966 29-11 (run 46310236381, deploy/prod@381ed41): modo servicio — con STT_TURBO_URL
+          # el audio se transcribe en stt-turbo (whisper large-v3-turbo, GPU) en vez del `small` local.
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync:v1.3.211@sha256:21874b91539c73412a8137cc6383996cc7d918e0856f60eb513638dd6daaeff6
 ---
 apiVersion: apps/v1
 kind: Deployment
