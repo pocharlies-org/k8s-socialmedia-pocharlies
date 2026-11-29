@@ -280,6 +280,16 @@ export async function ejecutarModeracion(
       await registrarAccion(db, { userId, action: 'ban' });
       res.ban++;
     } catch (e) {
+      // Un admin del grupo (USER_ADMIN_INVALID) o la cuenta del propio bot
+      // (PARTICIPANT_ID_INVALID) no son expulsables por el bot: se registran
+      // para el informe y la pasada sigue sin contarlos como fallo. Si el admin
+      // deja de serlo, la pasada siguiente si lo expulsa.
+      if (/USER_ADMIN_INVALID|PARTICIPANT_ID_INVALID/.test(String(e))) {
+        console.log(`omitido ID=${userId} motivo=no_expulsable`);
+        await registrarAccion(db, { userId, action: 'omitido', motivo: 'no_expulsable' });
+        res.omitidos++;
+        continue;
+      }
       const linea = `fallo ID=${userId} ${String(e)}`;
       console.log(linea);
       fallos.push(linea);
