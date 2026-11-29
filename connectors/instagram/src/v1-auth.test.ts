@@ -120,7 +120,8 @@ test('C1: ruta de escritura — sin firma 401 y no llega al cliente de Instagram
 
   const ok = await send(app.base, signed(SEND));
   assert.equal(ok.status, 200);
-  assert.deepEqual(app.reached, ['sendMessage']);
+  // DGX-1978: tras el envío la ruta pide el id propio para publicar el OUTBOUND.
+  assert.deepEqual(app.reached, ['sendMessage', 'ownUserId']);
 });
 
 test('C1: /health, GET /webhook y /oauth/instagram/callback siguen sin la puerta', async t => {

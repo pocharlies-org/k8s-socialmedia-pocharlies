@@ -150,6 +150,11 @@ export class InstagramAPI {
     return this.config.instagramUserId || this.config.businessAccountId;
   }
 
+  /** Our own IG user id — used to key sent-message events (DGX-1978). */
+  ownUserId(): string {
+    return this.fbUserId();
+  }
+
   private async request<T>(
     endpoint: string,
     params: Record<string, string> = {},
