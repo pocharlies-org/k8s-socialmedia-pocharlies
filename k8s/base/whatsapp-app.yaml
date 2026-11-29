@@ -1,7 +1,7 @@
 # SC-2760: la app de WhatsApp del fork de Jordi (jibanez-staticduo/
 # k8s-socialmedia-pocharlies @ ef500ec, `apps/whatsapp` verbatim) desplegada
 # tal cual para probarla en https://whatsapp.e-dani.com. Lee la Postgres
-# `whatsappmcp` compartida, sirve media desde el MinIO de la casa y envía por
+# `whatsappmcp` compartida, sirve media desde OVH Object Storage y envía por
 # los conectores firmando con CONNECTOR_SHARED_SECRET (la misma clave que ya
 # usan; el gate de envío del conector sigue mandando). Login: OIDC propio
 # contra el realm `edani` (cliente `whatsapp-app`, sub permitido = Dani).
@@ -112,7 +112,7 @@ spec:
             - { name: MINIO_ENDPOINT, value: "https://s3.sbg.io.cloud.ovh.net" }
             - { name: MINIO_USE_SSL, value: "true" }
             - { name: MINIO_BUCKET, value: "socialmedia-media" }
-            # file_url absolutos → skirmshop-drive (54583 adjuntos); claves sueltas → MinIO legacy (15308)
+            # file_url absolutos → skirmshop-drive (54583 adjuntos); claves sueltas → bucket legacy socialmedia-media (15308)
             - { name: MEDIA_ALLOWED_BUCKETS, value: "skirmshop-drive,socialmedia-media" }
             - { name: S3_ENDPOINT, value: "https://s3.sbg.io.cloud.ovh.net" }
             - name: AWS_ACCESS_KEY_ID

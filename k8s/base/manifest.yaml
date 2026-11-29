@@ -15,7 +15,7 @@ imagePullSecrets:
 ---
 # WhatsApp MCP — multi-connector messaging platform
 # Connectors: whatsapp, instagram, telegram; MCP server + SSE bridge
-# Stateful: postgres (pgvector), shared Valkey, nats, minio
+# Stateful: postgres-shared (pgvector), shared Valkey, nats; media in OVH Object Storage
 # Images: harbor.e-dani.com/homelab/whatsappmcp-* — built by GitHub Actions (ubuntu-latest) → push to harbor.e-dani.com
 
 apiVersion: external-secrets.io/v1
@@ -67,17 +67,6 @@ spec:
   data:
     - secretKey: url
       remoteRef: { key: whatsapp-mcp-synapse-rabbitmq/url }
-
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: whatsapp-mcp-postgres-data
-  namespace: whatsapp-mcp
-spec:
-  accessModes: [ReadWriteOnce]
-  resources: { requests: { storage: 20Gi } }
-  storageClassName: longhorn
 
 # ── NATS ───────────────────────────────────────────────────────────────────────
 ---
@@ -132,90 +121,6 @@ spec:
   ports:
     - { name: client, port: 4222, targetPort: 4222 }
     - { name: monitor, port: 8222, targetPort: 8222 }
-
-# ── MinIO (media storage) ──────────────────────────────────────────────────────
-# Separate instance for WhatsApp media blobs (not the shared MinIO on sauvage backbone)
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: whatsapp-mcp-minio-data
-  namespace: whatsapp-mcp
-spec:
-  accessModes: [ReadWriteOnce]
-  resources: { requests: { storage: 50Gi } }
-  storageClassName: longhorn
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: whatsapp-mcp-minio
-  namespace: whatsapp-mcp
-spec:
-  replicas: 1
-  revisionHistoryLimit: 0
-  strategy: { type: Recreate }
-  selector: { matchLabels: { app: whatsapp-mcp-minio } }
-  template:
-    metadata: { labels: { app: whatsapp-mcp-minio } }
-    spec:
-      enableServiceLinks: false
-      nodeSelector: { topology: lan, kubernetes.io/arch: amd64 }
-      containers:
-        - name: minio
-          # SC-2842 (22-10): el pin a docker.io (minio/minio@sha256:14cea493…) quedó
-          # sin poder tirar: docker.io ya no sirve pull anónimo y MinIO pasó a
-          # distribución solo-fuente (no hay imágenes públicas tras la última release
-          # community, RELEASE.2025-04-22T22-12-26Z — ver .github/workflows/ci.yml,
-          # s3-tests). El PVC whatsapp-mcp-minio-data (los ~15.308 adjuntos legacy del
-          # bucket socialmedia-media) NO se toca: mismo PVC, servidor espejado en
-          # Harbor. RELEASE.2025-04-22 es la última imagen community publicada, así
-          # que es >= al release que escribió los datos (la regla de SC-2842); un
-          # servidor más nuevo lee el formato de los anteriores, y si no, MinIO se
-          # niega a arrancar sin corromper (guarda de formato). Digest comprobado con
-          # crane en Harbor (23-10).
-          image: harbor.e-dani.com/homelab/minio:RELEASE.2025-04-22T22-12-26Z@sha256:ac59a61ad2ae6ec82be02baedbf37916425877c3ac422caf9d237f629ca723d8
-          imagePullPolicy: IfNotPresent
-          args: [server, /data, --console-address, ":9001"]
-          ports:
-            - { name: api, containerPort: 9000 }
-            - { name: console, containerPort: 9001 }
-          env:
-            - name: MINIO_ROOT_USER
-              valueFrom: { secretKeyRef: { name: whatsapp-mcp-secrets, key: MINIO_ROOT_USER } }
-            - name: MINIO_ROOT_PASSWORD
-              valueFrom: { secretKeyRef: { name: whatsapp-mcp-secrets, key: MINIO_ROOT_PASSWORD } }
-          volumeMounts:
-            - { name: data, mountPath: /data }
-          resources:
-            requests: { cpu: 100m, memory: 256Mi }
-            limits:   { memory: 1Gi }
-          readinessProbe:
-            httpGet: { path: /minio/health/live, port: 9000 }
-            initialDelaySeconds: 10
-      volumes:
-        - name: data
-          persistentVolumeClaim: { claimName: whatsapp-mcp-minio-data }
----
-apiVersion: v1
-kind: Service
-metadata: { name: whatsapp-mcp-minio, namespace: whatsapp-mcp }
-spec:
-  selector: { app: whatsapp-mcp-minio }
-  ports:
-    - { name: api, port: 9000, targetPort: 9000 }
-    - { name: console, port: 9001, targetPort: 9001 }
-
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: whatsapp-open-worker-profile-professional
-  namespace: whatsapp-mcp
-spec:
-  accessModes: [ReadWriteOnce]
-  resources: { requests: { storage: 2Gi } }
-  storageClassName: longhorn
 
 # ── Per-account connectors (WhatsApp Baileys, Telegram connector + sync) ────
 # GENERATED from the account registry: see k8s/base/generated/connectors.yaml

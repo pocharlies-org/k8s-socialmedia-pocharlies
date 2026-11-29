@@ -351,7 +351,7 @@ export function buildVoiceDeps(logger?: VoiceDeps['logger']): { pool: Pool; deps
   }
   const pool = new Pool({ connectionString: DATABASE_URL, max: 5 });
   const minio = new MinIOClient(
-    process.env.MINIO_ENDPOINT || 'whatsapp-mcp-minio.whatsapp-mcp.svc.cluster.local',
+    process.env.MINIO_ENDPOINT || '',
     process.env.MINIO_ACCESS_KEY || process.env.AWS_ACCESS_KEY_ID || '',
     process.env.MINIO_SECRET_KEY || process.env.AWS_SECRET_ACCESS_KEY || '',
     process.env.MINIO_BUCKET || 'socialmedia-media',
