@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateHMACSignature } from '@mcp-socialmedia/shared';
-import { ConnectorClient, descargarFoto, listarParticipantes } from './connector-client';
+import { ConnectorClient, descargarFotos, listarParticipantes } from './connector-client';
 
 interface Llamada {
   url: string;
@@ -71,18 +71,29 @@ test('barrido: parsea participants y un no-200 es error ruidoso', async () => {
   await assert.rejects(() => listarParticipantes(malo, '-100'), /status=500/);
 });
 
-test('foto: 404 = sin_foto (dudoso), 504 = timeout (no_auditar), el resto error', async () => {
-  const foto = async (status: number, body: string) =>
-    descargarFoto(
+test('fotos (INFRA-1655): 200 con fotos = lista en orden; 404 = sin_foto (dudoso); 504 = timeout; el resto error', async () => {
+  const llamadas: Llamada[] = [];
+  const fotos = async (status: number, body: string, limite?: number) =>
+    descargarFotos(
       new ConnectorClient({
         baseUrl: 'http://c:3002/api/v1',
         sharedSecret: 's',
-        fetchImpl: fetchRegistra([], status, body),
+        fetchImpl: fetchRegistra(llamadas, status, body),
       }),
-      '7'
+      '7',
+      limite
     );
-  assert.deepEqual(await foto(200, '{"data":"QUJD","size":3,"contentType":"image/jpeg"}'), { ok: true, base64: 'QUJD' });
-  assert.deepEqual(await foto(404, '{"error":"No photo"}'), { ok: false, clase: 'sin_foto' });
-  assert.deepEqual(await foto(504, '{"error":"timeout"}'), { ok: false, clase: 'timeout' });
-  assert.deepEqual(await foto(503, '{"error":"Not connected"}'), { ok: false, clase: 'error', status: 503 });
+  assert.deepEqual(
+    await fotos(200, '{"photos":[{"data":"QUJD","size":3},{"data":"AQI=","size":2}],"contentType":"image/jpeg"}'),
+    { ok: true, fotos: ['QUJD', 'AQI='] },
+    'las fotos en el orden del conector (la actual primero)'
+  );
+  assert.match(llamadas[0].url, /\/peers\/7\/photos\?limit=5$/, 'la ruta nueva con el limite por defecto (tope de 429)');
+  assert.deepEqual(await fotos(200, '{"photos":[],"contentType":"image/jpeg"}'), { ok: false, clase: 'sin_foto' }, '200 sin fotos = sin foto visible');
+  assert.deepEqual(await fotos(200, '{"photos":[{"data":""}]}'), { ok: false, clase: 'sin_foto' }, 'una foto vacia no es foto');
+  assert.deepEqual(await fotos(404, '{"error":"No photos"}'), { ok: false, clase: 'sin_foto' });
+  assert.deepEqual(await fotos(504, '{"error":"timeout"}'), { ok: false, clase: 'timeout' });
+  assert.deepEqual(await fotos(503, '{"error":"Not connected"}'), { ok: false, clase: 'error', status: 503 });
+  await fotos(200, '{"photos":[{"data":"QUJD"}]}', 2);
+  assert.match(llamadas.at(-1)!.url, /\/photos\?limit=2$/, 'el limite pedido viaja en la query');
 });

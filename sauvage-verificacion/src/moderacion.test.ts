@@ -14,6 +14,7 @@ import {
 import { fetchTelegram } from './test-harness';
 import type { EstadoDb } from './estado';
 import type { Veredicto } from './vision';
+import type { FetchFn } from './connector-client';
 
 /**
  * Vara de la parte B (INFRA-746), contra los criterios del 00-spec:
@@ -679,4 +680,30 @@ test('readmitido por el bot que vuelve a quedarse sin cara recibe guia nueva y s
   // La ultima readmision confirmada reinicia la cuenta de guias: dm nuevo + ban.
   assert.deepEqual(ops, ['dm:500', 'ban:500']);
   assert.equal(acciones.filter(a => a.action === 'dm').length, 2);
+});
+
+test('reauditar (INFRA-1655): prueba las fotos del perfil en orden hasta la primera cara', async () => {
+  // El caso medido del 30-11: foto principal sin cara y la cara en una foto
+  // secundaria (Adri Quim y Stel). La re-auditoria debe dar cara, no expulsar.
+  const llamadas: string[] = [];
+  const fetchImpl: FetchFn = async (url, init) => {
+    llamadas.push(url);
+    if (url.includes('/photos')) {
+      return {
+        status: 200,
+        text: async () =>
+          JSON.stringify({ photos: [{ data: 'Rk9UTzE=', size: 5 }, { data: 'Rk9UTzI=', size: 5 }] }),
+      };
+    }
+    const cuerpo = String(init?.body ?? '');
+    const v = cuerpo.includes('Rk9UTzI=') ? 'cara' : 'sin_cara';
+    return {
+      status: 200,
+      text: async () => JSON.stringify({ choices: [{ message: { content: `{"veredicto": "${v}"}` } }] }),
+    };
+  };
+  const v = await crearApiModeracion(cfg, fetchImpl).reauditar('7848737553');
+  assert.equal(v.verdict, 'cara');
+  assert.match(v.rawText, /^foto 2\/2:/, 'la evidencia marca que foto dio la cara');
+  assert.ok(llamadas.some(u => /\/peers\/7848737553\/photos\?limit=5$/.test(u)), 'baja las fotos por la ruta nueva');
 });

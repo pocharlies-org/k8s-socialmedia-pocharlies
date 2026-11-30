@@ -1,9 +1,9 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ConnectorClient, descargarFoto, listarParticipantes, type FetchFn, type FetchResponse } from './connector-client';
+import { ConnectorClient, descargarFotos, listarParticipantes, type FetchFn, type FetchResponse } from './connector-client';
 import { cargarEstado, auditadosHoy, guardarVeredicto, registrarPasada, type EstadoDb } from './estado';
 import { leerSesionDeSalidaDelRun, resolverSesionOpencode } from './sesion-opencode';
-import { veredictoDeVision, type Veredicto } from './vision';
+import { veredictoHastaCara, type Veredicto } from './vision';
 
 /**
  * Pasada mecanica del bot Sauvage (INFRA-745), ejecutada por la sesion de
@@ -120,28 +120,30 @@ export async function ejecutarPasada(
     }
     let verdict: Veredicto;
     let rawText: string;
-    const foto = await descargarFoto(pro, p.id);
-    if (!foto.ok) {
-      if (foto.clase === 'sin_foto') {
-        // Sin foto visible para la cuenta (o privacidad) = dudoso (spec).
+    const fotos = await descargarFotos(pro, p.id);
+    if (!fotos.ok) {
+      if (fotos.clase === 'sin_foto') {
+        // Sin ninguna foto visible para la cuenta (o privacidad) = dudoso (spec).
         verdict = 'dudoso';
-        rawText = 'sin foto visible para la cuenta (404)';
-      } else if (foto.clase === 'timeout') {
-        // Corte de 20 s del conector (SKIRM-101): no auditar hoy, nunca incumplimiento.
+        rawText = 'sin fotos visibles para la cuenta (404)';
+      } else if (fotos.clase === 'timeout') {
+        // Corte del plazo del conector (SKIRM-101): no auditar hoy, nunca incumplimiento.
         verdict = 'no_auditar';
-        rawText = 'descarga de foto cortada a los 20 s (504)';
+        rawText = 'descarga de fotos cortada por el plazo del conector (504)';
       } else {
         verdict = 'no_auditar';
-        rawText = `descarga de fallo (status=${foto.status})`;
+        rawText = `descarga de fallo (status=${fotos.status})`;
       }
     } else {
-      const ruta = join(cfg.fotosDir, `${p.id}.jpg`);
-      writeFileSync(ruta, Buffer.from(foto.base64, 'base64'));
-      const v = await veredictoDeVision({
+      // INFRA-1655: todas las fotos en disco (evidencia) y vision en orden
+      // hasta la primera `cara` — la cara puede estar en cualquier foto.
+      fotos.fotos.forEach((b64, i) =>
+        writeFileSync(join(cfg.fotosDir, `${p.id}-${i + 1}.jpg`), Buffer.from(b64, 'base64'))
+      );
+      const v = await veredictoHastaCara(fotos.fotos, {
         url: cfg.litellmUrl,
         apiKey: cfg.litellmKey,
         model: cfg.visionModel,
-        photoBase64: foto.base64,
         prompt: cfg.promptVision,
         fetchImpl,
       });

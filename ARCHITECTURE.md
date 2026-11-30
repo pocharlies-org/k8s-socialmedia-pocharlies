@@ -41,7 +41,7 @@ Los clientes de producto (Hermes, Claude, Synapse) consumen el MCP vía AgentGat
 - **Consumidor nuevo `sauvage-verificacion` (INFRA-745, INFRA-125 A)** — CronJob `sauvage-verificacion-diaria`
   (ns `whatsapp-mcp`, miembro del workspace `sauvage-verificacion/`, imagen `whatsappmcp-sauvage-verificacion`):
   auditoría diaria de la cara visible en la foto de perfil de los miembros del grupo Sauvage verificado e informe a
-  Dani. Depende de: rutas HTTP del conector Telegram (`GET /chats/:id/participants`, `GET /peers/:id/photo` por
+  Dani. Depende de: rutas HTTP del conector Telegram (`GET /chats/:id/participants`, `GET /peers/:id/photos` por
   `professional`; `POST /messages/:chatId` por `personal`, firma `CONNECTOR_SHARED_SECRET`), LiteLLM con
   `qwen38-flash-next-uncensored` (`OPENAI_API_KEY` = clave `socialmedia`; el alta del alias en la clave es de devops),
   y Postgres `whatsappmcp` (tablas propias de la migración 042). Cero clientes MTProto: la sesión es propiedad del

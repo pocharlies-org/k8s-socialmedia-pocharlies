@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parsearVeredicto, veredictoDeVision, type VisionOptions } from './vision';
+import { parsearVeredicto, veredictoDeVision, veredictoHastaCara, type VisionOptions } from './vision';
 import type { FetchResponse, FetchFn } from './connector-client';
 
 const sinEspera = async (): Promise<void> => {};
@@ -99,4 +99,77 @@ test('recupera tras un intento fallido: el segundo intento manda el veredicto', 
   const r = await veredictoDeVision(opciones({ fetchImpl }));
   assert.equal(r.verdict, 'cara');
   assert.equal(r.intentos, 2);
+});
+
+// ————— veredictoHastaCara (INFRA-1655) —————
+// El miembro cumple si CUALQUIER foto del perfil muestra la cara (la principal
+// puede ser un recorte de cuerpo: el 30-11 expulsó a dos miembros que la
+// tenían en una foto secundaria). El cuerpo de cada llamada lleva el base64 de
+// la foto, así que el falso sabe qué foto está evaluando.
+
+const B64_A_NOMBRE: Record<string, string> = {
+  'Rk9UTzE=': 'FOTOS1',
+  'Rk9UTzI=': 'FOTOS2',
+  'Rk9UTzM=': 'FOTOS3',
+};
+
+function visionPorFoto(veredictos: Record<string, string>, llamadas: string[]): FetchFn {
+  return async (_u, init) => {
+    const cuerpo = String(init?.body ?? '');
+    const foto = Object.entries(B64_A_NOMBRE).find(([b64]) => cuerpo.includes(b64))?.[1] ?? '?';
+    llamadas.push(foto);
+    const v = veredictos[foto];
+    const res: FetchResponse = {
+      status: 200,
+      text: async () => (v ? completion(`{"veredicto": "${v}"}`) : 'sin veredicto'),
+    };
+    return res;
+  };
+}
+
+const sinFoto = (fetchImpl: FetchFn): Omit<VisionOptions, 'photoBase64'> => {
+  const { photoBase64: _omitida, ...resto } = opciones({ fetchImpl });
+  return resto;
+};
+
+test('la cara en la 2a foto cumple y corta el bucle (no se mira la 3a)', async () => {
+  const llamadas: string[] = [];
+  const r = await veredictoHastaCara(
+    ['Rk9UTzE=', 'Rk9UTzI=', 'Rk9UTzM='],
+    sinFoto(visionPorFoto({ FOTOS1: 'sin_cara', FOTOS2: 'cara' }, llamadas))
+  );
+  assert.equal(r.verdict, 'cara');
+  assert.match(r.rawText, /^foto 2\/3:/, 'el rawText marca que foto decidio (evidencia)');
+  assert.deepEqual(llamadas, ['FOTOS1', 'FOTOS2'], 'para de preguntar en la primera cara');
+});
+
+test('ninguna cara: vale el veredicto de la primera (como antes del cambio) tras probarlas todas', async () => {
+  const llamadas: string[] = [];
+  const r = await veredictoHastaCara(
+    ['Rk9UTzE=', 'Rk9UTzI='],
+    sinFoto(visionPorFoto({ FOTOS1: 'sin_cara', FOTOS2: 'dudoso' }, llamadas))
+  );
+  assert.equal(r.verdict, 'sin_cara');
+  assert.match(r.rawText, /^foto 1\/2:/);
+  assert.deepEqual(llamadas, ['FOTOS1', 'FOTOS2']);
+});
+
+test('fallo de vision en la 1a foto no se maquilla con una 2a sin_cara: no_auditar', async () => {
+  const llamadas: string[] = [];
+  const r = await veredictoHastaCara(
+    ['Rk9UTzE=', 'Rk9UTzI='],
+    sinFoto(visionPorFoto({ FOTOS2: 'sin_cara' }, llamadas))
+  );
+  assert.equal(r.verdict, 'no_auditar', 'un fallo jamas produce sin_cara (regla dura del spec)');
+  assert.ok(llamadas.includes('FOTOS2'), 'la 2a se mira igualmente: podria tener la cara');
+});
+
+test('cara en la 1a foto: una sola llamada a vision (sin carga extra por miembro)', async () => {
+  const llamadas: string[] = [];
+  const r = await veredictoHastaCara(
+    ['Rk9UTzE=', 'Rk9UTzI='],
+    sinFoto(visionPorFoto({ FOTOS1: 'cara' }, llamadas))
+  );
+  assert.equal(r.verdict, 'cara');
+  assert.deepEqual(llamadas, ['FOTOS1']);
 });
