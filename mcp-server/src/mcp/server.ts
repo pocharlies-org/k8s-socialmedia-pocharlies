@@ -4049,7 +4049,9 @@ export class MCPServer {
     const limit = Math.max(1, Math.min(args.limit || 100, 500));
     const order = args.order === 'asc' ? 'ASC' : 'DESC';
     const platform = args.platform === 'instagram' ? 'instagram' : 'whatsapp';
-    const chatId = args.rawChatId ? args.chatId : accountKey(normalizeAccount(args.account), args.chatId);
+    const chatId = args.rawChatId
+      ? args.chatId
+      : accountKey(normalizeAccount(args.account), args.chatId);
     const before = await this.resolveWhatsAppCursor(chatId, args.before);
     const after = await this.resolveWhatsAppCursor(chatId, args.after);
 

@@ -1245,6 +1245,13 @@ contracts:
     INFRA-1634: with the credential store ON, accounts listed in INSTAGRAM_ACCOUNTS
     without a legacy token (store-only, ready false) also route by their env
     BUSINESS_ACCOUNT_ID — the id needs no token. Additive: path, signature and 200
+    shape unchanged.
+    DGX-2020: DM events are published enriched with the peer''s @username when the
+    account''s Graph surface can resolve it (conversations participants lookup; the
+    webhook payload itself carries no username). A store-only account with an
+    INSTAGRAM_<N>_FB_ACCESS_TOKEN also registers its Instagram user id at boot via
+    Facebook Login discovery, so webhooks whose recipient.id is that id route to it
+    instead of falling back to the first account. Additive: path, signature and 200
     shape unchanged.'
 - id: http.instagram-connector.health.v1
   kind: http-route

@@ -13,7 +13,12 @@ import { test } from 'node:test';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import express from 'express';
-import { createWebhookRouter, mapPeerUsernames, webhookTimestampToIso, WebhookEvent } from './webhook';
+import {
+  createWebhookRouter,
+  mapPeerUsernames,
+  webhookTimestampToIso,
+  WebhookEvent,
+} from './webhook';
 
 const SECRET = 'app-secret-000000000000000000';
 const BIZ_ID = 'biz-acct';
@@ -103,7 +108,10 @@ test('missing timestamp falls back to now, not Invalid Date', async t => {
   assert.equal(await post(app.base, changesBody(undefined)), 200);
   assert.equal(app.events.length, 1);
   const ts = Date.parse(app.events[0].timestamp);
-  assert.ok(ts >= before - 1000 && ts <= Date.now() + 1000, `fallback out of range: ${app.events[0].timestamp}`);
+  assert.ok(
+    ts >= before - 1000 && ts <= Date.now() + 1000,
+    `fallback out of range: ${app.events[0].timestamp}`
+  );
 });
 
 test('webhookTimestampToIso: ms passthrough, seconds converted, invalid falls to now (DGX-2008)', () => {
