@@ -2,7 +2,7 @@
 // Fichero JS llano SIN `export`: son válidos tanto `<script src>` clásico (Babel
 // standalone, script plano) como `import './avatar-unit.js'` (ESM, por efecto
 // lateral → globalThis.AvatarUnit). Fuente canónica: dgx-messages
-// `static/shared/avatar-unit.js`; cada repo consumidor vendoriza una copia y un
+// `static/messages/shared/avatar-unit.js`; cada repo consumidor vendoriza una copia y un
 // test de contrato fija su SHA — si una copia diverge, la CI del repo se pone roja.
 // Fusiona: iniciales por graphema de k8s-socialmedia `text-initials.mjs` (UX #45.2)
 // y el resolutor known-good/TTL de dgx-messages `static/messages/app/atoms.jsx` (DGX-1969).
