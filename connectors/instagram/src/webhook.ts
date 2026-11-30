@@ -39,6 +39,17 @@ interface RawBodyRequest extends Request {
 const REJECT_LOG_INTERVAL_MS = 10_000;
 
 /**
+ * DGX-2008: the Instagram webhook delivers `timestamp` in MILLISECONDS (Messenger does in
+ * seconds); multiplying blindly by 1000 put every DM in the year ~58883, which sorted them
+ * above everything in /messages. Heuristic by magnitude: > 1e12 is already ms.
+ */
+export function webhookTimestampToIso(ts: number | string | undefined): string {
+  const n = typeof ts === 'string' ? parseInt(ts, 10) : ts;
+  if (!n) return new Date().toISOString();
+  return new Date(n > 1e12 ? n : n * 1000).toISOString();
+}
+
+/**
  * SKIRM-102: POST /webhook passes only with a valid `x-hub-signature-256` over the raw body
  * (kept by `express.json({ verify })`), checked before any effect: no 200, no log of the body.
  * No secrets configured → 503; header missing, malformed or not signed by any of them → 401.
@@ -161,7 +172,7 @@ export function createWebhookRouter(
             conversationId: `${messaging.sender?.id}-${messaging.recipient?.id}`,
             messageId: messaging.message.mid,
             text: messaging.message.text,
-            timestamp: new Date(messaging.timestamp * 1000).toISOString(),
+            timestamp: webhookTimestampToIso(messaging.timestamp),
             raw: messaging,
           };
 
@@ -183,19 +194,13 @@ export function createWebhookRouter(
         // DMs come through `changes` with field=messages in the Business Login API
         if (change.field === 'messages') {
           const value = change.value || {};
-          const tsNum =
-            typeof value.timestamp === 'string' ? parseInt(value.timestamp, 10) : value.timestamp;
-          // Meta envía este epoch en ms (el formato messaging.* lo manda en s, línea de arriba):
-          // se normaliza por magnitud. shortcut: umbral 1e11 ≈ año 5138 en segundos; revisar si
-          // Meta cambia el formato (multiplicar ms por 1000 daba fechas de año 58883, DGX-1958).
-          const tsMs = !tsNum ? Date.now() : tsNum > 1e11 ? tsNum : tsNum * 1000;
           const event: WebhookEvent = {
             type: 'dm',
             senderId: value.sender?.id || '',
             conversationId: `${value.sender?.id}-${value.recipient?.id}`,
             messageId: value.message?.mid,
             text: value.message?.text,
-            timestamp: new Date(tsMs).toISOString(),
+            timestamp: webhookTimestampToIso(value.timestamp),
             raw: value,
           };
           if (value.message?.attachments) {

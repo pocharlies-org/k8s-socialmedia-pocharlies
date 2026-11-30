@@ -1,8 +1,9 @@
 /**
- * DGX-1958 — the `changes.messages` webhook of the Business Login format arrives with
- * `value.timestamp` in MILLISECONDS (measured in prod: 12 Instagram DMs stored as year 58883,
- * which made asyncpg overflow and /api/messages/stats answer 500). The handler must normalize
- * s vs ms by magnitude instead of assuming seconds.
+ * DGX-1958 / DGX-2008 — the Instagram webhook arrives with `timestamp` in MILLISECONDS
+ * (measured in prod: DMs stored as year 58883, which overflowed asyncpg and made
+ * /api/messages/stats answer 500, and sorted the DMs above everything in /messages).
+ * Both DM paths (`messaging.*` and `changes.messages`) must normalize s vs ms by magnitude
+ * through `webhookTimestampToIso` instead of assuming seconds.
  *
  * App = the real `createWebhookRouter` behind its signature guard; requests go through `fetch`.
  */
@@ -12,7 +13,7 @@ import { test } from 'node:test';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import express from 'express';
-import { createWebhookRouter, WebhookEvent } from './webhook';
+import { createWebhookRouter, webhookTimestampToIso, WebhookEvent } from './webhook';
 
 const SECRET = 'app-secret-000000000000000000';
 const BIZ_ID = 'biz-acct';
@@ -103,4 +104,15 @@ test('missing timestamp falls back to now, not Invalid Date', async t => {
   assert.equal(app.events.length, 1);
   const ts = Date.parse(app.events[0].timestamp);
   assert.ok(ts >= before - 1000 && ts <= Date.now() + 1000, `fallback out of range: ${app.events[0].timestamp}`);
+});
+
+test('webhookTimestampToIso: ms passthrough, seconds converted, invalid falls to now (DGX-2008)', () => {
+  const MS = 1_764_492_000_000;
+  assert.equal(webhookTimestampToIso(MS), new Date(MS).toISOString());
+  assert.equal(webhookTimestampToIso(String(MS)), new Date(MS).toISOString());
+  assert.equal(webhookTimestampToIso(MS / 1000), new Date(MS).toISOString());
+  for (const bad of [undefined, 0, 'abc', NaN]) {
+    const iso = webhookTimestampToIso(bad as number | string | undefined);
+    assert.ok(Math.abs(Date.now() - Date.parse(iso)) < 60_000, String(bad));
+  }
 });
