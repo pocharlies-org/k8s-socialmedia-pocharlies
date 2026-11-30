@@ -74,7 +74,9 @@ spec:
 # (dgx-infra: dashboard-alertas-externalsecret.yaml) y lo lee este ns por la ClusterSecretStore
 # kubernetes-control-nexus-pagos (k8s-infra#665: namespaces + resourceNames). Lo consumen el
 # dispatch de mcp-server y el CronJob notification-digest; sin él, el dispatch queda apagado
-# (log) y el digest aborta — nada más se resiente.
+# (log) y el digest aborta — nada más se resiente. ORDEN de despliegue: primero dgx-infra#2530
+# (crea el Secret en control-nexus, CreatedOnce) y k8s-infra#665 (Role + namespaces); un
+# ExternalSecret en error bloquea el sync de la app (lección hermes 02-10).
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
@@ -89,7 +91,7 @@ spec:
     deletionPolicy: Retain
   data:
     - secretKey: password
-      remoteRef: { secret: dgx-dashboard-alertas-notificaciones, key: password }
+      remoteRef: { key: dgx-dashboard-alertas-notificaciones, property: password }
 
 # ── NATS ───────────────────────────────────────────────────────────────────────
 ---
