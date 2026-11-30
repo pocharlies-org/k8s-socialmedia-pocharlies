@@ -145,6 +145,9 @@ spec:
 # already sign) and #74. Digest from the release evidence (sigstore-keyless).
 # Same value as the `images:` block in kustomization.yaml, which is the
 # effective one (it runs after the patches).
+# DGX-2008 30-11: v1.3.216 (run 46404563771, deploy/prod@f517e81) — timestamp IG
+# en ms normalizado por magnitud en ambas rutas de DM (#565, que reemplaza el
+# inline de #564/DGX-1958).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -155,7 +158,7 @@ spec:
     spec:
       containers:
         - name: instagram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-instagram-connector:v1.3.211@sha256:cc7d6040dfdb4437d9729aefdf5dddf780e181326abaa413b1f0d3aa0809d71f
+          image: harbor.e-dani.com/homelab/whatsappmcp-instagram-connector:v1.3.216@sha256:bddd67e27f91a8a6ea270fe39540c9f325d271d09d6cb9d55e96d4328a2565af
 ---
 apiVersion: apps/v1
 kind: Deployment
