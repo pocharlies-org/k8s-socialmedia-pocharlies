@@ -221,7 +221,11 @@ async function registerInstagramIds(
     if (entry.config.businessAccountId) {
       bizIdToAccount.set(entry.config.businessAccountId, name);
     }
-    if (entry.ready === false) continue;
+    // DGX-2020: a store-only account with an fbAccessToken still resolves its IG
+    // user id through the Facebook Login branch below — without it the webhook
+    // recipient id never enters bizIdToAccount and its DMs fall back to the
+    // first account (barbelpapis DMs were filed under skirmshop).
+    if (entry.ready === false && !entry.config.fbAccessToken) continue;
     // Fetch the Instagram User ID (user_id) from /me and register it too
     try {
       const meUrl = instagramMeUrl(entry.config.accessToken);
@@ -321,7 +325,9 @@ export async function createInstagramApp(opts: InstagramAppOptions): Promise<Exp
     if (hit && Date.now() - hit.at < PEER_TTL_MS) return hit.name;
     const entry = accounts.get(account);
     // store-only (no token) cannot query Graph — publish without enriching.
-    if (!entry || !(entry.ready ?? Boolean(entry.config.accessToken))) return undefined;
+    // An fbAccessToken (Facebook Login) authorizes the conversations read too.
+    if (!entry || !((entry.ready ?? Boolean(entry.config.accessToken)) || entry.config.fbAccessToken))
+      return undefined;
     let names = new Map<string, string>();
     try {
       names = mapPeerUsernames(await accounts.get(account)?.api?.getConversations(50));
