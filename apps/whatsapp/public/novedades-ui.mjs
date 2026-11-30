@@ -1,3 +1,4 @@
+import { firstGrapheme } from './text-initials.mjs';
 /**
  * Novedades (Estados + Canales) viewer and account-scoped actions.
  *
@@ -685,7 +686,7 @@ export function installNovedadesUI({
       image.addEventListener('error', () => image.remove())
       avatar.append(image)
     }
-    avatar.append(node('span', 'novedades-initial', [...text(name)][0]?.toUpperCase() || '?'))
+    avatar.append(node('span', 'novedades-initial', firstGrapheme(name).toUpperCase() || '?'))
     return avatar
   }
 
