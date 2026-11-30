@@ -22,6 +22,12 @@ class FakeMtcute {
     return this;
   }
 
+  // getProfilePhotos no resuelve ids: el peer debe venir de getPeer (si no,
+  // mtcute tira «not found in local cache» con usuarios no cacheados).
+  async getPeer(peer: unknown): Promise<unknown> {
+    return { resolvedFrom: peer };
+  }
+
   async getProfilePhotos(peer: unknown, params: Record<string, unknown>): Promise<unknown[]> {
     this.calls.push({ peer, params });
     return this.photos;
@@ -58,6 +64,7 @@ test('fotos en el orden de Telegram (la actual primero), base64 y size, y limit 
   assert.equal(photos[0].size, 3);
   assert.equal(r.body.contentType, 'image/jpeg');
   assert.equal(fake.calls[0].params.limit, 2, 'limit llega a getProfilePhotos');
+  assert.ok((fake.calls[0].peer as { resolvedFrom?: unknown }).resolvedFrom, 'el peer llega resuelto por getPeer (sin caché local no hay 502)');
 });
 
 test('sin fotos accesibles (privacidad) = 404', async () => {
