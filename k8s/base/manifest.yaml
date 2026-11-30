@@ -73,7 +73,7 @@ spec:
 # POST /api/alertas (dgx.app.alertas.v1). Se genera in-cluster en control-nexus
 # (dgx-infra: dashboard-alertas-externalsecret.yaml) y lo lee este ns por la ClusterSecretStore
 # kubernetes-control-nexus-pagos (k8s-infra#665: namespaces + resourceNames). Lo consumen el
-# dispatch de mcp-server y el CronJob digest-notificaciones; sin él, el dispatch queda apagado
+# dispatch de mcp-server y el CronJob notification-digest; sin él, el dispatch queda apagado
 # (log) y el digest aborta — nada más se resiente.
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret

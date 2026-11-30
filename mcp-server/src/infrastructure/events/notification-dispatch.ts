@@ -4,12 +4,12 @@
  * `instagram.{cuenta}.{tipo}.received`) y, para los chats con política `instant` en
  * `notification_policies`, manda un banner normal al iPhone (dgx.app.alertas.v1, nivel normal —
  * nunca la alarma urgente). `silent` y chats sin fila: no hacen nada; `digest` lo consume el
- * CronJob `digest-notificaciones`.
+ * CronJob `notification-digest`.
  *
  * Sin la fila de política no hay ninguna lectura de alertas: el sistema está apagado por defecto.
  * Sin `ALERTAS_HMAC_NOTIFICACIONES` el dispatcher no arranca (log claro, el resto del pod sigue).
  */
-import { connect, NatsConnection, JSONCodec, Subscription, ConnectionOptions } from 'nats';
+import { connect, NatsConnection, Subscription, ConnectionOptions } from 'nats';
 import { Pool } from 'pg';
 import * as fs from 'fs';
 import pino from 'pino';
