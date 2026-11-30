@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test, afterEach } from 'node:test';
-import { connectorFixture, TEST_CONNECTOR_SECRET as SECRET, TEST_GROUP_ID as CHAT } from '../test-harness';
-import { generateHMACSignature } from '@mcp-socialmedia/shared';
+import { connectorFixture, getFirmado, TEST_CONNECTOR_SECRET as SECRET, TEST_GROUP_ID as CHAT } from '../test-harness';
 
 // Paginacion de GET /chats/:id/participants (INFRA-745): `offset` llega al
 // cliente, `total` es el count real de Telegram, el filtro es `all` (con
@@ -25,17 +24,7 @@ function member(id: number) {
 }
 
 const serve = connectorFixture(SECRET, afterEach);
-
-async function get(base: string, path: string) {
-  const ts = Math.floor(Date.now() / 1000);
-  const res = await fetch(`${base}${path}`, {
-    headers: {
-      'x-connector-timestamp': String(ts),
-      'x-connector-signature': generateHMACSignature({}, ts, SECRET),
-    },
-  });
-  return { status: res.status, body: (await res.json()) as Record<string, unknown> };
-}
+const get = (base: string, path: string) => getFirmado(base, path, SECRET);
 
 test('offset viaja al cliente y la respuesta lleva total (v2)', async () => {
   const fake = new FakeMtcute();

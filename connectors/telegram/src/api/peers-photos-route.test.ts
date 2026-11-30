@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { test, afterEach } from 'node:test';
 import { MtArgumentError } from '@mtcute/node';
-import { connectorFixture, TEST_CONNECTOR_SECRET as SECRET } from '../test-harness';
-import { generateHMACSignature } from '@mcp-socialmedia/shared';
+import { connectorFixture, getFirmado, TEST_CONNECTOR_SECRET as SECRET } from '../test-harness';
 
 // GET /peers/:id/photos (INFRA-1655): el bot Sauvage audita TODAS las fotos
 // visibles, no solo la principal. Orden mas-reciente-primero (photos[0] es la
@@ -40,17 +39,7 @@ function photo(id: number, opts: { animated?: boolean } = {}) {
 }
 
 const serve = connectorFixture(SECRET, afterEach);
-
-async function get(base: string, path: string) {
-  const ts = Math.floor(Date.now() / 1000);
-  const res = await fetch(`${base}${path}`, {
-    headers: {
-      'x-connector-timestamp': String(ts),
-      'x-connector-signature': generateHMACSignature({}, ts, SECRET),
-    },
-  });
-  return { status: res.status, body: (await res.json()) as Record<string, unknown> };
-}
+const get = (base: string, path: string) => getFirmado(base, path, SECRET);
 
 test('fotos en el orden de Telegram (la actual primero), base64 y size, y limit propagado', async () => {
   const fake = new FakeMtcute();

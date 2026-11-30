@@ -1,6 +1,7 @@
 import express from 'express';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
+import { generateHMACSignature } from '@mcp-socialmedia/shared';
 import { TelegramClientWrapper } from './telegram-client';
 import { createRouter } from './api/controller';
 
@@ -60,4 +61,20 @@ export function connectorFixture(
     open.push(close);
     return base;
   };
+}
+
+/** Signed GET (un GET firma `{}`) against a served connector — una copia, no una por spec. */
+export async function getFirmado(
+  base: string,
+  path: string,
+  secret: string
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const ts = Math.floor(Date.now() / 1000);
+  const res = await fetch(`${base}${path}`, {
+    headers: {
+      'x-connector-timestamp': String(ts),
+      'x-connector-signature': generateHMACSignature({}, ts, secret),
+    },
+  });
+  return { status: res.status, body: (await res.json()) as Record<string, unknown> };
 }
