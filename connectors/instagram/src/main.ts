@@ -10,7 +10,7 @@ import {
 } from '@mcp-socialmedia/shared';
 import { connectorApiGate } from './api-gate';
 import { discoverFacebookInstagramAccount, InstagramAPI, InstagramConfig } from './instagram-api';
-import { WebhookEvent, WebhookLog, createWebhookRouter } from './webhook';
+import { WebhookEvent, WebhookLog, createWebhookRouter, mapPeerUsernames } from './webhook';
 import { webhookAuthorization } from './webhook-access';
 import { loadConfiguredAccounts, accountAuthorization, secretMatches } from './account-access';
 import { InstagramEventPublisher } from './publisher';
@@ -308,10 +308,40 @@ export async function createInstagramApp(opts: InstagramAppOptions): Promise<Exp
   }]));
   if (configured) app.use('/webhook', webhookAuthorization(webhookAccounts, bizIdToAccount, verifyToken));
 
+  // DGX-2020: DM webhooks arrive without a username (peers showed as numeric IGSIDs
+  // in /messages). Resolved lazily per sender from the conversations list (the only
+  // Graph surface that yields peer usernames under an Instagram-Login token), cached
+  // per account 1 h. shortcut: negative results cache too; a brand-new conversation
+  // may resolve on its next DM — the ingestion never overwrites a real name with a number.
+  const peerUsernames = new Map<string, { name?: string; at: number }>();
+  const PEER_TTL_MS = 60 * 60 * 1000;
+  const resolvePeerUsername = async (account: string, senderId: string): Promise<string | undefined> => {
+    const key = `${account}:${senderId}`;
+    const hit = peerUsernames.get(key);
+    if (hit && Date.now() - hit.at < PEER_TTL_MS) return hit.name;
+    const entry = accounts.get(account);
+    // store-only (no token) cannot query Graph — publish without enriching.
+    if (!entry || !(entry.ready ?? Boolean(entry.config.accessToken))) return undefined;
+    let names = new Map<string, string>();
+    try {
+      names = mapPeerUsernames(await accounts.get(account)?.api?.getConversations(50));
+    } catch (err) {
+      opts.log?.warn({ account, err: String(err) }, 'peer username lookup failed');
+    }
+    let name: string | undefined;
+    for (const [id, username] of names) peerUsernames.set(`${account}:${id}`, { name: username, at: Date.now() });
+    if (names.has(senderId)) name = names.get(senderId);
+    else peerUsernames.set(key, { name: undefined, at: Date.now() });
+    return name;
+  };
+
   // Webhook routes — shared endpoint, routes by business account ID in payload
   app.use(
     '/',
-    createWebhookRouter(verifyToken, bizIdToAccount, (account, event) => {
+    createWebhookRouter(verifyToken, bizIdToAccount, async (account, event) => {
+      if (event.type === 'dm' && !event.senderUsername && event.senderId) {
+        event.senderUsername = await resolvePeerUsername(account, event.senderId);
+      }
       publisher.publish(account, event);
     }, { secrets: metaAppSecrets(env, accounts), log: opts.log })
   );

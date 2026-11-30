@@ -25,7 +25,26 @@ export interface WebhookEvent {
   raw: unknown;
 }
 
-type EventCallback = (account: string, event: WebhookEvent) => void;
+type EventCallback = (account: string, event: WebhookEvent) => void | Promise<void>;
+
+/**
+ * DGX-2020: the DM webhook carries no username — the peer shows in /messages as its
+ * numeric IGSID. `GET /{ig-id}/conversations?fields=participants` (the only Graph
+ * surface that resolves peer usernames under an Instagram-Login token — direct node
+ * reads answer #100) is the source; this builds the id→username map from its payload.
+ */
+export function mapPeerUsernames(conversations: unknown): Map<string, string> {
+  const out = new Map<string, string>();
+  const data = (conversations as { data?: unknown })?.data;
+  for (const conv of Array.isArray(data) ? data : []) {
+    const participants = (conv as { participants?: { data?: unknown } })?.participants?.data;
+    for (const p of Array.isArray(participants) ? participants : []) {
+      const entry = p as { id?: string; username?: string };
+      if (entry.id && entry.username) out.set(entry.id, entry.username);
+    }
+  }
+  return out;
+}
 
 /** The only logger surface the webhook needs; a test seam, pino satisfies it. */
 export interface WebhookLog {

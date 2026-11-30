@@ -13,7 +13,7 @@ import { test } from 'node:test';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import express from 'express';
-import { createWebhookRouter, webhookTimestampToIso, WebhookEvent } from './webhook';
+import { createWebhookRouter, mapPeerUsernames, webhookTimestampToIso, WebhookEvent } from './webhook';
 
 const SECRET = 'app-secret-000000000000000000';
 const BIZ_ID = 'biz-acct';
@@ -115,4 +115,18 @@ test('webhookTimestampToIso: ms passthrough, seconds converted, invalid falls to
     const iso = webhookTimestampToIso(bad as number | string | undefined);
     assert.ok(Math.abs(Date.now() - Date.parse(iso)) < 60_000, String(bad));
   }
+});
+
+test('mapPeerUsernames: id→username from the conversations payload (DGX-2020)', () => {
+  const map = mapPeerUsernames({
+    data: [
+      { participants: { data: [{ id: '111', username: 'akastaten' }, { id: '222' }] } },
+      { participants: { data: [{ id: '333', username: 'rimbo_jr_' }] } },
+      {},
+    ],
+  });
+  assert.equal(map.get('111'), 'akastaten');
+  assert.equal(map.get('333'), 'rimbo_jr_');
+  assert.equal(map.has('222'), false);
+  assert.equal(mapPeerUsernames(null).size, 0);
 });

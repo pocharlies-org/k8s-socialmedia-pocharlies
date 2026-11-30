@@ -124,7 +124,13 @@ export class InstagramIngestionService {
          -- offered as an untyped parameter on a column that could still be uuid.
          VALUES ($1::text, $2, $3, $4, $1::text, $5, $6)
          ON CONFLICT (id) DO UPDATE SET
-           name = COALESCE(EXCLUDED.name, conversations.name),
+           -- DGX-2020: a DM webhook without a resolved username carries the numeric
+           -- IGSID; it must never overwrite a real @username already on the thread.
+           name = CASE
+             WHEN EXCLUDED.name ~ '^[0-9]+$' AND conversations.name !~ '^[0-9]+$'
+               THEN conversations.name
+             ELSE COALESCE(EXCLUDED.name, conversations.name)
+           END,
            account = EXCLUDED.account,
            last_message_at = GREATEST(conversations.last_message_at, EXCLUDED.last_message_at),
            updated_at = now()`,
