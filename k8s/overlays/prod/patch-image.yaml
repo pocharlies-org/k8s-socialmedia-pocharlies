@@ -148,6 +148,9 @@ spec:
 # DGX-2008 30-11: v1.3.216 (run 46404563771, deploy/prod@f517e81) — timestamp IG
 # en ms normalizado por magnitud en ambas rutas de DM (#565, que reemplaza el
 # inline de #564/DGX-1958).
+# DGX-2020 30-11: v1.3.217 (run 46493750577, deploy/prod@d8e07fa, #570) — @usuario
+# del par resuelto en el webhook y registro del id de IG de cuentas store-only con
+# fbAccessToken (ruteo correcto de los DM).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -158,7 +161,7 @@ spec:
     spec:
       containers:
         - name: instagram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-instagram-connector:v1.3.216@sha256:bddd67e27f91a8a6ea270fe39540c9f325d271d09d6cb9d55e96d4328a2565af
+          image: harbor.e-dani.com/homelab/whatsappmcp-instagram-connector:v1.3.217@sha256:28a5cc47352c9b12b0d2cfca6a086be567958d7f762d389100ac5df6ad7398c1
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -261,7 +264,7 @@ spec:
     spec:
       containers:
         - name: mcp-server
-          image: harbor.e-dani.com/homelab/whatsappmcp-mcp-server:v1.3.211@sha256:6101397053570e05b9f79f5a2dd3ea29b61aabb58823b5774112ec98bb2c7e19
+          image: harbor.e-dani.com/homelab/whatsappmcp-mcp-server:v1.3.217@sha256:d9fc679057f1bfabb5c02a18a5ab923f80c390901f7fcc025b7f97438ee22888 # DGX-2020 #570: social_list_messages IG por índice (sin #100); upsert de conversations no pisa @usuario con IGSID
 ---
 apiVersion: apps/v1
 kind: Deployment
