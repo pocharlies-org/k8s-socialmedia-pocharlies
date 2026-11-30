@@ -187,8 +187,11 @@ spec:
         # además el fix de getBotCommands privado (botInfo camelCase); incluye lo de la 208.
         # INFRA-1653 30-11: v1.3.209 -> v1.3.212 (run 46326270507, deploy/prod@8087ad8): members
         # numéricos al add (readmisiones del bot Sauvage). Esta casa y la professional; pairing intacto.
+        # INFRA-1655 30-11: v1.3.212 -> v1.3.213 (run 46341840300, deploy/prod@eba97ef, GREEN):
+        # GET /peers/:id/photos (http.telegram-connector.peers-photos.v1) — N fotos de perfil en
+        # una pasada, para que el bot Sauvage audite todas y no solo la principal.
         - name: telegram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.212@sha256:047b9de23b2f0224ff4c7c63f7ae6ec31a7f82e60870c9a8f62ea0d8d015b560
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.213@sha256:67465a487283cc7c5591be9ba122289cb62f6b77f7d80261edd45353ec74d0ba
 ---
 # telegram-connector-professional was pinned ONLY by the `images:` block
 # (generated/connectors.yaml ships it `:latest`); explicit pin, same digest
@@ -206,7 +209,7 @@ spec:
         # professional llama a GET /chats/:id/bot-commands cada ciclo; con el conector
         # viejo sería un 404 permanente y cero comandos en los chats professional.
         - name: telegram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.212@sha256:047b9de23b2f0224ff4c7c63f7ae6ec31a7f82e60870c9a8f62ea0d8d015b560
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.213@sha256:67465a487283cc7c5591be9ba122289cb62f6b77f7d80261edd45353ec74d0ba
 ---
 # SC-1197 encendido — the pairing pools ran v1.3.57 (run 36135670213,
 # deploy/prod@115c066, the tip carrying #70..#85: the pairing entrypoints
