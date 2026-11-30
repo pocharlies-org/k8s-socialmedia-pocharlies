@@ -17,7 +17,7 @@
 # criterio es un git diff, sin rebuild.
 #
 # El bot habla con Telegram SOLO por las rutas HTTP del conector (barrido
-# GET /chats/:id/participants y foto GET /peers/:id/photo por `professional`;
+# GET /chats/:id/participants y fotos GET /peers/:id/photos por `professional`;
 # informe POST /messages/:chatId por `personal`), firmadas con
 # CONNECTOR_SHARED_SECRET del mismo Secret. Cero clientes MTProto en el bot
 # (lo afirma sauvage-verificacion/src/sin-mtproto.test.ts).

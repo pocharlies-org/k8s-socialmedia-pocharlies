@@ -7,8 +7,8 @@ la herramienta bash y NO inventes resultados ni saltes pasos.
    vision. Puede tardar hasta una hora: espera a que termine y no lo relances.
    Su log contiene las unicas cifras validas (`barrido total=...`).
 
-2. Casos dudosos: si en el log hay miembros `dudoso` o `no_auditar` cuya foto
-   existe en /tmp/sauvage-fotos/<id>.jpg, mirala TU con la herramienta read y,
+2. Casos dudosos: si en el log hay miembros `dudoso` o `no_auditar` cuyas fotos
+   existen en /tmp/sauvage-fotos/<id>-<n>.jpg (n=1 es la actual), miralas TU con la herramienta read y,
    SOLO si puedes decidir, registra el veredicto final:
    `node --import tsx src/veredicto.ts --id <id> --verdict cara|sin_cara|dudoso --raw "decidido por la sesion de opencode"`
    Un miembro sin foto en disco (fallo de descarga) no se toca: sigue
