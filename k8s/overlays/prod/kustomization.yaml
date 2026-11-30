@@ -327,6 +327,9 @@ images:
   # INFRA-1653 30-11: v1.3.202 -> v1.3.212 (run 46326270507, deploy/prod@8087ad8, GREEN): los no
   # expulsables (admin / cuenta del bot) se registran como omitido motivo=no_expulsable y dejan de
   # poner la pasada diaria en fallo. Digest comprobado en Harbor (crane digest).
+  # INFRA-1655 30-11: v1.3.212 -> v1.3.213 (run 46341840300, deploy/prod@eba97ef, GREEN): la pasada
+  # y la re-auditoría descargan las N fotos de perfil (GET /peers/:id/photos) y dan `cara` si
+  # cualquiera de ellas la tiene; raw_text marca la foto que decidió. Digest en Harbor (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-sauvage-verificacion
-    newTag: v1.3.212
-    digest: sha256:1751216eeccad46657e0e9b15988e5f1044b369983d2030c5d7c2d2b0f899fff
+    newTag: v1.3.213
+    digest: sha256:de5898ca404d970c201a1b219a19e27b9440b762df94d8d239bded1730750304
