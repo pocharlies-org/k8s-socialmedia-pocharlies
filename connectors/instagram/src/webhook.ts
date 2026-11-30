@@ -45,7 +45,7 @@ const REJECT_LOG_INTERVAL_MS = 10_000;
  */
 export function webhookTimestampToIso(ts: number | string | undefined): string {
   const n = typeof ts === 'string' ? parseInt(ts, 10) : ts;
-  if (!n || Number.isNaN(n)) return new Date().toISOString();
+  if (!n) return new Date().toISOString();
   return new Date(n > 1e12 ? n : n * 1000).toISOString();
 }
 
