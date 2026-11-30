@@ -185,13 +185,17 @@ export function createWebhookRouter(
           const value = change.value || {};
           const tsNum =
             typeof value.timestamp === 'string' ? parseInt(value.timestamp, 10) : value.timestamp;
+          // Meta envía este epoch en ms (el formato messaging.* lo manda en s, línea de arriba):
+          // se normaliza por magnitud. shortcut: umbral 1e11 ≈ año 5138 en segundos; revisar si
+          // Meta cambia el formato (multiplicar ms por 1000 daba fechas de año 58883, DGX-1958).
+          const tsMs = !tsNum ? Date.now() : tsNum > 1e11 ? tsNum : tsNum * 1000;
           const event: WebhookEvent = {
             type: 'dm',
             senderId: value.sender?.id || '',
             conversationId: `${value.sender?.id}-${value.recipient?.id}`,
             messageId: value.message?.mid,
             text: value.message?.text,
-            timestamp: new Date((tsNum || Date.now() / 1000) * 1000).toISOString(),
+            timestamp: new Date(tsMs).toISOString(),
             raw: value,
           };
           if (value.message?.attachments) {
