@@ -1154,15 +1154,6 @@ describe('Socialmedia canonical v2 acceptance gaps', () => {
           readSource: 'index',
         },
       ],
-      [
-        'social_list_messages',
-        {
-          channel: 'instagram',
-          accountId: 'skirmshop',
-          target: 'conversation-1',
-          readSource: 'index',
-        },
-      ],
       ['social_search_messages', { query: 'hola', readSource: 'provider' }],
       [
         'social_resolve_target',
@@ -1287,6 +1278,26 @@ describe('Socialmedia canonical v2 acceptance gaps', () => {
         expectStructuredError(result, 'unsupported_capability');
       }
     );
+
+    test('DGX-2020: social_list_messages of an instagram thread reads the index (no Graph #100)', async () => {
+      const server = createServer();
+      const handler = jest.fn(async () => ({ messages: [] }));
+      (server as any).handleWhatsAppGetMessages = handler;
+
+      await server.executeCanonicalTool(definition('social_list_messages'), {
+        channel: 'instagram',
+        accountId: 'skirmshop',
+        target: '111-222',
+      });
+
+      expect(handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          chatId: 'ig_skirmshop_thread_111-222',
+          rawChatId: true,
+          platform: 'instagram',
+        })
+      );
+    });
 
     test('provider exceptions retain a single structured error representation', async () => {
       const server = createServer();

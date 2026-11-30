@@ -1649,7 +1649,7 @@ export class MCPServer {
     const channelName = this.channel(args);
     const accountIdValue = this.account(args);
     const conversationTarget = this.target(args);
-    const source = this.readSource(args, channelName === 'instagram' ? 'provider' : 'index');
+    const source = this.readSource(args, 'index');
     if (channelName === 'whatsapp') {
       if (source === 'provider') {
         return this.jsonResponse(
@@ -1693,10 +1693,23 @@ export class MCPServer {
       });
     }
     if (source === 'index') {
-      throw this.canonicalError(
-        'unsupported_capability',
-        'Instagram messages are not available from the local index'
-      );
+      // DGX-2020: IG DMs live in the same `messages` table (webhook ingestion +
+      // backfill). Reading the index avoids the Graph #100 of the provider path
+      // (direct conversation-node reads are not authorized under an
+      // Instagram-Login token). Accepts both the DB id and the raw `sender-recipient`.
+      const instagramAccount = normalizeAccount(accountIdValue, 'instagram');
+      const chatId = conversationTarget.startsWith('ig_')
+        ? conversationTarget
+        : `ig_${instagramAccount}_thread_${conversationTarget}`;
+      return this.handleWhatsAppGetMessages({
+        chatId,
+        rawChatId: true,
+        platform: 'instagram',
+        account: requireAccount('instagram', instagramAccount).namespace,
+        limit: args.limit,
+        before: args.before === undefined ? undefined : String(args.before),
+        after: args.after === undefined ? undefined : String(args.after),
+      });
     }
     return this.handleInstagramGetConversationMessages({
       account: accountIdValue,
@@ -4028,21 +4041,29 @@ export class MCPServer {
     includeMetadata?: boolean;
     includeAttachments?: boolean;
     account?: string;
+    /** DGX-2020: IG ids are already account-scoped (`ig_<acct>_thread_…`) — no accountKey prefix. */
+    rawChatId?: boolean;
+    /** DGX-2020: the index holds IG rows too; defaults to 'whatsapp'. */
+    platform?: string;
   }) {
     const limit = Math.max(1, Math.min(args.limit || 100, 500));
     const order = args.order === 'asc' ? 'ASC' : 'DESC';
-    const chatId = accountKey(normalizeAccount(args.account), args.chatId);
+    const platform = args.platform === 'instagram' ? 'instagram' : 'whatsapp';
+    const chatId = args.rawChatId
+      ? args.chatId
+      : accountKey(normalizeAccount(args.account), args.chatId);
     const before = await this.resolveWhatsAppCursor(chatId, args.before);
     const after = await this.resolveWhatsAppCursor(chatId, args.after);
 
     const where = [
       args.conversationIds ? `conversation_id = ANY($1::text[])` : `conversation_id = $1`,
-      `platform = 'whatsapp'`,
+      `platform = $3`,
       `account = $2`,
     ];
     const params: any[] = [
       args.conversationIds || chatId,
       normalizeAccount(args.account, 'whatsapp'),
+      platform,
     ];
 
     if (before) {

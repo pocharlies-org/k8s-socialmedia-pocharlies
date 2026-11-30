@@ -17,11 +17,7 @@ import { test } from 'node:test';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { generateHMACSignature } from '@mcp-socialmedia/shared';
-import type {
-  CredentialChannel,
-  CredentialStore,
-  StoredCredential,
-} from '@mcp-socialmedia/shared';
+import type { CredentialChannel, CredentialStore, StoredCredential } from '@mcp-socialmedia/shared';
 import { createInstagramApp, loadAccounts } from './main';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -53,16 +49,31 @@ for (const businessAccountId of ['biz-a', '']) {
         return originalFetch(url as never, init as never);
       }) as typeof fetch;
       const accounts = loadAccounts({ env });
-      const app = await createInstagramApp({ env, accounts, credentialStore: null,
-        publisher: { publish(account, event) { events.push({ account, event }); } } });
-      const listening = await listen(app);
-    server = listening.server;
-      const body = '{ "object": "instagram", "entry": [{ "id": "biz-a", "messaging": [{ "sender": { "id": "sender-a" }, "recipient": { "id": "biz-a" }, "timestamp": 1700000000, "message": { "mid": "message-a", "text": "hello" } }] }] }';
-      const sign = (raw: string) => 'sha256=' + createHmac('sha256', env.FACEBOOK_APP_SECRET).update(raw).digest('hex');
-      const post = (signature?: string) => originalFetch(listening.base + '/webhook', {
-        method: 'POST', headers: { 'content-type': 'application/json',
-          ...(signature === undefined ? {} : { 'x-hub-signature-256': signature }) }, body,
+      const app = await createInstagramApp({
+        env,
+        accounts,
+        credentialStore: null,
+        publisher: {
+          publish(account, event) {
+            events.push({ account, event });
+          },
+        },
       });
+      const listening = await listen(app);
+      server = listening.server;
+      const body =
+        '{ "object": "instagram", "entry": [{ "id": "biz-a", "messaging": [{ "sender": { "id": "sender-a" }, "recipient": { "id": "biz-a" }, "timestamp": 1700000000, "message": { "mid": "message-a", "text": "hello" } }] }] }';
+      const sign = (raw: string) =>
+        'sha256=' + createHmac('sha256', env.FACEBOOK_APP_SECRET).update(raw).digest('hex');
+      const post = (signature?: string) =>
+        originalFetch(listening.base + '/webhook', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            ...(signature === undefined ? {} : { 'x-hub-signature-256': signature }),
+          },
+          body,
+        });
       assert.equal((await post()).status, 401);
       assert.equal((await post('sha256=' + '0'.repeat(64))).status, 401);
       assert.equal((await post(sign(JSON.stringify(JSON.parse(body))))).status, 401);
@@ -70,7 +81,15 @@ for (const businessAccountId of ['biz-a', '']) {
       assert.equal((await post(sign(body))).status, 200);
       assert.equal(events.length, 1);
       assert.equal((events[0] as { account: string }).account, 'default');
-      assert.equal((await originalFetch(listening.base + '/webhook?hub.mode=subscribe&hub.verify_token=test-verify-token&hub.challenge=challenge')).status, 200);
+      assert.equal(
+        (
+          await originalFetch(
+            listening.base +
+              '/webhook?hub.mode=subscribe&hub.verify_token=test-verify-token&hub.challenge=challenge'
+          )
+        ).status,
+        200
+      );
       accounts.get('default')!.config.appSecret = '';
       await new Promise<void>(resolve => server!.close(() => resolve()));
       server = undefined;
@@ -103,10 +122,13 @@ for (const businessAccountId of ['biz-a', '']) {
 
 test('registry app isolates account listing and keeps OAuth routes before account authorization', async () => {
   const file = join(mkdtempSync(join(tmpdir(), 'ig-registry-app-')), 'accounts.json');
-  writeFileSync(file, JSON.stringify([
-    { channel: 'instagram', accountId: 'test-one', enabled: true, secretEnv: 'ONE' },
-    { channel: 'instagram', accountId: 'second', enabled: true, secretEnv: 'TWO' },
-  ]));
+  writeFileSync(
+    file,
+    JSON.stringify([
+      { channel: 'instagram', accountId: 'test-one', enabled: true, secretEnv: 'ONE' },
+      { channel: 'instagram', accountId: 'second', enabled: true, secretEnv: 'TWO' },
+    ])
+  );
   const env = {
     SOCIAL_ACCOUNTS_FILE: file,
     INSTAGRAM_ACCOUNTS: 'test-one,second',
@@ -117,7 +139,12 @@ test('registry app isolates account listing and keeps OAuth routes before accoun
   const accounts = loadAccounts({ env });
   assert.equal(accounts.size, 2);
   assert.equal(accounts.get('test-one')?.ready, false);
-  const app = await createInstagramApp({ env, accounts, credentialStore: null, publisher: { publish() {} } });
+  const app = await createInstagramApp({
+    env,
+    accounts,
+    credentialStore: null,
+    publisher: { publish() {} },
+  });
   const { server, base } = await listen(app);
   const get = (path: string, token = '') =>
     fetch(base + path, {
@@ -128,7 +155,9 @@ test('registry app isolates account listing and keeps OAuth routes before accoun
     assert.equal((await get('/api/v1/accounts')).status, 401);
     const list = await get('/api/v1/accounts', 'one');
     assert.equal(list.headers.get('cache-control'), 'no-store');
-    assert.deepEqual(await list.json(), { accounts: [{ name: 'test-one', status: 'setup-required' }] });
+    assert.deepEqual(await list.json(), {
+      accounts: [{ name: 'test-one', status: 'setup-required' }],
+    });
     assert.equal((await get('/api/v1/second/profile', 'one')).status, 401);
     assert.equal((await get('/api/v1/test-one/profile', 'one')).status, 503);
     const oauth = await fetch(base + '/api/v1/oauth/instagram/authorize-url', {
@@ -226,7 +255,10 @@ test('flag OFF + env vacío → se conserva el abort histórico (C1)', () => {
     onFatal: msg => fatal.push(msg),
   });
   assert.equal(fatal.length, 1);
-  assert.match(fatal[0], /No accounts configured\. Set INSTAGRAM_ACCOUNTS or INSTAGRAM_ACCESS_TOKEN\./);
+  assert.match(
+    fatal[0],
+    /No accounts configured\. Set INSTAGRAM_ACCOUNTS or INSTAGRAM_ACCESS_TOKEN\./
+  );
   assert.equal(accounts.size, 0);
 
   // INSTAGRAM_ACCOUNTS malformado (enumera cuentas sin token) cae bajo la
@@ -237,7 +269,12 @@ test('flag OFF + env vacío → se conserva el abort histórico (C1)', () => {
   assert.equal(fatalOff.length, 1);
   assert.match(fatalOff[0], /No valid accounts configured\./);
   const infos: string[] = [];
-  const on = loadAccounts({ env: malformed, storeEnabled: true, onFatal: () => {}, info: m => infos.push(m) });
+  const on = loadAccounts({
+    env: malformed,
+    storeEnabled: true,
+    onFatal: () => {},
+    info: m => infos.push(m),
+  });
   // Con el store ON las cuentas enumeradas sin token NO se descartan: quedan
   // como store-only (ready false) para que /health por actor y el enrutado de
   // webhooks las conozcan.
@@ -373,15 +410,32 @@ test('store-only accounts (INSTAGRAM_ACCOUNTS sin token) se registran y enrutan 
     env,
     accounts,
     credentialStore: null,
-    publisher: { publish(account, event) { events.push({ account, text: event.text }); } },
+    publisher: {
+      publish(account, event) {
+        events.push({ account, text: event.text });
+      },
+    },
   });
   const { server, base } = await listen(app);
   try {
     const raw = JSON.stringify({
       object: 'instagram',
-      entry: [{ id: '25864160563286488', messaging: [{ sender: { id: 's-1' }, recipient: { id: '25864160563286488' }, timestamp: 1700000000, message: { mid: 'm-1', text: 'hola' } }] }],
+      entry: [
+        {
+          id: '25864160563286488',
+          messaging: [
+            {
+              sender: { id: 's-1' },
+              recipient: { id: '25864160563286488' },
+              timestamp: 1700000000,
+              message: { mid: 'm-1', text: 'hola' },
+            },
+          ],
+        },
+      ],
     });
-    const sign = 'sha256=' + createHmac('sha256', env.FACEBOOK_APP_SECRET).update(raw).digest('hex');
+    const sign =
+      'sha256=' + createHmac('sha256', env.FACEBOOK_APP_SECRET).update(raw).digest('hex');
     const res = await fetch(`${base}/webhook`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-hub-signature-256': sign },
@@ -389,9 +443,104 @@ test('store-only accounts (INSTAGRAM_ACCOUNTS sin token) se registran y enrutan 
     });
     assert.equal(res.status, 200);
     await new Promise(r => setTimeout(r, 50));
-    assert.deepEqual(events, [{ account: 'skirmshop', text: 'hola' }],
-      'el id de negocio de una cuenta store-only debe enrutar el evento a su cuenta');
+    assert.deepEqual(
+      events,
+      [{ account: 'skirmshop', text: 'hola' }],
+      'el id de negocio de una cuenta store-only debe enrutar el evento a su cuenta'
+    );
   } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
+// DGX-2020: a store-only account WITH an fbAccessToken must still register its IG user
+// id (via the Facebook Login discovery branch) so its DMs route to it and not to the
+// first account, and so the peer-username lookup has an authorized Graph surface.
+test('store-only + fbAccessToken: registra el id de IG, enruta el DM a su cuenta y resuelve el @usuario', async () => {
+  const originalFetch = globalThis.fetch;
+  const IG_USER_ID = '17841444094675941';
+  const events: Array<{ account: string; senderUsername?: string }> = [];
+  const env = {
+    // barbelpapis first: the fallback for an unregistered recipient is the FIRST account,
+    // so routing to skirmshop can only come from the id registered by the fb branch.
+    INSTAGRAM_ACCOUNTS: 'barbelpapis,skirmshop',
+    INSTAGRAM_BARBELPAPIS_BUSINESS_ACCOUNT_ID: '26215012984785350',
+    INSTAGRAM_SKIRMSHOP_BUSINESS_ACCOUNT_ID: '25864160563286488',
+    INSTAGRAM_SKIRMSHOP_FB_ACCESS_TOKEN: 'fb-user-token',
+    FACEBOOK_APP_SECRET: 'test-app-secret',
+    WEBHOOK_VERIFY_TOKEN: 'test-verify-token',
+  } as NodeJS.ProcessEnv;
+  globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
+    const u = String(url);
+    if (u.includes('/me/accounts')) {
+      return new Response(
+        JSON.stringify({
+          data: [{ instagram_business_account: { id: IG_USER_ID, username: 'skirmshopes' } }],
+        }),
+        { status: 200 }
+      );
+    }
+    if (u.includes('/conversations')) {
+      return new Response(
+        JSON.stringify({
+          data: [{ participants: { data: [{ id: 's-1', username: 'pepe_gr' }] } }],
+        }),
+        { status: 200 }
+      );
+    }
+    if (u.includes('graph.instagram.com')) return new Response('{}', { status: 400 });
+    return originalFetch(url as never, init as never);
+  }) as typeof fetch;
+  const accounts = loadAccounts({
+    env,
+    storeEnabled: true,
+    onFatal: () => assert.fail('no debía abortar'),
+    info: () => {},
+  });
+  const app = await createInstagramApp({
+    env,
+    accounts,
+    credentialStore: null,
+    publisher: {
+      publish(account, event) {
+        events.push({ account, senderUsername: event.senderUsername });
+      },
+    },
+  });
+  const { server, base } = await listen(app);
+  try {
+    const raw = JSON.stringify({
+      object: 'instagram',
+      entry: [
+        {
+          id: IG_USER_ID,
+          messaging: [
+            {
+              sender: { id: 's-1' },
+              recipient: { id: IG_USER_ID },
+              timestamp: 1700000000,
+              message: { mid: 'm-1', text: 'hola' },
+            },
+          ],
+        },
+      ],
+    });
+    const sign =
+      'sha256=' + createHmac('sha256', env.FACEBOOK_APP_SECRET).update(raw).digest('hex');
+    const res = await originalFetch(`${base}/webhook`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-hub-signature-256': sign },
+      body: raw,
+    });
+    assert.equal(res.status, 200);
+    await new Promise(r => setTimeout(r, 100));
+    assert.deepEqual(
+      events,
+      [{ account: 'skirmshop', senderUsername: 'pepe_gr' }],
+      'el DM dirigido al id de IG registrado debe enrutarse a skirmshop (no al primer account) y salir con el @usuario'
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
 });

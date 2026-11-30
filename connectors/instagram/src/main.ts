@@ -3,14 +3,10 @@ import { instagramMeUrl } from './url-config';
 
 import express, { Express, Request, Response } from 'express';
 import pino from 'pino';
-import {
-  CredentialStore,
-  actorFromHeaders,
-  credentialStoreEnabled,
-} from '@mcp-socialmedia/shared';
+import { CredentialStore, actorFromHeaders, credentialStoreEnabled } from '@mcp-socialmedia/shared';
 import { connectorApiGate } from './api-gate';
 import { discoverFacebookInstagramAccount, InstagramAPI, InstagramConfig } from './instagram-api';
-import { WebhookEvent, WebhookLog, createWebhookRouter } from './webhook';
+import { WebhookEvent, WebhookLog, createWebhookRouter, mapPeerUsernames } from './webhook';
 import { webhookAuthorization } from './webhook-access';
 import { loadConfiguredAccounts, accountAuthorization, secretMatches } from './account-access';
 import { InstagramEventPublisher } from './publisher';
@@ -69,9 +65,7 @@ export interface LoadAccountsOptions {
  * `zeroAccounts`, so the audit rule "any account-env boot abort obeys the
  * flag" holds in one place.
  */
-export function loadAccounts(
-  opts: LoadAccountsOptions = {}
-): Map<string, AccountEntry> {
+export function loadAccounts(opts: LoadAccountsOptions = {}): Map<string, AccountEntry> {
   const env = opts.env ?? process.env;
   const storeEnabled = opts.storeEnabled ?? credentialStoreEnabled(env);
   const die =
@@ -128,7 +122,9 @@ export function loadAccounts(
         // /health's per-actor view and its business id for webhook routing.
         if (storeEnabled) {
           accounts.set(name, { name, ready: false, api: new InstagramAPI(config), config });
-          info(`Loaded store-only account ${name} — no legacy ACCESS_TOKEN, credential-store ENABLED`);
+          info(
+            `Loaded store-only account ${name} — no legacy ACCESS_TOKEN, credential-store ENABLED`
+          );
         } else {
           logger.warn({ account: name }, `Skipping account — no ${prefix}ACCESS_TOKEN`);
         }
@@ -203,8 +199,6 @@ export function metaAppSecrets(
   return [...new Set(secrets.filter((secret): secret is string => !!secret))];
 }
 
-
-
 /**
  * Build a reverse lookup: accountId → account name (for webhook routing).
  * We register BOTH id formats because Meta uses different IDs depending on API version:
@@ -221,7 +215,11 @@ async function registerInstagramIds(
     if (entry.config.businessAccountId) {
       bizIdToAccount.set(entry.config.businessAccountId, name);
     }
-    if (entry.ready === false) continue;
+    // DGX-2020: a store-only account with an fbAccessToken still resolves its IG
+    // user id through the Facebook Login branch below — without it the webhook
+    // recipient id never enters bizIdToAccount and its DMs fall back to the
+    // first account (barbelpapis DMs were filed under skirmshop).
+    if (entry.ready === false && !entry.config.fbAccessToken) continue;
     // Fetch the Instagram User ID (user_id) from /me and register it too
     try {
       const meUrl = instagramMeUrl(entry.config.accessToken);
@@ -296,24 +294,80 @@ export async function createInstagramApp(opts: InstagramAppOptions): Promise<Exp
   const bizIdToAccount = await registerInstagramIds(accounts);
 
   const app = express();
-  app.use(express.json({ verify: (req, _res, buffer) => {
-    (req as typeof req & { rawBody?: Buffer }).rawBody = Buffer.from(buffer);
-  } }));
+  app.use(
+    express.json({
+      verify: (req, _res, buffer) => {
+        (req as typeof req & { rawBody?: Buffer }).rawBody = Buffer.from(buffer);
+      },
+    })
+  );
   const verifyToken = configured ? env.WEBHOOK_VERIFY_TOKEN || '' : WEBHOOK_VERIFY_TOKEN;
   // CONTRACT: http.instagram-connector.webhook.v1 — raw-body signature required in every account mode.
   // Meta signs webhooks in both registry and legacy environment account modes.
-  const webhookAccounts = configured ?? new Map([...accounts].map(([name, entry]) => [name, {
-    ready: entry.ready ?? Boolean(entry.config.accessToken),
-    config: entry.config,
-  }]));
-  if (configured) app.use('/webhook', webhookAuthorization(webhookAccounts, bizIdToAccount, verifyToken));
+  const webhookAccounts =
+    configured ??
+    new Map(
+      [...accounts].map(([name, entry]) => [
+        name,
+        {
+          ready: entry.ready ?? Boolean(entry.config.accessToken),
+          config: entry.config,
+        },
+      ])
+    );
+  if (configured)
+    app.use('/webhook', webhookAuthorization(webhookAccounts, bizIdToAccount, verifyToken));
+
+  // DGX-2020: DM webhooks arrive without a username (peers showed as numeric IGSIDs
+  // in /messages). Resolved lazily per sender from the conversations list (the only
+  // Graph surface that yields peer usernames under an Instagram-Login token), cached
+  // per account 1 h. shortcut: negative results cache too; a brand-new conversation
+  // may resolve on its next DM — the ingestion never overwrites a real name with a number.
+  const peerUsernames = new Map<string, { name?: string; at: number }>();
+  const PEER_TTL_MS = 60 * 60 * 1000;
+  const resolvePeerUsername = async (
+    account: string,
+    senderId: string
+  ): Promise<string | undefined> => {
+    const key = `${account}:${senderId}`;
+    const hit = peerUsernames.get(key);
+    if (hit && Date.now() - hit.at < PEER_TTL_MS) return hit.name;
+    const entry = accounts.get(account);
+    // store-only (no token) cannot query Graph — publish without enriching.
+    // An fbAccessToken (Facebook Login) authorizes the conversations read too.
+    if (
+      !entry ||
+      !((entry.ready ?? Boolean(entry.config.accessToken)) || entry.config.fbAccessToken)
+    )
+      return undefined;
+    let names = new Map<string, string>();
+    try {
+      names = mapPeerUsernames(await accounts.get(account)?.api?.getConversations(50));
+    } catch (err) {
+      opts.log?.warn({ account, err: String(err) }, 'peer username lookup failed');
+    }
+    let name: string | undefined;
+    for (const [id, username] of names)
+      peerUsernames.set(`${account}:${id}`, { name: username, at: Date.now() });
+    if (names.has(senderId)) name = names.get(senderId);
+    else peerUsernames.set(key, { name: undefined, at: Date.now() });
+    return name;
+  };
 
   // Webhook routes — shared endpoint, routes by business account ID in payload
   app.use(
     '/',
-    createWebhookRouter(verifyToken, bizIdToAccount, (account, event) => {
-      publisher.publish(account, event);
-    }, { secrets: metaAppSecrets(env, accounts), log: opts.log })
+    createWebhookRouter(
+      verifyToken,
+      bizIdToAccount,
+      async (account, event) => {
+        if (event.type === 'dm' && !event.senderUsername && event.senderId) {
+          event.senderUsername = await resolvePeerUsername(account, event.senderId);
+        }
+        publisher.publish(account, event);
+      },
+      { secrets: metaAppSecrets(env, accounts), log: opts.log }
+    )
   );
 
   // Health check — all accounts
@@ -357,10 +411,19 @@ export async function createInstagramApp(opts: InstagramAppOptions): Promise<Exp
   // List available accounts
   app.get('/api/v1/accounts', (req, res) => {
     if (configured) {
-      const token = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : '';
-      const list = [...configured.values()].filter(entry => secretMatches(token, entry.secret))
-        .map(entry => ({ name: entry.name, status: entry.ready ? 'configured' : 'setup-required' }));
-      if (!list.length) { res.status(401).json({ error: 'Authentication required' }); return; }
+      const token = req.headers.authorization?.startsWith('Bearer ')
+        ? req.headers.authorization.slice(7)
+        : '';
+      const list = [...configured.values()]
+        .filter(entry => secretMatches(token, entry.secret))
+        .map(entry => ({
+          name: entry.name,
+          status: entry.ready ? 'configured' : 'setup-required',
+        }));
+      if (!list.length) {
+        res.status(401).json({ error: 'Authentication required' });
+        return;
+      }
       res.setHeader('Cache-Control', 'no-store');
       res.json({ accounts: list });
       return;
@@ -374,8 +437,10 @@ export async function createInstagramApp(opts: InstagramAppOptions): Promise<Exp
 
   function getAccount(name: string): AccountEntry | undefined {
     if (configured) return accounts.get(name);
-    return accounts.get(name.toLowerCase()) ||
-      (accounts.size === 1 ? accounts.values().next().value : undefined);
+    return (
+      accounts.get(name.toLowerCase()) ||
+      (accounts.size === 1 ? accounts.values().next().value : undefined)
+    );
   }
 
   // === SC-1194 P1: Instagram Login pairing (per-sub) ===
@@ -496,7 +561,10 @@ export async function createInstagramApp(opts: InstagramAppOptions): Promise<Exp
   if (configured) {
     const authorize = accountAuthorization(configured);
     app.use('/api/v1/:account', (req, res, next) => {
-      if (credentialStore && actorFromHeaders(req.headers).sub) { next(); return; }
+      if (credentialStore && actorFromHeaders(req.headers).sub) {
+        next();
+        return;
+      }
       authorize(req, res, next);
     });
   }
