@@ -116,9 +116,11 @@ images:
   # deploy/prod@381ed41 = #549: la ruta de envío publica el OUTBOUND en
   # instagram.{cuenta}.dm.sent — Meta no manda webhook de lo propio — para que los
   # envíos por MCP queden guardados en /messages). Digest en Harbor (crane digest).
+  # DGX-1958 30-11: v1.3.211 -> v1.3.215 (run 46393964220, deploy/prod@9740830) — el webhook
+  # IG normaliza s/ms: las DM ya no se guardan con wa_timestamp de año 58883 (500 en stats).
   - name: harbor.e-dani.com/homelab/whatsappmcp-instagram-connector
-    newTag: v1.3.211
-    digest: sha256:cc7d6040dfdb4437d9729aefdf5dddf780e181326abaa413b1f0d3aa0809d71f
+    newTag: v1.3.215
+    digest: sha256:8a7e8578d215b601f2ff9bea93b16ad2426e162e3d0396ebb5dd1077f0cb8f63
   # fase 3: v1.3.64 (run 36568095620) trajo las migraciones 009/010 (#95/#108);
   # v1.3.65 (run 36603533264, deploy/prod@c8cce97) añade PR-3 #110 (social_delete_message
   # por POST /messages/delete); v1.3.66 (run 36612247560, deploy/prod@c36993e) añade la
