@@ -120,9 +120,16 @@ images:
   # deploy/prod@f517e81 = #565 + #564: el timestamp del webhook IG ya viene en ms;
   # `webhookTimestampToIso` normaliza s/ms por magnitud en las dos rutas de DM —
   # antes las filas caían en año 58883 y salían arriba del todo en /messages).
+  # DGX-2020 30-11: v1.3.216 -> v1.3.217 (Release Production run 46493750577,
+  # deploy/prod@d8e07fa = #570): el DM publicado sale enriquecido con el @usuario del
+  # par (lookup por /conversations?fields=participants, única superficie bajo
+  # Instagram-Login; antes el hilo se llamaba con el IGSID numérico), y una cuenta
+  # store-only con fbAccessToken registra su id de IG al arrancar — sin él el
+  # recipient.id del webhook caía al primer account (los DM de @barbelpapis se
+  # guardaban bajo skirmshop). Digest en Harbor (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-instagram-connector
-    newTag: v1.3.216
-    digest: sha256:bddd67e27f91a8a6ea270fe39540c9f325d271d09d6cb9d55e96d4328a2565af
+    newTag: v1.3.217
+    digest: sha256:28a5cc47352c9b12b0d2cfca6a086be567958d7f762d389100ac5df6ad7398c1
   # fase 3: v1.3.64 (run 36568095620) trajo las migraciones 009/010 (#95/#108);
   # v1.3.65 (run 36603533264, deploy/prod@c8cce97) añade PR-3 #110 (social_delete_message
   # por POST /messages/delete); v1.3.66 (run 36612247560, deploy/prod@c36993e) añade la
@@ -261,9 +268,15 @@ images:
   # DGX-1978 29-11: v1.3.210 -> v1.3.211 (run 46310236381, deploy/prod@381ed41, que contiene #549):
   # la ingesta IG escribe direction OUTBOUND de los envíos publicados por el conector, sin pisar el
   # nombre del hilo. Conserva las migraciones 048/049 de DGX-1980. Digest en Harbor (crane digest).
+  # DGX-2020 30-11: v1.3.211 -> v1.3.217 (run 46493750577, deploy/prod@d8e07fa = #570,
+  # trae también #565/#569): social_list_messages de instagram lee el índice (tabla
+  # messages) por defecto — antes fallaba con el #100 de Graph; el upsert de
+  # conversations no pisa un @username real con un IGSID numérico. Mueve también
+  # mcp-sse, social-api, brain-windows y el Job de migración (sin migraciones nuevas
+  # entre 211 y 217). Digest en Harbor (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.211
-    digest: sha256:6101397053570e05b9f79f5a2dd3ea29b61aabb58823b5774112ec98bb2c7e19
+    newTag: v1.3.217
+    digest: sha256:d9fc679057f1bfabb5c02a18a5ab923f80c390901f7fcc025b7f97438ee22888
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).
