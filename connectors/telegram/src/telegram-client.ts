@@ -1908,7 +1908,11 @@ export class TelegramClientWrapper extends EventEmitter {
     if (!this.connected) throw new Error('Not connected');
     return withDownloadDeadline(async signal => {
       const client = telegramReadClient(this.client.withParams({ abortSignal: signal }), signal);
-      const photos: readonly any[] = await client.getProfilePhotos(toMtcutePeer(peerId), { limit });
+      // getProfilePhotos needs the peer resolvable (it is not fetched by id):
+      // getPeer resolves it through the API and caches it, like downloadPeerPhoto.
+      const peer: any = await client.getPeer(toMtcutePeer(peerId));
+      signal.throwIfAborted();
+      const photos: readonly any[] = await client.getProfilePhotos(peer, { limit });
       const out: Buffer[] = [];
       for (const photo of photos) {
         signal.throwIfAborted();
