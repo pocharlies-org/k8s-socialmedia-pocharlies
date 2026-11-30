@@ -1215,6 +1215,20 @@ contracts:
     (Retry-After); operation deadlines return 504. Registered with the sending gate
     (the route predates the registry). The path, the body fields and the 200 shape are contract: changing
     any is breaking — a new `.v2` entry beside this one.'
+- id: http.telegram-connector.peers-photos.v1
+  kind: http-route
+  value: /peers/:id/photos
+  role: provider
+  files:
+  - connectors/telegram/src/api/controller.ts
+  status: active
+  note: 'HMAC-signed GET (INFRA-1655), consumed by the Sauvage verification bot (sauvage-verificacion):
+    the member complies if ANY visible profile photo shows a face, not just the main one. Download up
+    to `?limit=N` profile photos of a USER (mtcute getProfilePhotos; default 5, clamped 1..10), most
+    recent first — photos[0] is the current profile photo. 200 {photos: [{data: base64, size}],
+    contentType: image/jpeg}; 404 no accessible photo (privacy); 503 not connected or transient upstream
+    failure (Retry-After); the shared 20 s deadline returns 504. Animated avatars are skipped; chats
+    throw (getProfilePhotos is user-only). peers-photo.v1 is untouched.'
 - id: http.instagram-connector.webhook.v1
   kind: http-route
   value: /webhook

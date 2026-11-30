@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { ejecutarPasada } from './pasada';
 import { configBase, dbFalsa, ejecutarConLogsSilenciados, fetchTelegram } from './test-harness';
 
@@ -78,4 +80,52 @@ test('barrido: pide paginas hasta la corta y no una sola peticion de 1000', asyn
   assert.equal(peticiones.length, 2, 'dos paginas: 200 + 146 (la corta termina el barrido)');
   assert.ok(peticiones[0].includes('offset=0'), 'primera pagina desde offset=0');
   assert.ok(peticiones[1].includes('offset=200'), 'segunda pagina desde offset=200');
+});
+
+test('INFRA-1655: la cara en la foto secundaria da cara (el miembro no es expulsable)', async () => {
+  // El caso medido del 30-11: la principal es un recorte de cuerpo y la cara
+  // esta en otra foto del perfil. Con la foto principal sola daba sin_cara.
+  const db = dbFalsa();
+  const cfg = configBase();
+  const vision: string[] = [];
+  const fetchImpl = async (url: string, init?: { body?: string }) => {
+    if (url.includes('/photos')) {
+      return {
+        status: 200,
+        text: async () =>
+          JSON.stringify({ photos: [{ data: 'Rk9UTzE=', size: 5 }, { data: 'Rk9UTzI=', size: 5 }] }),
+      };
+    }
+    if (url.includes('/participants')) {
+      return {
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            participants: [{ id: '7848737553', firstName: 'Adri', lastName: null, username: null, isBot: false }],
+            total: 1,
+          }),
+      };
+    }
+    const cuerpo = String(init?.body ?? '');
+    const v = cuerpo.includes('Rk9UTzI=') ? 'cara' : 'sin_cara';
+    vision.push(v);
+    return {
+      status: 200,
+      text: async () => JSON.stringify({ choices: [{ message: { content: `{"veredicto": "${v}"}` } }] }),
+    };
+  };
+  await ejecutarConLogsSilenciados(cfg, db, fetchImpl);
+
+  // params: [account, user_id, verdict, raw_text] — aqui se mira el veredicto.
+  const guardados = db.queries
+    .filter(q => q.sql.includes('INSERT INTO savage_verdicts'))
+    .map(q => String(q.params[2]));
+  assert.deepEqual(guardados, ['cara'], 'la cara de la 2a foto salva al miembro');
+  assert.equal(vision.length, 2, 'probo la 1a (sin_cara) y paro en la 2a (cara)');
+  // Evidencia en disco: cada foto bajada, indexada.
+  assert.deepEqual(
+    ['7848737553-1.jpg', '7848737553-2.jpg'].map(f => existsSync(join(cfg.fotosDir, f))),
+    [true, true],
+    'cada foto bajada queda en fotosDir como evidencia'
+  );
 });

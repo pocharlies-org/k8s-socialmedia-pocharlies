@@ -33,6 +33,18 @@ function respondRateLimit(res: Response, error: unknown): boolean {
   return true;
 }
 
+/** Error mapping shared by the download routes: 429/503 with Retry-After, 504 deadline, 502 rest. */
+function respondDownloadError(res: Response, error: unknown): void {
+  if (respondRateLimit(res, error)) return;
+  const retryAfter = telegramDownloadRetryAfter(error);
+  if (retryAfter !== null) {
+    res.set('Retry-After', String(retryAfter));
+    res.status(503).json({ error: 'Telegram media temporarily unavailable', retryAfter });
+    return;
+  }
+  res.status(isTelegramDownloadTimeout(error) ? 504 : 502).json({ error: String(error) });
+}
+
 function downloadRoute(
   download: (req: Request) => Promise<Buffer | null>,
   absent: string,
@@ -52,14 +64,7 @@ function downloadRoute(
           ...(contentType ? { contentType } : {}),
         });
       } catch (error) {
-        if (respondRateLimit(res, error)) return;
-        const retryAfter = telegramDownloadRetryAfter(error);
-        if (retryAfter !== null) {
-          res.set('Retry-After', String(retryAfter));
-          res.status(503).json({ error: 'Telegram media temporarily unavailable', retryAfter });
-          return;
-        }
-        res.status(isTelegramDownloadTimeout(error) ? 504 : 502).json({ error: String(error) });
+        respondDownloadError(res, error);
       }
     })();
   };
@@ -1454,6 +1459,36 @@ export function createRouter(
       'No photo',
       'image/jpeg'
     )(req, res);
+  });
+
+  /**
+   * GET /peers/:id/photos?limit=N - Download up to N profile photos of a user
+   * (INFRA-1655), most recent first: photos[0] is the current profile photo.
+   * The bot Sauvage audits every visible photo, not just the main one.
+   */
+  // CONTRACT: http.telegram-connector.peers-photos.v1
+  router.get('/peers/:id/photos', (req: Request, res: Response): void => {
+    if (!client.isClientConnected()) {
+      res.status(503).json({ error: 'Not connected to Telegram' });
+      return;
+    }
+    const requested = Number.parseInt(String(req.query.limit ?? ''), 10);
+    const limit = Number.isFinite(requested) ? Math.min(10, Math.max(1, requested)) : 5;
+    void (async () => {
+      try {
+        const buffers = await client.downloadPeerPhotos(req.params.id, limit);
+        if (!buffers.length) {
+          res.status(404).json({ error: 'No photos' });
+          return;
+        }
+        res.json({
+          photos: buffers.map(b => ({ data: b.toString('base64'), size: b.length })),
+          contentType: 'image/jpeg',
+        });
+      } catch (error) {
+        respondDownloadError(res, error);
+      }
+    })();
   });
 
   /**

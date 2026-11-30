@@ -21,9 +21,11 @@ ningún miembro ni expulsa a nadie; solo informa.
   de dudosos por la propia sesión), `main-informe.ts` (informe a Dani) y
   `main-moderacion.ts` (parte B, INFRA-746; inerte con `SAUVAGE_MODERATION=off`).
 - Con Telegram solo habla por las rutas HTTP del conector: barrido
-  `GET /api/v1/chats/:id/participants` y foto `GET /api/v1/peers/:id/photo` por
-  `professional`; informe `POST /api/v1/messages/:chatId` por `personal`. Todo
-  firmado con `CONNECTOR_SHARED_SECRET`. El bot no abre clientes MTProto
+  `GET /api/v1/chats/:id/participants` y fotos `GET /api/v1/peers/:id/photos?limit=5`
+  (INFRA-1655: se prueban en orden, la actual primero, hasta la primera `cara`;
+  la cara puede estar en cualquier foto del perfil) por `professional`; informe
+  `POST /api/v1/messages/:chatId` por `personal`. Todo firmado con
+  `CONNECTOR_SHARED_SECRET`. El bot no abre clientes MTProto
   (lo afirma `sauvage-verificacion/src/sin-mtproto.test.ts`).
 - Estado: Postgres `whatsappmcp`, tablas `savage_verdicts` / `savage_actions`
   (migración 042, la aplica el Job PreSync `whatsapp-mcp-migrate`). Cada pasada
@@ -36,10 +38,13 @@ ningún miembro ni expulsa a nadie; solo informa.
   `pasada_at`; migración 044). El `ses_` del log del pod se lo lleva
   `savage-pod-reaper` a las 2 h del éxito — la fila de la BD es la prueba estable;
   el grep de logs (`pasada-sesion ses=`) sigue valiendo solo el mismo día.
-- Veredictos: `cara | sin_cara | dudoso | no_auditar`. Sin foto visible para la
-  cuenta (404) = `dudoso`; un 504 de la foto (corte de 20 s del conector), un
-  error del modelo o una salida no parseable = `no_auditar`, **nunca**
-  `sin_cara`. El texto bruto de cada veredicto queda en `savage_verdicts.raw_text`.
+- Veredictos: `cara | sin_cara | dudoso | no_auditar`. El miembro cumple si
+  CUALQUIER foto visible muestra la cara (INFRA-1655); si ninguna la da vale el
+  veredicto de la principal. Sin ninguna foto visible para la cuenta (404) =
+  `dudoso`; un 504 de la descarga (corte del plazo del conector), un error del
+  modelo o una salida no parseable = `no_auditar`, **nunca** `sin_cara`. El
+  texto bruto de cada veredicto queda en `savage_verdicts.raw_text` (marca qué
+  foto decidió, p. ej. `foto 2/2:`).
 
 ## Moderación: activación y pausa (INFRA-746)
 

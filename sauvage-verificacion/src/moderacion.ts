@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { ConnectorClient, descargarFoto, listarParticipantes, type FetchFn } from './connector-client';
+import { ConnectorClient, descargarFotos, listarParticipantes, type FetchFn } from './connector-client';
 import {
   accionesPorUsuario,
   guardarVeredicto,
@@ -8,7 +8,7 @@ import {
   type Accion,
   type EstadoDb,
 } from './estado';
-import { veredictoDeVision, type Veredicto } from './vision';
+import { veredictoHastaCara, type Veredicto } from './vision';
 
 /**
  * Moderacion del bot Sauvage (INFRA-746, parte B de INFRA-125).
@@ -401,17 +401,18 @@ export function crearApiModeracion(
       return new Set(ps.map(p => p.id));
     },
     async reauditar(userId) {
-      const foto = await descargarFoto(pro, userId);
-      if (!foto.ok) {
-        if (foto.clase === 'sin_foto') return { verdict: 'dudoso', rawText: 'sin foto visible para la cuenta (404)' };
-        if (foto.clase === 'timeout') return { verdict: 'no_auditar', rawText: 'descarga de foto cortada a los 20 s (504)' };
-        return { verdict: 'no_auditar', rawText: `descarga de fallo (status=${foto.status})` };
+      // INFRA-1655: la cara puede estar en cualquier foto del perfil; se
+      // prueban en orden hasta la primera `cara` antes de dar por incumplido.
+      const fotos = await descargarFotos(pro, userId);
+      if (!fotos.ok) {
+        if (fotos.clase === 'sin_foto') return { verdict: 'dudoso', rawText: 'sin fotos visibles para la cuenta (404)' };
+        if (fotos.clase === 'timeout') return { verdict: 'no_auditar', rawText: 'descarga de fotos cortada por el plazo del conector (504)' };
+        return { verdict: 'no_auditar', rawText: `descarga de fallo (status=${fotos.status})` };
       }
-      const v = await veredictoDeVision({
+      const v = await veredictoHastaCara(fotos.fotos, {
         url: cfg.litellmUrl,
         apiKey: cfg.litellmKey,
         model: cfg.visionModel,
-        photoBase64: foto.base64,
         prompt: cfg.promptVision,
         fetchImpl,
       });

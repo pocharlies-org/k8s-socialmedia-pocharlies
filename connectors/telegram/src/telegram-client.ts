@@ -1897,6 +1897,36 @@ export class TelegramClientWrapper extends EventEmitter {
   }
 
   /**
+   * Download up to `limit` profile photos of a USER (mtcute
+   * `getProfilePhotos`), most recent first: `out[0]` is the current profile
+   * photo. Empty array when the user has no accessible photo (privacy).
+   * Animated avatars are skipped: they are not a still jpeg. Chats throw
+   * (getProfilePhotos is user-only). Shares the operation's deadline with all
+   * downloads, like downloadPeerPhoto.
+   */
+  async downloadPeerPhotos(peerId: string, limit: number): Promise<Buffer[]> {
+    if (!this.connected) throw new Error('Not connected');
+    return withDownloadDeadline(async signal => {
+      const client = telegramReadClient(this.client.withParams({ abortSignal: signal }), signal);
+      const photos: readonly any[] = await client.getProfilePhotos(toMtcutePeer(peerId), { limit });
+      const out: Buffer[] = [];
+      for (const photo of photos) {
+        signal.throwIfAborted();
+        if (photo?.isAnimatedAvatar) continue;
+        try {
+          const u8 = await client.downloadAsBuffer(photo, { abortSignal: signal });
+          if (u8 && u8.length > 0) out.push(Buffer.from(u8));
+        } catch (e) {
+          signal.throwIfAborted();
+          // An unsupported photo shape skips this photo, not the whole list.
+          if (!(e instanceof MtArgumentError) && !(e instanceof MtUnsupportedError)) throw e;
+        }
+      }
+      return out;
+    });
+  }
+
+  /**
    * Resolve a media reference to something mtcute can upload.
    *
    * Fetch remote http(s) URLs connector-side and upload the bytes. Passing a URL
