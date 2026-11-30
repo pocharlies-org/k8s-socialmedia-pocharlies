@@ -7,6 +7,7 @@ import { EventConsumers } from './infrastructure/events/consumers';
 import { MessageIngestionService } from './application/message-ingestion.service';
 import { InstagramIngestionService } from './application/instagram-ingestion.service';
 import { EmbeddingJob } from './infrastructure/jobs/embedding-job';
+import { NotificationDispatcher } from './infrastructure/events/notification-dispatch';
 
 // SC-1239 C2: no hardcoded fallback — fail at startup naming the variable.
 const DATABASE_URL = process.env.DATABASE_URL;
@@ -41,6 +42,10 @@ async function main() {
   const consumers = new EventConsumers(NATS_URL, ingestionService, NATS_CA_CERT, instagramService);
   await consumers.connect();
 
+  // DGX-1999: notificaciones iOS por chat (banner normal). Apagado sin ALERTAS_HMAC_NOTIFICACIONES.
+  const notificationDispatcher = new NotificationDispatcher(dbPool, NATS_URL, NATS_CA_CERT);
+  await notificationDispatcher.start().catch(e => console.error('notification dispatch:', e));
+
   const healthServer = createServer((req, res) => {
     if (req.url === '/health') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -70,6 +75,7 @@ async function main() {
   const shutdown = async (signal: string) => {
     console.log(`${signal} received, shutting down...`);
     if (embeddingJob) await embeddingJob.stop();
+    await notificationDispatcher.stop();
     await consumers.disconnect();
     await dbPool.end();
     healthServer.close();

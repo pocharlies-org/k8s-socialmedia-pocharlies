@@ -2141,7 +2141,13 @@ contracts:
     (k8s-agentgateway-pocharlies PR #263). INFRA-278: aditivo — social_manage_chat suma deleteChat y
     leaveChat al enum de action (exigen confirm:true + idempotencyKey, auditoría moderation_audit
     reutilizada con target_user_id NULL, migración 046); el catálogo sigue en 79 tools y el digest
-    cambia: re-venta en AgentGateway al desplegar; consume http.telegram-connector.chat-lifecycle.v1.'
+    cambia: re-venta en AgentGateway al desplegar; consume http.telegram-connector.chat-lifecycle.v1.
+    DGX-1999: aditivo — social_manage_notifications (effect internalWrite, authScope social.write,
+    política de notificación por chat: instant|silent|digest + coalesceS, tabla
+    notification_policies, migración 050), catálogo 79→80, digest
+    sha256:9bfbd65cc7e13d4e9da39e821c8521e4deafe072875856bda2302f2526a00b3d; re-venta en AgentGateway
+    al desplegar. Consume dgx.app.alertas.v1 con nivel=normal (clase de máquina `notificaciones`)
+    desde el dispatch de mcp-server y el CronJob notification-digest.'
 - id: http.whatsapp-connector.auth-qr.v2
   kind: http-route
   value: /api/v2/auth/qr

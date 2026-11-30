@@ -855,6 +855,8 @@ export class MCPServer {
         return this.canonicalEditMessage(args);
       case 'markRead':
         return this.canonicalMarkRead(args);
+      case 'manageNotifications':
+        return this.handleManageNotifications(args);
       case 'createDraft':
         this.requireChannel(args, 'whatsapp');
         return this.handleDraftReply({
@@ -6300,6 +6302,47 @@ export class MCPServer {
       `/api/v1/messages/read/${encodeURIComponent(bareWhatsAppJid(args.chatId))}`
     );
     return this.jsonResponse(data);
+  }
+
+  /** DGX-1999: política de notificaciones iOS por chat (tabla `notification_policies`). */
+  private async handleManageNotifications(args: Record<string, any>) {
+    const action = args.action;
+    if (action === 'list') {
+      const { rows } = await this.dbClient.query(
+        'SELECT chat_id, mode, coalesce_s FROM notification_policies ORDER BY chat_id'
+      );
+      return this.jsonResponse({ policies: rows });
+    }
+    if (action !== 'set' && action !== 'get') {
+      throw new McpError(ErrorCode.InvalidParams, 'social_manage_notifications: action debe ser set|get|list.');
+    }
+    if (!args.target) {
+      throw new McpError(ErrorCode.InvalidParams, 'social_manage_notifications requiere target (conversationId).');
+    }
+    if (action === 'get') {
+      const { rows } = await this.dbClient.query(
+        'SELECT chat_id, mode, coalesce_s FROM notification_policies WHERE chat_id = $1',
+        [args.target]
+      );
+      return this.jsonResponse({ policy: rows[0] ?? null });
+    }
+    const mode = args.mode;
+    if (!['instant', 'silent', 'digest'].includes(mode)) {
+      throw new McpError(ErrorCode.InvalidParams, 'mode debe ser instant|silent|digest.');
+    }
+    const coalesceS = Number(args.coalesceS ?? 0);
+    if (!Number.isInteger(coalesceS) || coalesceS < 0 || coalesceS > 3600) {
+      throw new McpError(ErrorCode.InvalidParams, 'coalesceS debe ser un entero de 0 a 3600.');
+    }
+    const { rows } = await this.dbClient.query(
+      `INSERT INTO notification_policies (chat_id, mode, coalesce_s)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (chat_id) DO UPDATE
+         SET mode = EXCLUDED.mode, coalesce_s = EXCLUDED.coalesce_s, updated_at = NOW()
+       RETURNING chat_id, mode, coalesce_s`,
+      [String(args.target), mode, coalesceS]
+    );
+    return this.jsonResponse({ policy: rows[0] });
   }
 
   private async handleMessagingStatus() {
