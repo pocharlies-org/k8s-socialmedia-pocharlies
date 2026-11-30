@@ -29,7 +29,10 @@ interface Fila {
 async function resumenConLlm(openai: OpenAI, nombre: string, filas: Fila[]): Promise<string> {
   const transcripcion = filas
     .slice(-MAX_MENSAJES)
-    .map(f => `${f.wa_timestamp.toISOString().slice(11, 16)} ${f.sender_wa_id}: ${(f.content ?? '').slice(0, 300)}`)
+    .map(
+      f =>
+        `${f.wa_timestamp.toISOString().slice(11, 16)} ${f.sender_wa_id}: ${(f.content ?? '').slice(0, 300)}`
+    )
     .join('\n')
     .slice(0, 60_000);
   const res = await openai.chat.completions.create({
@@ -62,10 +65,9 @@ async function main(): Promise<void> {
   );
   let enviados = 0;
   for (const { chat_id } of chats) {
-    const conv = await pool.query(
-      'SELECT id, name FROM conversations WHERE wa_chat_id = $1',
-      [chat_id]
-    );
+    const conv = await pool.query('SELECT id, name FROM conversations WHERE wa_chat_id = $1', [
+      chat_id,
+    ]);
     const nombre = conv.rows[0]?.name || chat_id;
     const { rows: filas } = conv.rows[0]
       ? await pool.query(
@@ -95,7 +97,9 @@ async function main(): Promise<void> {
     if (!res.ok) console.error(`digest ${chat_id}: alerta ${res.status} ${res.detalle}`);
     else enviados += 1;
   }
-  console.log(`digest-notificaciones: ${chats.length} chats con política, ${enviados} resúmenes entregados`);
+  console.log(
+    `digest-notificaciones: ${chats.length} chats con política, ${enviados} resúmenes entregados`
+  );
   await pool.end();
 }
 

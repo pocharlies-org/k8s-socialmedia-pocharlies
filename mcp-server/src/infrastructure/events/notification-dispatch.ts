@@ -31,11 +31,20 @@ export function parseMensajeEntrante(subject: string, data: Uint8Array): Inbound
   } catch {
     return null;
   }
-  const text = typeof event.content === 'string' ? event.content : typeof event.text === 'string' ? event.text : '';
+  const text =
+    typeof event.content === 'string'
+      ? event.content
+      : typeof event.text === 'string'
+        ? event.text
+        : '';
   if (!text || typeof event.conversationId !== 'string' || !event.conversationId) return null;
   if (subject === 'whatsapp.MessageReceived') {
     if (event.fromMe) return null; // nuestro propio móvil/operador: no nos avisamos a nosotros mismos
-    return { chatId: event.conversationId, senderName: event.pushName || event.senderWaId || '?', text };
+    return {
+      chatId: event.conversationId,
+      senderName: event.pushName || event.senderWaId || '?',
+      text,
+    };
   }
   if (subject === 'telegram.MessageReceived') {
     if (event.isOutbound) return null;
@@ -46,7 +55,11 @@ export function parseMensajeEntrante(subject: string, data: Uint8Array): Inbound
     };
   }
   if (subject.startsWith('instagram.') && subject.endsWith('.received')) {
-    return { chatId: event.conversationId, senderName: event.senderUsername || event.senderId || '?', text };
+    return {
+      chatId: event.conversationId,
+      senderName: event.senderUsername || event.senderId || '?',
+      text,
+    };
   }
   return null;
 }
@@ -72,7 +85,9 @@ export class NotificationDispatcher {
 
   async start(): Promise<void> {
     if (!alertasConfigurado()) {
-      this.logger.warn('ALERTAS_HMAC_NOTIFICACIONES sin montar: dispatch de notificaciones desactivado');
+      this.logger.warn(
+        'ALERTAS_HMAC_NOTIFICACIONES sin montar: dispatch de notificaciones desactivado'
+      );
       return;
     }
     const options: ConnectionOptions = { servers: this.natsUrl };
@@ -80,7 +95,11 @@ export class NotificationDispatcher {
       options.tls = { ca: fs.readFileSync(this.caCertPath, 'utf-8') };
     }
     this.nc = await connect(options);
-    for (const subject of ['whatsapp.MessageReceived', 'telegram.MessageReceived', 'instagram.*.*.received']) {
+    for (const subject of [
+      'whatsapp.MessageReceived',
+      'telegram.MessageReceived',
+      'instagram.*.*.received',
+    ]) {
       const sub = this.nc.subscribe(subject, {
         callback: (err, msg) => {
           if (err) {
@@ -126,7 +145,12 @@ export class NotificationDispatcher {
       return;
     }
     await this.enviar(titulo, `${msg.senderName}: ${msg.text}`);
-    const ventana: Ventana = { timer: undefined as unknown as NodeJS.Timeout, count: 1, lastSender: msg.senderName, lastText: msg.text };
+    const ventana: Ventana = {
+      timer: undefined as unknown as NodeJS.Timeout,
+      count: 1,
+      lastSender: msg.senderName,
+      lastText: msg.text,
+    };
     ventana.timer = setTimeout(() => {
       this.windows.delete(msg.chatId);
       if (ventana.count > 1) {

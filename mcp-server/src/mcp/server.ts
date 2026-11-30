@@ -6314,10 +6314,16 @@ export class MCPServer {
       return this.jsonResponse({ policies: rows });
     }
     if (action !== 'set' && action !== 'get') {
-      throw new McpError(ErrorCode.InvalidParams, 'social_manage_notifications: action debe ser set|get|list.');
+      throw new McpError(
+        ErrorCode.InvalidParams,
+        'social_manage_notifications: action debe ser set|get|list.'
+      );
     }
     if (!args.target) {
-      throw new McpError(ErrorCode.InvalidParams, 'social_manage_notifications requiere target (conversationId).');
+      throw new McpError(
+        ErrorCode.InvalidParams,
+        'social_manage_notifications requiere target (conversationId).'
+      );
     }
     if (action === 'get') {
       const { rows } = await this.dbClient.query(

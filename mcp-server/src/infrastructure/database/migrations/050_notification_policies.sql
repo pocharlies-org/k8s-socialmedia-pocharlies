@@ -1,6 +1,6 @@
 -- DGX-1999 (Dani 29-11): política de notificaciones iOS por chat.
 -- chat_id = el conversationId del evento NATS (jid de WhatsApp o id de chat de Telegram).
--- Sin fila = silent (no se notifica nada). `digest` lo consume el CronJob digest-notificaciones.
+-- Sin fila = silent (no se notifica nada). `digest` lo consume el CronJob notification-digest.
 CREATE TABLE IF NOT EXISTS notification_policies (
   chat_id      TEXT PRIMARY KEY,
   mode         TEXT NOT NULL CHECK (mode IN ('instant', 'silent', 'digest')),

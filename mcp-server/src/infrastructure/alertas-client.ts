@@ -23,8 +23,7 @@ export function alertasConfigurado(): boolean {
 
 function base(): string {
   return (
-    process.env.ALERTAS_BASE ||
-    'http://dgx-dashboard-backend.control-nexus.svc.cluster.local:9002'
+    process.env.ALERTAS_BASE || 'http://dgx-dashboard-backend.control-nexus.svc.cluster.local:9002'
   ).replace(/\/$/, '');
 }
 
