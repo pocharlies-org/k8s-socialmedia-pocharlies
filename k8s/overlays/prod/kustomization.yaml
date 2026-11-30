@@ -324,6 +324,9 @@ images:
   # de sesion por pasada; fix C1). Digest comprobado en Harbor (crane).
   # INFRA-1501 P3 21-11: v1.3.156 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2. CronJob diario;
   # el pin se aplica en la próxima pasada. Digest comprobado en Harbor (crane digest).
+  # INFRA-1653 30-11: v1.3.202 -> v1.3.212 (run 46326270507, deploy/prod@8087ad8, GREEN): los no
+  # expulsables (admin / cuenta del bot) se registran como omitido motivo=no_expulsable y dejan de
+  # poner la pasada diaria en fallo. Digest comprobado en Harbor (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-sauvage-verificacion
-    newTag: v1.3.202
-    digest: sha256:694fc320b1f746344ad613e21d435300940f3486b2139626d4eede2903251544
+    newTag: v1.3.212
+    digest: sha256:1751216eeccad46657e0e9b15988e5f1044b369983d2030c5d7c2d2b0f899fff
