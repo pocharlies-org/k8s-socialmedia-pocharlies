@@ -66,6 +66,10 @@ overrides:
   # ts-jest (devDependency of the test packages) pins `^4.7.9`, so 4.7.10 is inside the
   # range its parent already asks for. Drop this entry when ts-jest ships a lock on 4.7.10.
   handlebars: ^4.7.10
+  # CVE-2026-137199 (CRITICAL) is fixed in 7.1.0. cross-spawn is transitive through
+  # @modelcontextprotocol/sdk 1.32.1, which declares `^7.0.6` — 7.1.0 is inside the
+  # range its parent already asks for. Drop this entry when the sdk ships a lock on 7.1.0.
+  cross-spawn: ^7.1.0
 
 # pnpm >=10 blocks postinstall scripts unless listed here. Only the ones that
 # genuinely need to run are enabled, so the runtime images stay free of a native
