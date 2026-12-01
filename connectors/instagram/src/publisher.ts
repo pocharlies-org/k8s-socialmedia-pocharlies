@@ -288,6 +288,9 @@ export class InstagramEventPublisher {
       // DGX-2028: the whitelist dropped it — the consumer never saw the peer name
       // of a phone-reply echo and filed the thread under the numeric IGSID.
       peerUsername: event.peerUsername,
+      // DGX-2032: profile picture of whoever names the thread (inbox avatar).
+      senderAvatarUrl: event.senderAvatarUrl,
+      peerAvatarUrl: event.peerAvatarUrl,
       conversationId: event.conversationId,
       messageId: event.messageId,
       text: event.text,

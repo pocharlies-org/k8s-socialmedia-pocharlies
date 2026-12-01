@@ -7,6 +7,7 @@ import { EventConsumers } from './infrastructure/events/consumers';
 import { MessageIngestionService } from './application/message-ingestion.service';
 import { InstagramIngestionService } from './application/instagram-ingestion.service';
 import { EmbeddingJob } from './infrastructure/jobs/embedding-job';
+import { MinIOClient } from './infrastructure/storage/minio-client';
 import { NotificationDispatcher } from './infrastructure/events/notification-dispatch';
 
 // SC-1239 C2: no hardcoded fallback — fail at startup naming the variable.
@@ -36,7 +37,18 @@ async function main() {
 
   // Create ingestion services
   const ingestionService = new MessageIngestionService(dbPool, ENCRYPTION_KEY);
-  const instagramService = new InstagramIngestionService(dbPool);
+  // DGX-2032: object storage so IG profile pictures can be copied (inbox avatars);
+  // without it the ingestion still works, it just never writes avatar_url.
+  const s3Endpoint = process.env.S3_ENDPOINT || process.env.MINIO_ENDPOINT || '';
+  const storage = s3Endpoint
+    ? new MinIOClient(
+        s3Endpoint,
+        process.env.AWS_ACCESS_KEY_ID || process.env.MINIO_ACCESS_KEY || '',
+        process.env.AWS_SECRET_ACCESS_KEY || process.env.MINIO_SECRET_KEY || '',
+        process.env.S3_BUCKET || process.env.MINIO_BUCKET || 'whatsapp-attachments'
+      )
+    : undefined;
+  const instagramService = new InstagramIngestionService(dbPool, storage);
 
   // Create event consumers with TLS support
   const consumers = new EventConsumers(NATS_URL, ingestionService, NATS_CA_CERT, instagramService);

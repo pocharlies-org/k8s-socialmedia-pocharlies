@@ -6,7 +6,7 @@ import pino from 'pino';
 import { CredentialStore, actorFromHeaders, credentialStoreEnabled } from '@mcp-socialmedia/shared';
 import { connectorApiGate } from './api-gate';
 import { discoverFacebookInstagramAccount, InstagramAPI, InstagramConfig } from './instagram-api';
-import { WebhookEvent, WebhookLog, createWebhookRouter, mapPeerUsernames } from './webhook';
+import { WebhookEvent, WebhookLog, createWebhookRouter, mapPeers, PeerProfile } from './webhook';
 import { webhookAuthorization } from './webhook-access';
 import { loadConfiguredAccounts, accountAuthorization, secretMatches } from './account-access';
 import { InstagramEventPublisher } from './publisher';
@@ -352,15 +352,15 @@ export async function createInstagramApp(opts: InstagramAppOptions): Promise<Exp
   // Graph surface that yields peer usernames under an Instagram-Login token), cached
   // per account 1 h. shortcut: negative results cache too; a brand-new conversation
   // may resolve on its next DM — the ingestion never overwrites a real name with a number.
-  const peerUsernames = new Map<string, { name?: string; at: number }>();
+  const peers = new Map<string, { profile?: PeerProfile; at: number }>();
   const PEER_TTL_MS = 60 * 60 * 1000;
-  const resolvePeerUsername = async (
+  const resolvePeer = async (
     account: string,
     senderId: string
-  ): Promise<string | undefined> => {
+  ): Promise<PeerProfile | undefined> => {
     const key = `${account}:${senderId}`;
-    const hit = peerUsernames.get(key);
-    if (hit && Date.now() - hit.at < PEER_TTL_MS) return hit.name;
+    const hit = peers.get(key);
+    if (hit && Date.now() - hit.at < PEER_TTL_MS) return hit.profile;
     const entry = accounts.get(account);
     // store-only (no token) cannot query Graph — publish without enriching.
     // An fbAccessToken (Facebook Login) authorizes the conversations read too.
@@ -369,18 +369,16 @@ export async function createInstagramApp(opts: InstagramAppOptions): Promise<Exp
       !((entry.ready ?? Boolean(entry.config.accessToken)) || entry.config.fbAccessToken)
     )
       return undefined;
-    let names = new Map<string, string>();
+    let found = new Map<string, PeerProfile>();
     try {
-      names = mapPeerUsernames(await accounts.get(account)?.api?.getConversations(50));
+      found = mapPeers(await accounts.get(account)?.api?.getConversations(50));
     } catch (err) {
-      opts.log?.warn({ account, err: String(err) }, 'peer username lookup failed');
+      opts.log?.warn({ account, err: String(err) }, 'peer profile lookup failed');
     }
-    let name: string | undefined;
-    for (const [id, username] of names)
-      peerUsernames.set(`${account}:${id}`, { name: username, at: Date.now() });
-    if (names.has(senderId)) name = names.get(senderId);
-    else peerUsernames.set(key, { name: undefined, at: Date.now() });
-    return name;
+    for (const [id, profile] of found) peers.set(`${account}:${id}`, { profile, at: Date.now() });
+    if (found.has(senderId)) return found.get(senderId);
+    peers.set(key, { profile: undefined, at: Date.now() });
+    return undefined;
   };
 
   // Webhook routes — shared endpoint, routes by business account ID in payload
@@ -393,11 +391,16 @@ export async function createInstagramApp(opts: InstagramAppOptions): Promise<Exp
         if (event.type === 'dm' && !event.senderUsername && event.senderId) {
           // DGX-2028: a reply sent from the phone arrives with senderId = our own IG id —
           // the thread's peer is the recipient, so name it from recipientId instead.
+          // DGX-2032: the same lookup carries the peer's profile picture (inbox avatar).
           const ownId = accounts.get(account)?.api?.ownUserId?.();
           if (event.senderId === ownId && event.recipientId) {
-            event.peerUsername = await resolvePeerUsername(account, event.recipientId);
+            const profile = await resolvePeer(account, event.recipientId);
+            event.peerUsername = profile?.username;
+            event.peerAvatarUrl = profile?.picture;
           } else {
-            event.senderUsername = await resolvePeerUsername(account, event.senderId);
+            const profile = await resolvePeer(account, event.senderId);
+            event.senderUsername = profile?.username;
+            event.senderAvatarUrl = profile?.picture;
           }
         }
         publisher.publish(account, event);

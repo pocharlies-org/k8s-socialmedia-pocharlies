@@ -15,7 +15,8 @@ import type { Server } from 'node:http';
 import express from 'express';
 import {
   createWebhookRouter,
-  mapPeerUsernames,
+  mapPeers,
+  attachmentPreview,
   webhookTimestampToIso,
   WebhookEvent,
 } from './webhook';
@@ -125,16 +126,32 @@ test('webhookTimestampToIso: ms passthrough, seconds converted, invalid falls to
   }
 });
 
-test('mapPeerUsernames: id→username from the conversations payload (DGX-2020)', () => {
-  const map = mapPeerUsernames({
+test('mapPeers: id→perfil (username + foto) desde el payload de conversaciones (DGX-2020, DGX-2032)', () => {
+  const map = mapPeers({
     data: [
-      { participants: { data: [{ id: '111', username: 'akastaten' }, { id: '222' }] } },
+      {
+        participants: {
+          data: [
+            { id: '111', username: 'akastaten', profile_picture_url: 'https://cdn/p111.jpg' },
+            { id: '222' },
+          ],
+        },
+      },
       { participants: { data: [{ id: '333', username: 'rimbo_jr_' }] } },
       {},
     ],
   });
-  assert.equal(map.get('111'), 'akastaten');
-  assert.equal(map.get('333'), 'rimbo_jr_');
+  assert.equal(map.get('111')?.username, 'akastaten');
+  assert.equal(map.get('111')?.picture, 'https://cdn/p111.jpg');
+  assert.equal(map.get('333')?.username, 'rimbo_jr_');
   assert.equal(map.has('222'), false);
-  assert.equal(mapPeerUsernames(null).size, 0);
+  assert.equal(mapPeers(null).size, 0);
+});
+
+test('attachmentPreview: ningún tipo queda como [unsupported_type] (DGX-2032)', () => {
+  assert.equal(attachmentPreview('image'), '📷 Foto');
+  assert.equal(attachmentPreview('unsupported_type'), '📩 Mensaje no compatible');
+  assert.equal(attachmentPreview('story_mention'), '📖 Mención en una historia');
+  assert.equal(attachmentPreview('reel_compartido'), '📩 Mensaje (reel_compartido)');
+  assert.equal(attachmentPreview(undefined), '📎 Adjunto');
 });

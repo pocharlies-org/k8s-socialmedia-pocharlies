@@ -122,7 +122,8 @@ function dmEvent(index: number): WebhookEvent {
     timestamp: new Date(1_790_600_000_000 + index * 1000).toISOString(),
     // DGX-2028: one event carries the resolved peer of a phone-reply echo — the
     // payload whitelist used to drop it before it reached the consumer.
-    ...(index === 5 ? { peerUsername: 'probe_par' } : {}),
+    // DGX-2032: same for the peer's profile picture.
+    ...(index === 5 ? { peerUsername: 'probe_par', peerAvatarUrl: 'https://cdn/par.jpg' } : {}),
     raw: { probe: index },
   };
 }
@@ -194,6 +195,11 @@ test('instagram publisher: 100 events at a constant rate survive an outage with 
       JSON.parse(stub.messages[5].payload).peerUsername,
       'probe_par',
       'DGX-2028: peerUsername viaja en el payload hasta el consumidor'
+    );
+    assert.equal(
+      JSON.parse(stub.messages[5].payload).peerAvatarUrl,
+      'https://cdn/par.jpg',
+      'DGX-2032: peerAvatarUrl viaja en el payload hasta el consumidor'
     );
   } finally {
     await publisher.disconnect();

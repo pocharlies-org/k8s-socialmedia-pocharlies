@@ -4,7 +4,12 @@ import path from 'node:path';
 import { resetAccountRegistryCache } from '../domain/account-registry';
 import { InstagramIngestionService, type InstagramEvent } from './instagram-ingestion.service';
 
-jest.mock('pino', () => () => ({ info: jest.fn(), debug: jest.fn(), error: jest.fn() }));
+jest.mock('pino', () => () => ({
+  info: jest.fn(),
+  debug: jest.fn(),
+  warn: jest.fn(),
+  error: jest.fn(),
+}));
 
 function capture() {
   const calls: Array<{ sql: string; params: unknown[] }> = [];
@@ -31,6 +36,44 @@ const dm = (account: string): InstagramEvent => ({
 
 const insertInto = (calls: Array<{ sql: string; params: unknown[] }>, table: string) =>
   calls.find(c => c.sql.includes(`INSERT INTO ${table} `))!.params;
+
+describe('InstagramIngestionService avatares (DGX-2032)', () => {
+  it('copia la foto del par a storage y la escribe en conversations.avatar_url', async () => {
+    const calls: Array<{ sql: string; params: unknown[] }> = [];
+    const pool = {
+      query: jest.fn(async (sql: string, params: unknown[]) => {
+        calls.push({ sql, params });
+        return { rowCount: 1, rows: [] };
+      }),
+    };
+    const uploads: string[] = [];
+    const storage = {
+      uploadFile: async (key: string) => {
+        uploads.push(key);
+        return `s3://bucket/${key}`;
+      },
+    };
+    const service = new InstagramIngestionService(pool as any, storage as any);
+    const fetchSpy = jest
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(
+        new Response(Buffer.from('img'), { headers: { 'content-type': 'image/jpeg' } })
+      );
+    await service.handleEvent({ ...dm('skirmshop'), peerAvatarUrl: 'https://cdn/par.jpg' });
+    expect(uploads).toEqual(['avatars/conversations/ig_skirmshop_thread_t1']);
+    // params: [convId, name, isGroup, type, ts, account, avatarRef]
+    expect(insertInto(calls, 'conversations')[6]).toBe(
+      's3://bucket/avatars/conversations/ig_skirmshop_thread_t1'
+    );
+    fetchSpy.mockRestore();
+  });
+
+  it('sin foto en el evento deja avatar_url en null (COALESCE conserva la anterior)', async () => {
+    const shop = capture();
+    await shop.service.handleEvent(dm('skirmshop'));
+    expect(insertInto(shop.calls, 'conversations')[6]).toBeNull();
+  });
+});
 
 describe('InstagramIngestionService account isolation', () => {
   it('files each account under its registry namespace', async () => {
