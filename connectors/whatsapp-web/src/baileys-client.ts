@@ -2839,6 +2839,7 @@ export class BaileysClient extends EventEmitter {
       name: chatName,
       isGroup,
       participantCount,
+      lastMessageAt: waMessage.waTimestamp,
     });
 
     // WhatsApp privacy migration: when a direct chat is LID-addressed
