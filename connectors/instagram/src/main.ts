@@ -115,6 +115,9 @@ export function loadAccounts(opts: LoadAccountsOptions = {}): Map<string, Accoun
         appId: env[`${prefix}APP_ID`] || fbAppId,
         appSecret: env[`${prefix}APP_SECRET`] || fbAppSecret,
         fbAccessToken: env[`${prefix}FB_ACCESS_TOKEN`] || undefined,
+        // DGX-2028: with a shared system-user token /me/accounts answers the SAME IG
+        // account to every account of the Business Manager — this pins the right one.
+        instagramUserId: env[`${prefix}INSTAGRAM_USER_ID`] || undefined,
       };
       if (!accessToken) {
         // Store-only account (SC-1258 C10 left no legacy tokens): the per-sub
@@ -209,6 +212,21 @@ async function registerInstagramIds(
   accounts: Map<string, AccountEntry>
 ): Promise<Map<string, string>> {
   const bizIdToAccount = new Map<string, string>();
+  // DGX-2028: a discovered id already claimed by another account is never overwritten —
+  // two accounts sharing a system token discover the same IG account, and the last one
+  // to boot used to steal the other's routing.
+  const claim = (id: string, accountName: string): boolean => {
+    const prev = bizIdToAccount.get(id);
+    if (prev && prev !== accountName) {
+      logger.warn(
+        { id, claimedBy: prev, ignored: accountName },
+        'Instagram id already claimed by another account — not overwriting'
+      );
+      return false;
+    }
+    bizIdToAccount.set(id, accountName);
+    return true;
+  };
   for (const [name, entry] of accounts) {
     // The business id routes webhooks and needs no token: a store-only
     // account (ready === false) registers it too.
@@ -220,14 +238,26 @@ async function registerInstagramIds(
     // recipient id never enters bizIdToAccount and its DMs fall back to the
     // first account (barbelpapis DMs were filed under skirmshop).
     if (entry.ready === false && !entry.config.fbAccessToken) continue;
+    // DGX-2028: an explicit INSTAGRAM_<N>_INSTAGRAM_USER_ID pins the id (shared system
+    // tokens make /me/accounts answer one account for all) and skips discovery.
+    if (entry.config.instagramUserId) {
+      bizIdToAccount.set(entry.config.instagramUserId, name);
+      if (entry.config.fbAccessToken) entry.api.setFacebookPrimary(entry.config.instagramUserId);
+      else entry.api.setInstagramUserId(entry.config.instagramUserId);
+      logger.info(
+        { account: name, instagramUserId: entry.config.instagramUserId },
+        'Registered explicit Instagram user id for routing'
+      );
+      continue;
+    }
     // Fetch the Instagram User ID (user_id) from /me and register it too
     try {
       const meUrl = instagramMeUrl(entry.config.accessToken);
       const res = await fetch(meUrl);
       if (res.ok) {
         const data = (await res.json()) as { id?: string; user_id?: string };
-        if (data.id) bizIdToAccount.set(data.id, name);
-        if (data.user_id) bizIdToAccount.set(data.user_id, name);
+        if (data.id) claim(data.id, name);
+        if (data.user_id) claim(data.user_id, name);
         // Propagate the IG User ID into the API client — graph.facebook.com
         // endpoints (hashtag/business_discovery) require it instead of the
         // legacy `businessAccountId`.
@@ -242,9 +272,8 @@ async function registerInstagramIds(
             entry.config.fbAccessToken,
             entry.config.businessAccountId
           );
-          if (facebookAccount) {
+          if (facebookAccount && claim(facebookAccount.id, name)) {
             entry.api.setFacebookPrimary(facebookAccount.id);
-            bizIdToAccount.set(facebookAccount.id, name);
             logger.info(
               {
                 account: name,

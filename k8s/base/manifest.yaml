@@ -301,6 +301,11 @@ spec:
             # para /health por actor y su BUSINESS_ACCOUNT_ID (en el secreto)
             # enruta los webhooks de Meta hacia la cuenta correcta.
             - { name: INSTAGRAM_ACCOUNTS, value: "skirmshop,barbelpapis" }
+            # DGX-2028: id de usuario de IG de cada cuenta, explícito — el system token
+            # compartido hace que /me/accounts responda siempre skirmshopes para ambas,
+            # y la última en arrancar se quedaba el ruteo de la otra.
+            - { name: INSTAGRAM_SKIRMSHOP_INSTAGRAM_USER_ID, value: "17841444094675941" }
+            - { name: INSTAGRAM_BARBELPAPIS_INSTAGRAM_USER_ID, value: "17841463712974291" }
           envFrom: [{ secretRef: { name: whatsapp-mcp-secrets } }]
           resources:
             requests: { cpu: 30m, memory: 64Mi }

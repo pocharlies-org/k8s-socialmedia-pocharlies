@@ -474,7 +474,6 @@ for (const c of [
   },
 ]) {
   test(`store-only + fbAccessToken: ${c.name}`, async () => {
-    const originalFetch = globalThis.fetch;
     const IG_USER_ID = '17841444094675941';
     const events: Array<{ account: string; senderUsername?: string; peerUsername?: string }> = [];
     const env = {
@@ -487,50 +486,10 @@ for (const c of [
       FACEBOOK_APP_SECRET: 'test-app-secret',
       WEBHOOK_VERIFY_TOKEN: 'test-verify-token',
     } as NodeJS.ProcessEnv;
-    globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
-      const u = String(url);
-      if (u.includes('/me/accounts')) {
-        return new Response(
-          JSON.stringify({
-            data: [{ instagram_business_account: { id: IG_USER_ID, username: 'skirmshopes' } }],
-          }),
-          { status: 200 }
-        );
-      }
-      if (u.includes('/conversations')) {
-        return new Response(
-          JSON.stringify({
-            data: [{ participants: { data: [{ id: 's-1', username: 'pepe_gr' }] } }],
-          }),
-          { status: 200 }
-        );
-      }
-      if (u.includes('graph.instagram.com')) return new Response('{}', { status: 400 });
-      return originalFetch(url as never, init as never);
-    }) as typeof fetch;
-    const accounts = loadAccounts({
-      env,
-      storeEnabled: true,
-      onFatal: () => assert.fail('no debía abortar'),
-      info: () => {},
-    });
-    const app = await createInstagramApp({
-      env,
-      accounts,
-      credentialStore: null,
-      publisher: {
-        publish(account, event) {
-          events.push({
-            account,
-            senderUsername: event.senderUsername,
-            peerUsername: event.peerUsername,
-          });
-        },
-      },
-    });
-    const { server, base } = await listen(app);
+    stubInstagramGraph(IG_USER_ID, [{ id: 's-1', username: 'pepe_gr' }]);
+    const { server, base } = await listen(await appWith(env, events));
     try {
-      const raw = JSON.stringify({
+      const status = await postSignedWebhook(base, env.FACEBOOK_APP_SECRET, {
         object: 'instagram',
         entry: [
           {
@@ -546,14 +505,7 @@ for (const c of [
           },
         ],
       });
-      const sign =
-        'sha256=' + createHmac('sha256', env.FACEBOOK_APP_SECRET).update(raw).digest('hex');
-      const res = await originalFetch(`${base}/webhook`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-hub-signature-256': sign },
-        body: raw,
-      });
-      assert.equal(res.status, 200);
+      assert.equal(status, 200);
       await new Promise(r => setTimeout(r, 100));
       assert.deepEqual(
         events,
@@ -561,8 +513,129 @@ for (const c of [
         'el DM debe enrutarse a skirmshop (no al primer account) y publicarse nombrado por el par'
       );
     } finally {
-      globalThis.fetch = originalFetch;
+      restoreFetch();
       await new Promise<void>(resolve => server.close(() => resolve()));
     }
   });
+}
+
+// DGX-2028: both accounts share the same system-user fbAccessToken, and /me/accounts
+// answers only skirmshopes for it — without an explicit INSTAGRAM_<N>_INSTAGRAM_USER_ID
+// the first account to boot claimed the other's routing. Each id must route to its own.
+test('token fb compartido: cada id de IG enruta a su cuenta (user id explícito + no robar claims)', async () => {
+  const SKIRM_ID = '17841444094675941';
+  const BP_ID = '17841463712974291';
+  const events: Array<{ account: string }> = [];
+  const env = {
+    INSTAGRAM_ACCOUNTS: 'barbelpapis,skirmshop',
+    INSTAGRAM_BARBELPAPIS_BUSINESS_ACCOUNT_ID: '26215012984785350',
+    INSTAGRAM_BARBELPAPIS_FB_ACCESS_TOKEN: 'fb-shared-token',
+    INSTAGRAM_BARBELPAPIS_INSTAGRAM_USER_ID: BP_ID,
+    INSTAGRAM_SKIRMSHOP_BUSINESS_ACCOUNT_ID: '25864160563286488',
+    INSTAGRAM_SKIRMSHOP_FB_ACCESS_TOKEN: 'fb-shared-token',
+    FACEBOOK_APP_SECRET: 'test-app-secret',
+    WEBHOOK_VERIFY_TOKEN: 'test-verify-token',
+  } as NodeJS.ProcessEnv;
+  // /me/accounts answers ONLY skirmshopes — the production behavior of the shared token.
+  stubInstagramGraph(SKIRM_ID, []);
+  const { server, base } = await listen(await appWith(env, events));
+  try {
+    for (const [entryId, expected] of [
+      [BP_ID, 'barbelpapis'],
+      [SKIRM_ID, 'skirmshop'],
+    ] as const) {
+      await postSignedWebhook(base, env.FACEBOOK_APP_SECRET, {
+        object: 'instagram',
+        entry: [
+          {
+            id: entryId,
+            messaging: [
+              {
+                sender: { id: 'peer-1' },
+                recipient: { id: entryId },
+                timestamp: 1700000000,
+                message: { mid: `m-${entryId}`, text: 'hola' },
+              },
+            ],
+          },
+        ],
+      });
+      await new Promise(r => setTimeout(r, 100));
+      assert.deepEqual(
+        events.map(e => e.account),
+        [expected],
+        `el webhook con entry.id=${entryId} debe enrutar a ${expected}`
+      );
+      events.length = 0;
+    }
+  } finally {
+    restoreFetch();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
+
+const savedFetch = globalThis.fetch;
+function restoreFetch(): void {
+  globalThis.fetch = savedFetch;
+}
+
+/** Graph stub: /me/accounts answers only `ownId` (skirmshopes) and /conversations `peers`. */
+function stubInstagramGraph(ownId: string, peers: Array<{ id: string; username: string }>): void {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
+    const u = String(url);
+    if (u.includes('/me/accounts')) {
+      return new Response(
+        JSON.stringify({
+          data: [{ instagram_business_account: { id: ownId, username: 'skirmshopes' } }],
+        }),
+        { status: 200 }
+      );
+    }
+    if (u.includes('/conversations')) {
+      return new Response(JSON.stringify({ data: [{ participants: { data: peers } }] }), {
+        status: 200,
+      });
+    }
+    if (u.includes('graph.instagram.com')) return new Response('{}', { status: 400 });
+    return originalFetch(url as never, init as never);
+  }) as typeof fetch;
+}
+
+async function appWith(env: NodeJS.ProcessEnv, events: Array<Record<string, unknown>>) {
+  const accounts = loadAccounts({
+    env,
+    storeEnabled: true,
+    onFatal: () => assert.fail('no debía abortar'),
+    info: () => {},
+  });
+  return createInstagramApp({
+    env,
+    accounts,
+    credentialStore: null,
+    publisher: {
+      publish(account, event) {
+        events.push({
+          account,
+          senderUsername: event.senderUsername,
+          peerUsername: event.peerUsername,
+        });
+      },
+    },
+  });
+}
+
+async function postSignedWebhook(
+  base: string,
+  appSecret: string,
+  payload: unknown
+): Promise<number> {
+  const raw = JSON.stringify(payload);
+  const sign = 'sha256=' + createHmac('sha256', appSecret).update(raw).digest('hex');
+  const res = await fetch(`${base}/webhook`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-hub-signature-256': sign },
+    body: raw,
+  });
+  return res.status;
 }

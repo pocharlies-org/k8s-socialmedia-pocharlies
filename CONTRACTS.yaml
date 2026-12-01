@@ -1314,7 +1314,12 @@ contracts:
       DM's senderId equals the account's own Instagram user id (a reply sent from the
       phone), the connector resolves the peer from recipientId and publishes it as
       peerUsername instead of naming the event after our own account. Additive: path,
-      signature and 200 shape unchanged."
+      signature and 200 shape unchanged.
+      DGX-2028 (ruteo): a shared INSTAGRAM_<N>_FB_ACCESS_TOKEN makes /me/accounts answer
+      the same Instagram account for every account of the Business Manager, so the last
+      one to boot used to steal the other's routing. INSTAGRAM_<N>_INSTAGRAM_USER_ID pins
+      the account's Instagram user id at boot (routing + Facebook-Login transport), and a
+      discovered id already claimed by another account is never overwritten. Additive."
   - id: http.instagram-connector.health.v1
     kind: http-route
     value: /health
