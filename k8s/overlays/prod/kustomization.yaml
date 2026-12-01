@@ -296,9 +296,16 @@ images:
   # DGX-2034 01-12: v1.3.223 -> v1.3.224 (run 46637482691, deploy/prod@8758b2f = #585):
   # migración 052, que recompone los last_message_at pintados por la ingesta (la lista de
   # DGX Messages marcaba «hace 7 min» en chats de julio). Digest en Harbor (crane digest).
+  # DGX-1999 01-12: v1.3.224 -> v1.3.225 (run 46656146748, deploy/prod@3988744 = #587):
+  # el dispatch normaliza el chatId al forma de la BD (accountKey / tg_ / ig_) y el título
+  # sale por external_id; sin la normalización ningún banner instant coincidía con la política.
+  # Sin migraciones nuevas. Digest en Harbor (crane digest).
+  # DGX-2032 01-12: v1.3.225 -> v1.3.227 (run 46709578641, deploy/prod@18fc6d0 = #595):
+  # migración 053 (fusión del gemelo skirmshop cuyo destino barbelpapis ya existe). El
+  # v1.3.226 de otra sesión se quedó el tag antes de este build y no la llevaba. Digest (crane).
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.224
-    digest: sha256:8d67cd1625fb41f7b95aac3b941c054444e1752f35b1a9aec8753d6ec54155d2
+    newTag: v1.3.227
+    digest: sha256:9fd131d964d0ce9737813150789470cee83de8b63d6bb34e42f7d4cc074d0a64
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).
