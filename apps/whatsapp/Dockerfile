@@ -17,7 +17,9 @@ WORKDIR /app
 # El digest de la base (arriba) fija el snapshot de Alpine; fijar la versión de
 # ffmpeg rompería el build cuando el repo de Alpine la actualice.
 # hadolint ignore=DL3018
-RUN apk add --no-cache ffmpeg
+# DGX-2034: CVE-2026-124709 (HIGH, fix r2) salió con la base ya fijada por
+# digest; se sube openssl en runtime o el gate Trivy del release no deja publicar.
+RUN apk add --no-cache ffmpeg && apk upgrade --no-cache libcrypto3 libssl3
 COPY package.json package-lock.json ./
 # La app en runtime solo usa node + ffmpeg (lo llama server.mjs); el npm que
 # trae node:22-alpine arrastra HIGHs arreglables (pacote, sigstore, ip-address,
