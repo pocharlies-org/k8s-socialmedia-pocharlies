@@ -14,7 +14,7 @@ import {
   InstagramEvent,
   InstagramIngestionService,
 } from '../application/instagram-ingestion.service';
-import { MinIOClient } from '../infrastructure/storage/minio-client';
+import { storageFromEnv } from '../infrastructure/storage/minio-client';
 
 const logger = pino({
   transport: { target: 'pino-pretty', options: { colorize: true } },
@@ -341,15 +341,7 @@ async function main() {
   const pool = config.dryRun ? null : new Pool({ connectionString: config.databaseUrl, max: 4 });
   // DGX-2032: same object storage wiring as the ingestion service — without it the
   // backfill writes names but never avatars.
-  const s3Endpoint = process.env.S3_ENDPOINT || process.env.MINIO_ENDPOINT || '';
-  const storage = s3Endpoint
-    ? new MinIOClient(
-        s3Endpoint,
-        process.env.AWS_ACCESS_KEY_ID || process.env.MINIO_ACCESS_KEY || '',
-        process.env.AWS_SECRET_ACCESS_KEY || process.env.MINIO_SECRET_KEY || '',
-        process.env.S3_BUCKET || process.env.MINIO_BUCKET || 'whatsapp-attachments'
-      )
-    : undefined;
+  const storage = storageFromEnv();
   const service = pool ? new InstagramIngestionService(pool, storage) : null;
   try {
     if (pool) await pool.query('SELECT 1');
