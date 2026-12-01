@@ -95,8 +95,8 @@ test('missing configuration fails closed', async () => {
   }
 });
 
-// INFRA-1662: el livenessProbe de k8s vive de esta rama anónima: sin el callback (los
-// otros conectores) el comportamiento es el de siempre; con él, 503 = reinicio del pod.
+// INFRA-1662: el livenessProbe de k8s vive de esta rama anónima: sin el callback (el access
+// del router de controller.ts) el comportamiento es el de siempre; con él, 503 = reinicio del pod.
 test('anonymous health answers 503 when the stream liveness callback says down', async () => {
   let up = true;
   const app = express();
