@@ -124,7 +124,7 @@ function rpcError(e: unknown): { code: number; text: string; seconds?: number } 
 }
 
 /** mtcute's MtPeerNotFoundError (its `name` stays "Error"; the class name does not). */
-function isPeerNotFound(e: unknown): boolean {
+export function isPeerNotFound(e: unknown): boolean {
   return (
     (e as { constructor?: { name?: string } } | null)?.constructor?.name === 'MtPeerNotFoundError'
   );
