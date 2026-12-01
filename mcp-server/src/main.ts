@@ -7,6 +7,7 @@ import { EventConsumers } from './infrastructure/events/consumers';
 import { MessageIngestionService } from './application/message-ingestion.service';
 import { InstagramIngestionService } from './application/instagram-ingestion.service';
 import { EmbeddingJob } from './infrastructure/jobs/embedding-job';
+import { storageFromEnv } from './infrastructure/storage/minio-client';
 import { NotificationDispatcher } from './infrastructure/events/notification-dispatch';
 
 // SC-1239 C2: no hardcoded fallback — fail at startup naming the variable.
@@ -36,7 +37,10 @@ async function main() {
 
   // Create ingestion services
   const ingestionService = new MessageIngestionService(dbPool, ENCRYPTION_KEY);
-  const instagramService = new InstagramIngestionService(dbPool);
+  // DGX-2032: object storage so IG profile pictures can be copied (inbox avatars);
+  // without it the ingestion still works, it just never writes avatar_url.
+  const storage = storageFromEnv();
+  const instagramService = new InstagramIngestionService(dbPool, storage);
 
   // Create event consumers with TLS support
   const consumers = new EventConsumers(NATS_URL, ingestionService, NATS_CA_CERT, instagramService);

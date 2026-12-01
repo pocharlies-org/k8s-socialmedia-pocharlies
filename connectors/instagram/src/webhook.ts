@@ -26,28 +26,64 @@ export interface WebhookEvent {
   recipientId?: string;
   /** DGX-2028: resolved @username of the thread's peer (the recipient, on replies sent from the phone). */
   peerUsername?: string;
+  /** DGX-2032: Graph profile_picture_url of the sender / of the peer (inbox avatar). */
+  senderAvatarUrl?: string;
+  peerAvatarUrl?: string;
   raw: unknown;
 }
 
 type EventCallback = (account: string, event: WebhookEvent) => void | Promise<void>;
 
+export interface PeerProfile {
+  username?: string;
+  picture?: string;
+}
+
 /**
  * DGX-2020: the DM webhook carries no username — the peer shows in /messages as its
  * numeric IGSID. `GET /{ig-id}/conversations?fields=participants` (the only Graph
  * surface that resolves peer usernames under an Instagram-Login token — direct node
- * reads answer #100) is the source; this builds the id→username map from its payload.
+ * reads answer #100) is the source; this builds the id→profile map from its payload.
+ * DGX-2032 adds profile_picture_url (the inbox avatar) to the same lookup.
  */
-export function mapPeerUsernames(conversations: unknown): Map<string, string> {
-  const out = new Map<string, string>();
+export function mapPeers(conversations: unknown): Map<string, PeerProfile> {
+  const out = new Map<string, PeerProfile>();
   const data = (conversations as { data?: unknown })?.data;
   for (const conv of Array.isArray(data) ? data : []) {
     const participants = (conv as { participants?: { data?: unknown } })?.participants?.data;
     for (const p of Array.isArray(participants) ? participants : []) {
-      const entry = p as { id?: string; username?: string };
-      if (entry.id && entry.username) out.set(entry.id, entry.username);
+      const entry = p as { id?: string; username?: string; profile_picture_url?: string };
+      if (entry.id && (entry.username || entry.profile_picture_url))
+        out.set(entry.id, { username: entry.username, picture: entry.profile_picture_url });
     }
   }
   return out;
+}
+
+// DGX-2032: the raw Meta attachment type showed in the inbox as `[unsupported_type]`
+// or `[story_mention]`. Every type gets a readable Spanish preview; an unknown type
+// still says what it is instead of looking broken.
+const ATTACHMENT_LABELS: Record<string, string> = {
+  image: '📷 Foto',
+  audio: '🎵 Audio',
+  video: '🎬 Vídeo',
+  file: '📎 Archivo',
+  share: '↗️ Contenido compartido',
+  story: '📖 Historia',
+  story_mention: '📖 Mención en una historia',
+  reel: '🎬 Reel',
+  post: '📄 Post',
+  product_item: '🛍️ Producto',
+  coupon: '🎟️ Cupón',
+  template: '💬 Plantilla',
+  fallback: '📩 Mensaje con enlace',
+  unsupported: '📩 Mensaje no compatible',
+  unsupported_type: '📩 Mensaje no compatible',
+};
+
+export function attachmentPreview(type: string | undefined): string {
+  if (!type) return '📎 Adjunto';
+  return ATTACHMENT_LABELS[type] || `📩 Mensaje (${type})`;
 }
 
 /** The only logger surface the webhook needs; a test seam, pino satisfies it. */
@@ -201,8 +237,7 @@ export function createWebhookRouter(
           };
 
           if (messaging.message.attachments) {
-            event.text =
-              event.text || `[${messaging.message.attachments[0]?.type || 'attachment'}]`;
+            event.text = event.text || attachmentPreview(messaging.message.attachments[0]?.type);
           }
 
           logger.info(
@@ -229,7 +264,7 @@ export function createWebhookRouter(
             raw: value,
           };
           if (value.message?.attachments) {
-            event.text = event.text || `[${value.message.attachments[0]?.type || 'attachment'}]`;
+            event.text = event.text || attachmentPreview(value.message.attachments[0]?.type);
           }
           logger.info(
             { account, senderId: event.senderId, text: event.text?.substring(0, 50) },

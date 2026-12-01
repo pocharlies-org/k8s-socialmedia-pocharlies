@@ -1319,7 +1319,12 @@ contracts:
       the same Instagram account for every account of the Business Manager, so the last
       one to boot used to steal the other's routing. INSTAGRAM_<N>_INSTAGRAM_USER_ID pins
       the account's Instagram user id at boot (routing + Facebook-Login transport), and a
-      discovered id already claimed by another account is never overwritten. Additive."
+      discovered id already claimed by another account is never overwritten. Additive.
+      DGX-2032: DM attachment events publish a readable Spanish preview instead of the
+      raw Meta type (`[unsupported_type]`), and the peer-profile lookup also carries the
+      peer's Graph profile_picture_url — published as senderAvatarUrl (inbound) or
+      peerAvatarUrl (phone-reply echo); the ingestion copies it to object storage and
+      writes conversations.avatar_url. Additive."
   - id: http.instagram-connector.health.v1
     kind: http-route
     value: /health
