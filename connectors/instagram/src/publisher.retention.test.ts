@@ -120,6 +120,9 @@ function dmEvent(index: number): WebhookEvent {
     messageId: `INFRA290-IG-${String(index).padStart(4, '0')}`,
     text: `retention probe ${index}`,
     timestamp: new Date(1_790_600_000_000 + index * 1000).toISOString(),
+    // DGX-2028: one event carries the resolved peer of a phone-reply echo — the
+    // payload whitelist used to drop it before it reached the consumer.
+    ...(index === 5 ? { peerUsername: 'probe_par' } : {}),
     raw: { probe: index },
   };
 }
@@ -187,6 +190,11 @@ test('instagram publisher: 100 events at a constant rate survive an outage with 
       timestamp: dmEvent(0).timestamp,
       direction: 'INBOUND',
     });
+    assert.equal(
+      JSON.parse(stub.messages[5].payload).peerUsername,
+      'probe_par',
+      'DGX-2028: peerUsername viaja en el payload hasta el consumidor'
+    );
   } finally {
     await publisher.disconnect();
     await stub.kill();
@@ -230,7 +238,10 @@ test('retainer: age window drops stale events before republishing', () => {
   assert.equal(retainer.ageItem('old', 2 * 3_600_000), true);
   retainer.enqueue({ key: 'newer', subject: 's', payload: Buffer.from('3'), enqueuedAtMs: now });
   assert.equal(retainer.stats().expiredDropped, 1);
-  assert.deepEqual(retainer.peek().map(item => item.key), ['new', 'newer']);
+  assert.deepEqual(
+    retainer.peek().map(item => item.key),
+    ['new', 'newer']
+  );
 });
 
 // DGX-1978: our own sends publish on the .sent subject with direction OUTBOUND
