@@ -1685,7 +1685,8 @@ export class BaileysClient extends EventEmitter {
   );
   private readonly initializeMaxMs = parseInt(process.env.WA_INITIALIZE_MAX_MS || '180000', 10);
   // INFRA-1662: gracia antes de que el health anónimo dé 503 y kubelet reinicie el pod.
-  private readonly livenessGraceMs = parseInt(process.env.WA_LIVENESS_GRACE_MINUTES || '30', 10) * 60_000;
+  private readonly livenessGraceMs =
+    parseInt(process.env.WA_LIVENESS_GRACE_MINUTES || '30', 10) * 60_000;
   private readonly retryMessageCacheTtlMs = parseInt(
     process.env.WA_RETRY_MESSAGE_CACHE_TTL_MS || String(24 * 60 * 60 * 1000),
     10
