@@ -309,9 +309,12 @@ images:
   # DGX-2032 01-12: v1.3.227 -> v1.3.228 (run 46732458801, deploy/prod@b1ffeb2 = #600):
   # el INSERT de conversations llevaba 8 columnas y 7 placeholders ($7 de avatar_url
   # faltante) — toda ingesta IG reventaba desde v1.3.227. Digest (crane digest).
+  # DGX-2032 01-12: v1.3.228 -> v1.3.229 (run 46753044707, deploy/prod@0d7f650 = #603):
+  # el backfill pedía /conversations sin fields — Graph no devuelve participants y las
+  # fotos del par nunca se resolvían. Tope por defecto a 20 (Meta 500 con 50 + fields).
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.228
-    digest: sha256:7dc589d45717eb6547d3df62a68a04adc4f8b3fe7b7f1c4fec734f2f56695730
+    newTag: v1.3.229
+    digest: sha256:04c9c6b5fbd56934e0dfef82ab4bffa85d4c7311584785108a593424dd6a9ffb
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).
