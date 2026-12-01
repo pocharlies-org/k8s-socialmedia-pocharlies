@@ -205,8 +205,16 @@ spec:
         # INFRA-1655 fix 30-11: v1.3.213 -> v1.3.214 (run 46350771109, deploy/prod@12ccda0a, GREEN):
         # /photos resuelve el peer con getPeer antes de listar (sin caché local devolvía 502; medido
         # en vivo con 993052446).
+        # DGX-2035 01-12: v1.3.214 -> v1.3.50 (Release Production run 46658354076, deploy/prod@c471c28,
+        # GREEN): lo de arriba no llegaba con los usuarios. getPeer de un id suelto no puede construir
+        # su access_hash (Telegram no lo da: users.getUsers con hash 0 devuelve userEmpty), así que tras
+        # un reinicio del conector el álbum y el avatar de todo contacto no vuelto a tocar daban 502
+        # (medido: professional:tg_8534740709 «LyG»). Ante MtPeerNotFoundError se reconstruye la caché
+        # con la lista de diálogos (cada respuesta trae sus users completos) y se reintenta una vez,
+        # máximo una por peer. Etiqueta libre baja: el dispatch pidió image_tag explícito (DGX-1999).
+        # Digest comprobado en Harbor (crane). telegram-pairing sigue en v1.3.57.
         - name: telegram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.214@sha256:6684a5e8c403cb1f0092990d945e4becc69b41475d57e634d4a27520c52df005
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.50@sha256:5730e6f67aaaff715a278116224a17281214a0fee7b807ae0c779a183bc68261
 ---
 # telegram-connector-professional was pinned ONLY by the `images:` block
 # (generated/connectors.yaml ships it `:latest`); explicit pin, same digest
@@ -223,8 +231,10 @@ spec:
         # DGX-1921 27-11: v1.3.149 -> v1.3.207 (run 46076242990): el telegram-sync
         # professional llama a GET /chats/:id/bot-commands cada ciclo; con el conector
         # viejo sería un 404 permanente y cero comandos en los chats professional.
+        # DGX-2035 01-12: avanza a v1.3.50 con la casa personal (mismo run y digest; es la cuenta donde
+        # se midieron los 502: LyG y los D de la consola son professional).
         - name: telegram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.214@sha256:6684a5e8c403cb1f0092990d945e4becc69b41475d57e634d4a27520c52df005
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.50@sha256:5730e6f67aaaff715a278116224a17281214a0fee7b807ae0c779a183bc68261
 ---
 # SC-1197 encendido — the pairing pools ran v1.3.57 (run 36135670213,
 # deploy/prod@115c066, the tip carrying #70..#85: the pairing entrypoints
