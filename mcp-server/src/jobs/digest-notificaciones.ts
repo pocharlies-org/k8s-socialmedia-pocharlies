@@ -65,7 +65,7 @@ async function main(): Promise<void> {
   );
   let enviados = 0;
   for (const { chat_id } of chats) {
-    const conv = await pool.query('SELECT id, name FROM conversations WHERE wa_chat_id = $1', [
+    const conv = await pool.query('SELECT id, name FROM conversations WHERE external_id = $1', [
       chat_id,
     ]);
     const nombre = conv.rows[0]?.name || chat_id;
