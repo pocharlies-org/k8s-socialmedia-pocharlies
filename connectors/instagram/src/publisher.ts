@@ -285,6 +285,9 @@ export class InstagramEventPublisher {
       eventType: event.type,
       senderId: event.senderId,
       senderUsername: event.senderUsername,
+      // DGX-2028: the whitelist dropped it — the consumer never saw the peer name
+      // of a phone-reply echo and filed the thread under the numeric IGSID.
+      peerUsername: event.peerUsername,
       conversationId: event.conversationId,
       messageId: event.messageId,
       text: event.text,
