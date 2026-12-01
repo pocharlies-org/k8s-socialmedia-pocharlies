@@ -871,6 +871,27 @@ export const SOCIAL_TOOL_REGISTRY: readonly SocialToolDefinition[] = [
     destructive: true,
   }),
   tool({
+    name: 'social_manage_notifications',
+    title: 'Manage iOS notifications',
+    description:
+      'Per-chat iOS notification policy for the house (DGX-1999): set/get/list. mode `instant` = banner normal por mensaje entrante (con `coalesceS` de segundos para agrupar ráfagas en un banner), `silent` = nada (defecto: un chat sin fila es silent), `digest` = un banner al día con resumen LLM de las últimas 24 h. `target` es el conversationId tal cual lo dan los eventos/`social_list_conversations` (jid de WhatsApp o id de Telegram).',
+    effect: 'internalWrite',
+    authScope: 'social.write',
+    capability: 'notifications.manage',
+    handler: 'manageNotifications',
+    inputSchema: objectSchema(
+      {
+        action: { type: 'string', enum: ['set', 'get', 'list'] },
+        target: { type: 'string' },
+        mode: { type: 'string', enum: ['instant', 'silent', 'digest'] },
+        coalesceS: { type: 'integer', minimum: 0, maximum: 3600 },
+      },
+      ['action']
+    ),
+    idempotent: true,
+    openWorld: false,
+  }),
+  tool({
     name: 'social_create_draft',
     title: 'Create draft',
     description: 'Create a persisted AI-assisted reply draft.',
