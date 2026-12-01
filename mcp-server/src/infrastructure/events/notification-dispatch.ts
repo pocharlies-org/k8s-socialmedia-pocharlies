@@ -14,11 +14,13 @@ import { Pool } from 'pg';
 import * as fs from 'fs';
 import pino from 'pino';
 import { enviarAlertaNormal, alertasConfigurado } from '../alertas-client';
+import { accountKey } from '../../domain/account';
 
 const ORIGEN = 'socialmedia-notificaciones';
 
 export interface InboundChatMessage {
-  chatId: string; // el conversationId del evento (jid de WhatsApp o id de Telegram)
+  chatId: string; // el conversationId DE LA BD (el que da social_list_conversations y consulta el digest),
+  // no el crudo del evento: los conectores publican ids sin namespace ni prefijo de canal.
   senderName: string;
   text: string;
 }
@@ -41,7 +43,8 @@ export function parseMensajeEntrante(subject: string, data: Uint8Array): Inbound
   if (subject === 'whatsapp.MessageReceived') {
     if (event.fromMe) return null; // nuestro propio móvil/operador: no nos avisamos a nosotros mismos
     return {
-      chatId: event.conversationId,
+      // El conector publica el jid pelado; la BD lo guarda namespaced por cuenta (migración 002).
+      chatId: accountKey(event.account || 'personal', event.conversationId),
       senderName: event.pushName || event.senderWaId || '?',
       text,
     };
@@ -49,14 +52,16 @@ export function parseMensajeEntrante(subject: string, data: Uint8Array): Inbound
   if (subject === 'telegram.MessageReceived') {
     if (event.isOutbound) return null;
     return {
-      chatId: event.conversationId,
+      // telegram-sync escribe `tg_<id>` (y `professional:tg_<id>`): el evento lleva el id crudo.
+      chatId: accountKey(event.account || 'personal', `tg_${event.conversationId}`),
       senderName: event.senderFirstName || event.senderUsername || event.senderTelegramId || '?',
       text,
     };
   }
   if (subject.startsWith('instagram.') && subject.endsWith('.received')) {
     return {
-      chatId: event.conversationId,
+      // instagram-ingestion.service.ts es la dueña de esta forma: ig_<cuenta>_thread_<id>.
+      chatId: `ig_${event.account || subject.split('.')[1]}_thread_${event.conversationId}`,
       senderName: event.senderUsername || event.senderId || '?',
       text,
     };
@@ -166,7 +171,7 @@ export class NotificationDispatcher {
   private async tituloDelChat(chatId: string): Promise<string> {
     try {
       const { rows } = await this.pool.query(
-        "SELECT COALESCE(NULLIF(name, ''), $1) AS name FROM conversations WHERE wa_chat_id = $1",
+        "SELECT COALESCE(NULLIF(name, ''), $1) AS name FROM conversations WHERE external_id = $1",
         [chatId]
       );
       return rows[0]?.name ?? chatId;

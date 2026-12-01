@@ -100,8 +100,12 @@ spec:
         # la ingestión ya no pisa participants.name con pushName (PR #529; arrastra las encuestas de
         # Telegram de #528, que van en la misma imagen). Solo la casa personal (norma de la casa).
         # Digest en Harbor (crane digest). v1.3.204 lo ocupó otro commit en Harbor (tag inmutable).
+        # DGX-2034 01-12: v1.3.205 -> v1.3.224 (Release Production run 46637482691,
+        # deploy/prod@8758b2f = #585): ensureConversation ya no pinta last_message_at con la
+        # hora del sync (la lista de DGX Messages marcaba «hace 7 min» en chats de julio).
+        # Solo la casa personal (norma de la casa). Digest en Harbor (crane digest).
         - name: whatsapp-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.205@sha256:f8a648e4b23c75262c91079e341675e858f78013f1b8189e4908e52267152336
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.224@sha256:89d7d006f8d9ff9e1962c5a15cc2f37045fd7337f64eeca6eb88c029aa63b3da
 ---
 # SKIRM-103 10-10: whatsapp-connector-professional advances v1.3.103 -> v1.3.109 (run 38008072969,
 # deploy/prod@3cdf251: F4a-F4d and the signed /api/public/* and /api/v1/history/* doors).
@@ -163,7 +167,7 @@ spec:
     spec:
       containers:
         - name: instagram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-instagram-connector:v1.3.221@sha256:130c43e14cac1a75c83d8a43a5ba7367d2ce9fbc465c444539b00536c24ee1f3
+          image: harbor.e-dani.com/homelab/whatsappmcp-instagram-connector:v1.3.223@sha256:3d54a12ae4cc8a016459ff359b18fc943b2b194a15e51fb00b0a4a0b7ff3626c
 ---
 apiVersion: apps/v1
 kind: Deployment

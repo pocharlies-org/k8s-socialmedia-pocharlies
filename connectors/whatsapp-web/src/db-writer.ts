@@ -109,6 +109,10 @@ export interface ConversationData {
   isGroup: boolean;
   participantCount: number;
   avatarUrl?: string;
+  /** Timestamp of the message being ingested. Without it the upsert would
+   * stamp the conversation with the ingest time (DGX-2034: history sync
+   * re-marked every old chat as "hace 7 min"). */
+  lastMessageAt?: Date;
 }
 
 export interface ParticipantData {
@@ -529,7 +533,7 @@ export async function ensureConversation(data: ConversationData): Promise<void> 
   const pool = getPool();
   await pool.query(
     `INSERT INTO conversations (id, name, is_group, participant_count, avatar_url, last_message_at, account)
-     VALUES ($1, $2, $3, $4, $5, now(), $6)
+     VALUES ($1, $2, $3, $4, $5, COALESCE($7, now()), $6)
      ON CONFLICT (id) DO UPDATE SET
        -- A missing Baileys contact name is represented by the JID. Keep a
        -- useful saved/group name, but allow a later real name to replace a
@@ -548,7 +552,9 @@ export async function ensureConversation(data: ConversationData): Promise<void> 
        END,
        participant_count = EXCLUDED.participant_count,
        avatar_url = COALESCE(EXCLUDED.avatar_url, conversations.avatar_url),
-       last_message_at = now(),
+       -- GREATEST ignores NULL, so an ingest without a timestamp leaves the
+       -- stored one untouched instead of advancing it to now() (DGX-2034).
+       last_message_at = GREATEST(conversations.last_message_at, EXCLUDED.last_message_at),
        updated_at = now()`,
     [
       accountKey(data.id),
@@ -557,6 +563,7 @@ export async function ensureConversation(data: ConversationData): Promise<void> 
       data.participantCount,
       data.avatarUrl || null,
       connectorAccount(),
+      data.lastMessageAt ?? null,
     ]
   );
 }
