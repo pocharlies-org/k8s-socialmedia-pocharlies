@@ -16,6 +16,14 @@ describe('parseMensajeEntrante (DGX-1999)', () => {
     expect(m).toEqual({ chatId: '123@g.us', senderName: 'Mireia', text: 'Mañana gymkana' });
   });
 
+  it('WhatsApp professional: el chatId sale namespaced como en la BD (migración 002)', () => {
+    const m = parseMensajeEntrante(
+      'whatsapp.MessageReceived',
+      json({ account: 'professional', conversationId: '123@g.us', content: 'pedido', pushName: 'Cliente' })
+    );
+    expect(m).toEqual({ chatId: 'professional:123@g.us', senderName: 'Cliente', text: 'pedido' });
+  });
+
   it('WhatsApp fromMe (nuestro móvil) y texto vacío: nada', () => {
     expect(
       parseMensajeEntrante('whatsapp.MessageReceived', json({ conversationId: '123@g.us', content: 'hola', fromMe: true }))
@@ -30,7 +38,13 @@ describe('parseMensajeEntrante (DGX-1999)', () => {
       'telegram.MessageReceived',
       json({ conversationId: '-100441', content: 'Va', senderFirstName: 'Ana', isOutbound: false })
     );
-    expect(m).toEqual({ chatId: '-100441', senderName: 'Ana', text: 'Va' });
+    // El evento lleva el id crudo de Telegram; la BD lo guarda como `tg_<id>`.
+    expect(m).toEqual({ chatId: 'tg_-100441', senderName: 'Ana', text: 'Va' });
+    const prof = parseMensajeEntrante(
+      'telegram.MessageReceived',
+      json({ account: 'professional', conversationId: '-100441', content: 'Va', senderFirstName: 'Ana', isOutbound: false })
+    );
+    expect(prof).toEqual({ chatId: 'professional:tg_-100441', senderName: 'Ana', text: 'Va' });
     expect(
       parseMensajeEntrante('telegram.MessageReceived', json({ conversationId: '-100441', content: 'Va', isOutbound: true }))
     ).toBeNull();
@@ -41,7 +55,8 @@ describe('parseMensajeEntrante (DGX-1999)', () => {
       'instagram.skirmshop.dm.received',
       json({ conversationId: 'ig-1', text: 'Hola!', senderUsername: 'cliente' })
     );
-    expect(m).toEqual({ chatId: 'ig-1', senderName: 'cliente', text: 'Hola!' });
+    // instagram-ingestion.service.ts es la dueña de la forma de la BD: ig_<cuenta>_thread_<id>.
+    expect(m).toEqual({ chatId: 'ig_skirmshop_thread_ig-1', senderName: 'cliente', text: 'Hola!' });
     expect(parseMensajeEntrante('instagram.skirmshop.dm.sent', json({ conversationId: 'ig-1', text: 'Hola!' }))).toBeNull();
     expect(parseMensajeEntrante('whatsapp.MessageUpdated', json({ conversationId: 'x', content: 'edit' }))).toBeNull();
     expect(parseMensajeEntrante('whatsapp.MessageReceived', Buffer.from('no-json'))).toBeNull();
