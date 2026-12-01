@@ -134,8 +134,8 @@ images:
   # con el system token compartido cada cuenta conserva su ruteo (INSTAGRAM_<N>_INSTAGRAM_USER_ID
   # fijado en base/manifest.yaml); un id descubierto ya reclamado no se pisa. Digest (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-instagram-connector
-    newTag: v1.3.220
-    digest: sha256:65b26f95cec56b66f2850a867836e470bd37e7b9205f8256580344d12a93e626
+    newTag: v1.3.221
+    digest: sha256:130c43e14cac1a75c83d8a43a5ba7367d2ce9fbc465c444539b00536c24ee1f3
   # fase 3: v1.3.64 (run 36568095620) trajo las migraciones 009/010 (#95/#108);
   # v1.3.65 (run 36603533264, deploy/prod@c8cce97) añade PR-3 #110 (social_delete_message
   # por POST /messages/delete); v1.3.66 (run 36612247560, deploy/prod@c36993e) añade la
