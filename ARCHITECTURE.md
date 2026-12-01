@@ -115,7 +115,7 @@ Total de casos Jest: **pendiente de medir**.
 
 - `ci.yml` (`arc-k8s`): render-check del generado, tests de Node/Python (el job de `telegram-sync` levanta un PostgreSQL 16 efímero, `TELEGRAM_SYNC_TEST_DATABASE_URL`); `release.yml` (`workflow_dispatch`) →
   `reusable-release.yml@5cbfd9dd…`; `release-instagram.yml`, `release-telegram-albums.yml`, `promote-telegram-albums.yml`, `deploy-stg.yml`.
-- Promoción a producción (dos trampas del dispatch, DGX-1999, 01-12): hay que pasar SIEMPRE `image_tag` explícito (sin ella el workflow intenta usar `deploy/prod` como tag y muere en «Determine image tag»), y un re-dispatch sobre el MISMO head muere en colisión del tag inmutable `sha-<commit>` (el build no es reproducible: otro digest) — ante un fallo, subir el head con un commit nuevo y pedir el siguiente `image_tag` libre.
+- Promoción a producción (dos trampas del dispatch, DGX-1999, 01-12): hay que pasar SIEMPRE `image_tag` explícito (sin ella el workflow intenta usar `deploy/prod` como tag y muere en «Determine image tag»), y un re-dispatch sobre el MISMO head muere en colisión del tag inmutable `sha-<commit>` (el build no es reproducible: otro digest) — ante un fallo, subir el head con un commit nuevo y pedir el siguiente `image_tag` libre (el siguiente libre se ve con `crane ls harbor.lan.e-dani.com/homelab/whatsappmcp-mcp-server | sort -V | tail`; las sesiones liberan tags en paralelo y el contador se pisa).
 - Despliegue: build de imagen → PR que sube `tag@digest` en `k8s/overlays/prod` → merge a `deploy/prod` → ArgoCD. **Validación en producción**:
   `social_list_accounts`/`social_validate_account` vía `/social`, un mensaje de prueba, estado de sesión de WhatsApp. Synced ≠ funcionando.
   Pendiente de ejecutar.
