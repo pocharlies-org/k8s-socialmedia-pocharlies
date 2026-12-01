@@ -121,8 +121,12 @@ spec:
   template:
     spec:
       containers:
+        # DGX-2034 01-12: v1.3.151 -> v1.3.224 (Release Production run 46637482691,
+        # deploy/prod@8758b2f = #585): ensureConversation ya no pinta last_message_at con la
+        # hora del sync (misma corrección que la casa personal en #588). Solo professional
+        # (norma de la casa: un conector por PR). Digest en Harbor (crane digest).
         - name: whatsapp-connector-professional
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.151@sha256:25cbb9e32a1c637390569a378069bece0c637420fa0f379c3f31ce836eb28935
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.224@sha256:89d7d006f8d9ff9e1962c5a15cc2f37045fd7337f64eeca6eb88c029aa63b3da
 ---
 # SC-1144 fase 2: la cuenta leila corre la MISMA imagen que las otras dos Baileys.
 # SKIRM-103 10-10: whatsapp-connector-leila advances v1.3.103 -> v1.3.109 (run 38008072969,
