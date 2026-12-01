@@ -85,8 +85,9 @@ FROM (VALUES
 ) AS l(tag, label)
 WHERE m.content = l.tag AND m.platform = 'instagram';
 
--- Vuelta a NO DEFERRABLE: al hacerlo, Postgres comprueba las FK pendientes con el estado
--- ya re-keyeado (consistente), igual que habría hecho el COMMIT.
+-- Vuelta a NO DEFERRABLE: primero se fuerzan las comprobaciones diferidas (si no, el
+-- ALTER de la tabla rechaza con «pending trigger events») sobre el estado ya re-keyeado.
+SET CONSTRAINTS ALL IMMEDIATE;
 ALTER TABLE messages ALTER CONSTRAINT messages_conversation_id_fkey NOT DEFERRABLE;
 ALTER TABLE conversation_participants ALTER CONSTRAINT conversation_participants_conversation_id_fkey NOT DEFERRABLE;
 ALTER TABLE conversation_participants ALTER CONSTRAINT conversation_participants_participant_id_fkey NOT DEFERRABLE;
