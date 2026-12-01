@@ -1095,8 +1095,7 @@ export function createRouter(
   novedadesReader?: NovedadesReader
 ): express.Router {
   const router = express.Router();
-  // INFRA-1662: el health anónimo refleja el stream; con 503 sostenido el livenessProbe reinicia el pod.
-  router.use(createConnectorAccess(sharedSecret, undefined, undefined, undefined, () => client.isLivenessOk()));
+  router.use(createConnectorAccess(sharedSecret));
   const auth = createHMACAuth(sharedSecret);
   const manualOpenAuth = createManualOpenAuth(auth, sharedSecret);
   const novedades = novedadesReader ?? createNovedadesReader({ ports: novedadesPorts(client) });

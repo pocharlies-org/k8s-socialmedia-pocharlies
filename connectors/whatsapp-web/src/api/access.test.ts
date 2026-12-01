@@ -117,3 +117,23 @@ test('anonymous health answers 503 when the stream liveness callback says down',
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
 });
+
+// main.ts monta el access con el callback a nivel de app y el router repite el suyo sin
+// él: si ese orden dejara de responder 503, el livenessProbe volvería a estar ciego.
+test('liveness: el access de app gana al del router en el health anónimo (orden de main.ts)', async () => {
+  const app = express();
+  app.use(createConnectorAccess(secret, { username: '', password: '' }, '', undefined, () => false));
+  const router = express.Router();
+  router.use(createConnectorAccess(secret));
+  router.get('/health', (_req, res) => res.json({ status: 'ok' }));
+  app.use('/api/v1', router);
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise<void>(resolve => server.once('listening', resolve));
+  try {
+    const response = await fetch(`http://127.0.0.1:${(server.address() as { port: number }).port}/api/v1/health`);
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { status: 'down' });
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});

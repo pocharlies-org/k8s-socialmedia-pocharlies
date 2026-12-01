@@ -250,8 +250,9 @@ def render_whatsapp(account):
                         "timeoutSeconds": 3,
                     },
                     # QA #39: un proceso colgado no se reiniciaba nunca (solo dejaba
-                    # de recibir tráfico). /api/v1/health responde 200 aunque el socket
-                    # esté caído: el liveness solo dispara si el HTTP cuelga.
+                    # de recibir tráfico). INFRA-1662: /api/v1/health responde 503
+                    # tras WA_LIVENESS_GRACE_MINUTES (30) con el stream caído, además
+                    # de cuando el HTTP cuelga.
                     "livenessProbe": {
                         "httpGet": {"path": "/api/v1/health", "port": 3001},
                         "initialDelaySeconds": 60,
