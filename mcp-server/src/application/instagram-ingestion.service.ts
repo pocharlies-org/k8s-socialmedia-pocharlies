@@ -25,6 +25,8 @@ export interface InstagramEvent {
   timestamp: string;
   /** Absent = INBOUND (webhook). OUTBOUND = our own send, published by the connector (DGX-1978). */
   direction?: 'INBOUND' | 'OUTBOUND';
+  /** DGX-2028: peer's @username when senderId is our own account (reply sent from the phone). */
+  peerUsername?: string;
 }
 
 export class InstagramIngestionService {
@@ -60,7 +62,9 @@ export class InstagramIngestionService {
         convId = `ig_${event.account}_thread_${event.conversationId || event.senderId}`;
         // On our own send, senderId is US — naming the thread after ourselves
         // would overwrite the peer's name (COALESCE keeps it when null).
-        convName = outbound ? null : event.senderUsername || event.senderId;
+        // DGX-2028: a phone reply is INBOUND but senderId is also US — the connector
+        // resolved the peer into peerUsername, which names the thread instead.
+        convName = outbound ? null : event.peerUsername || event.senderUsername || event.senderId;
         convType = 'INDIVIDUAL';
         messageType = 'TEXT';
         waMessageId = event.messageId

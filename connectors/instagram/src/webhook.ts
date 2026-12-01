@@ -22,6 +22,10 @@ export interface WebhookEvent {
   timestamp: string;
   /** Absent = INBOUND (webhook). Set by the send route for our own DMs (DGX-1978). */
   direction?: 'INBOUND' | 'OUTBOUND';
+  /** DGX-2028: messaging.recipient.id — the peer when senderId is our own account (phone reply). */
+  recipientId?: string;
+  /** DGX-2028: resolved @username of the thread's peer (the recipient, on replies sent from the phone). */
+  peerUsername?: string;
   raw: unknown;
 }
 
@@ -188,6 +192,7 @@ export function createWebhookRouter(
           const event: WebhookEvent = {
             type: 'dm',
             senderId: messaging.sender?.id || '',
+            recipientId: messaging.recipient?.id,
             conversationId: `${messaging.sender?.id}-${messaging.recipient?.id}`,
             messageId: messaging.message.mid,
             text: messaging.message.text,
@@ -216,6 +221,7 @@ export function createWebhookRouter(
           const event: WebhookEvent = {
             type: 'dm',
             senderId: value.sender?.id || '',
+            recipientId: value.recipient?.id,
             conversationId: `${value.sender?.id}-${value.recipient?.id}`,
             messageId: value.message?.mid,
             text: value.message?.text,
