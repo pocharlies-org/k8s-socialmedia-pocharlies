@@ -456,184 +456,113 @@ test('store-only accounts (INSTAGRAM_ACCOUNTS sin token) se registran y enrutan 
 // DGX-2020: a store-only account WITH an fbAccessToken must still register its IG user
 // id (via the Facebook Login discovery branch) so its DMs route to it and not to the
 // first account, and so the peer-username lookup has an authorized Graph surface.
-test('store-only + fbAccessToken: registra el id de IG, enruta el DM a su cuenta y resuelve el @usuario', async () => {
-  const originalFetch = globalThis.fetch;
-  const IG_USER_ID = '17841444094675941';
-  const events: Array<{ account: string; senderUsername?: string }> = [];
-  const env = {
-    // barbelpapis first: the fallback for an unregistered recipient is the FIRST account,
-    // so routing to skirmshop can only come from the id registered by the fb branch.
-    INSTAGRAM_ACCOUNTS: 'barbelpapis,skirmshop',
-    INSTAGRAM_BARBELPAPIS_BUSINESS_ACCOUNT_ID: '26215012984785350',
-    INSTAGRAM_SKIRMSHOP_BUSINESS_ACCOUNT_ID: '25864160563286488',
-    INSTAGRAM_SKIRMSHOP_FB_ACCESS_TOKEN: 'fb-user-token',
-    FACEBOOK_APP_SECRET: 'test-app-secret',
-    WEBHOOK_VERIFY_TOKEN: 'test-verify-token',
-  } as NodeJS.ProcessEnv;
-  globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
-    const u = String(url);
-    if (u.includes('/me/accounts')) {
-      return new Response(
-        JSON.stringify({
-          data: [{ instagram_business_account: { id: IG_USER_ID, username: 'skirmshopes' } }],
-        }),
-        { status: 200 }
-      );
-    }
-    if (u.includes('/conversations')) {
-      return new Response(
-        JSON.stringify({
-          data: [{ participants: { data: [{ id: 's-1', username: 'pepe_gr' }] } }],
-        }),
-        { status: 200 }
-      );
-    }
-    if (u.includes('graph.instagram.com')) return new Response('{}', { status: 400 });
-    return originalFetch(url as never, init as never);
-  }) as typeof fetch;
-  const accounts = loadAccounts({
-    env,
-    storeEnabled: true,
-    onFatal: () => assert.fail('no debía abortar'),
-    info: () => {},
-  });
-  const app = await createInstagramApp({
-    env,
-    accounts,
-    credentialStore: null,
-    publisher: {
-      publish(account, event) {
-        events.push({ account, senderUsername: event.senderUsername });
-      },
-    },
-  });
-  const { server, base } = await listen(app);
-  try {
-    const raw = JSON.stringify({
-      object: 'instagram',
-      entry: [
-        {
-          id: IG_USER_ID,
-          messaging: [
-            {
-              sender: { id: 's-1' },
-              recipient: { id: IG_USER_ID },
-              timestamp: 1700000000,
-              message: { mid: 'm-1', text: 'hola' },
-            },
-          ],
+// DGX-2028: a reply sent from the phone arrives with sender.id = our own IG id — the
+// connector must name the thread by the peer (peerUsername from recipient.id) instead
+// of by ourselves. One parameterized case per direction.
+for (const c of [
+  {
+    name: 'DM entrante del par → senderUsername',
+    sender: 's-1',
+    recipient: '17841444094675941',
+    expect: { senderUsername: 'pepe_gr', peerUsername: undefined },
+  },
+  {
+    name: 'eco de respuesta desde el móvil → peerUsername del recipient',
+    sender: '17841444094675941',
+    recipient: 's-1',
+    expect: { senderUsername: undefined, peerUsername: 'pepe_gr' },
+  },
+]) {
+  test(`store-only + fbAccessToken: ${c.name}`, async () => {
+    const originalFetch = globalThis.fetch;
+    const IG_USER_ID = '17841444094675941';
+    const events: Array<{ account: string; senderUsername?: string; peerUsername?: string }> = [];
+    const env = {
+      // barbelpapis first: the fallback for an unregistered recipient is the FIRST account,
+      // so routing to skirmshop can only come from the id registered by the fb branch.
+      INSTAGRAM_ACCOUNTS: 'barbelpapis,skirmshop',
+      INSTAGRAM_BARBELPAPIS_BUSINESS_ACCOUNT_ID: '26215012984785350',
+      INSTAGRAM_SKIRMSHOP_BUSINESS_ACCOUNT_ID: '25864160563286488',
+      INSTAGRAM_SKIRMSHOP_FB_ACCESS_TOKEN: 'fb-user-token',
+      FACEBOOK_APP_SECRET: 'test-app-secret',
+      WEBHOOK_VERIFY_TOKEN: 'test-verify-token',
+    } as NodeJS.ProcessEnv;
+    globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes('/me/accounts')) {
+        return new Response(
+          JSON.stringify({
+            data: [{ instagram_business_account: { id: IG_USER_ID, username: 'skirmshopes' } }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('/conversations')) {
+        return new Response(
+          JSON.stringify({
+            data: [{ participants: { data: [{ id: 's-1', username: 'pepe_gr' }] } }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('graph.instagram.com')) return new Response('{}', { status: 400 });
+      return originalFetch(url as never, init as never);
+    }) as typeof fetch;
+    const accounts = loadAccounts({
+      env,
+      storeEnabled: true,
+      onFatal: () => assert.fail('no debía abortar'),
+      info: () => {},
+    });
+    const app = await createInstagramApp({
+      env,
+      accounts,
+      credentialStore: null,
+      publisher: {
+        publish(account, event) {
+          events.push({
+            account,
+            senderUsername: event.senderUsername,
+            peerUsername: event.peerUsername,
+          });
         },
-      ],
-    });
-    const sign =
-      'sha256=' + createHmac('sha256', env.FACEBOOK_APP_SECRET).update(raw).digest('hex');
-    const res = await originalFetch(`${base}/webhook`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-hub-signature-256': sign },
-      body: raw,
-    });
-    assert.equal(res.status, 200);
-    await new Promise(r => setTimeout(r, 100));
-    assert.deepEqual(
-      events,
-      [{ account: 'skirmshop', senderUsername: 'pepe_gr' }],
-      'el DM dirigido al id de IG registrado debe enrutarse a skirmshop (no al primer account) y salir con el @usuario'
-    );
-  } finally {
-    globalThis.fetch = originalFetch;
-    await new Promise<void>(resolve => server.close(() => resolve()));
-  }
-});
-
-// DGX-2028: a reply sent from the phone arrives with sender.id = our own IG id — naming the
-// thread after the sender would name it after ourselves. The connector must resolve the peer
-// from recipient.id into peerUsername (and leave senderUsername empty).
-test('eco de respuesta desde el móvil: senderId = id propio → peerUsername del recipient', async () => {
-  const originalFetch = globalThis.fetch;
-  const IG_USER_ID = '17841444094675941';
-  const events: Array<{ account: string; senderUsername?: string; peerUsername?: string }> = [];
-  const env = {
-    INSTAGRAM_ACCOUNTS: 'skirmshop',
-    INSTAGRAM_SKIRMSHOP_BUSINESS_ACCOUNT_ID: '25864160563286488',
-    INSTAGRAM_SKIRMSHOP_FB_ACCESS_TOKEN: 'fb-user-token',
-    FACEBOOK_APP_SECRET: 'test-app-secret',
-    WEBHOOK_VERIFY_TOKEN: 'test-verify-token',
-  } as NodeJS.ProcessEnv;
-  globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
-    const u = String(url);
-    if (u.includes('/me/accounts')) {
-      return new Response(
-        JSON.stringify({
-          data: [{ instagram_business_account: { id: IG_USER_ID, username: 'skirmshopes' } }],
-        }),
-        { status: 200 }
-      );
-    }
-    if (u.includes('/conversations')) {
-      return new Response(
-        JSON.stringify({
-          data: [{ participants: { data: [{ id: 'peer-1', username: 'pepe_gr' }] } }],
-        }),
-        { status: 200 }
-      );
-    }
-    if (u.includes('graph.instagram.com')) return new Response('{}', { status: 400 });
-    return originalFetch(url as never, init as never);
-  }) as typeof fetch;
-  const accounts = loadAccounts({
-    env,
-    storeEnabled: true,
-    onFatal: () => assert.fail('no debía abortar'),
-    info: () => {},
-  });
-  const app = await createInstagramApp({
-    env,
-    accounts,
-    credentialStore: null,
-    publisher: {
-      publish(account, event) {
-        events.push({
-          account,
-          senderUsername: event.senderUsername,
-          peerUsername: event.peerUsername,
-        });
       },
-    },
+    });
+    const { server, base } = await listen(app);
+    try {
+      const raw = JSON.stringify({
+        object: 'instagram',
+        entry: [
+          {
+            id: IG_USER_ID,
+            messaging: [
+              {
+                sender: { id: c.sender },
+                recipient: { id: c.recipient },
+                timestamp: 1700000000,
+                message: { mid: 'm-1', text: 'hola' },
+              },
+            ],
+          },
+        ],
+      });
+      const sign =
+        'sha256=' + createHmac('sha256', env.FACEBOOK_APP_SECRET).update(raw).digest('hex');
+      const res = await originalFetch(`${base}/webhook`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-hub-signature-256': sign },
+        body: raw,
+      });
+      assert.equal(res.status, 200);
+      await new Promise(r => setTimeout(r, 100));
+      assert.deepEqual(
+        events,
+        [{ account: 'skirmshop', ...c.expect }],
+        'el DM debe enrutarse a skirmshop (no al primer account) y publicarse nombrado por el par'
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
   });
-  const { server, base } = await listen(app);
-  try {
-    const raw = JSON.stringify({
-      object: 'instagram',
-      entry: [
-        {
-          id: IG_USER_ID,
-          messaging: [
-            {
-              sender: { id: IG_USER_ID },
-              recipient: { id: 'peer-1' },
-              timestamp: 1700000000,
-              message: { mid: 'm-echo', text: 'contestado desde el movil' },
-            },
-          ],
-        },
-      ],
-    });
-    const sign =
-      'sha256=' + createHmac('sha256', env.FACEBOOK_APP_SECRET).update(raw).digest('hex');
-    const res = await originalFetch(`${base}/webhook`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-hub-signature-256': sign },
-      body: raw,
-    });
-    assert.equal(res.status, 200);
-    await new Promise(r => setTimeout(r, 100));
-    assert.deepEqual(
-      events,
-      [{ account: 'skirmshop', senderUsername: undefined, peerUsername: 'pepe_gr' }],
-      'el eco del móvil debe publicarse con peerUsername del recipient y sin nombrar al propio'
-    );
-  } finally {
-    globalThis.fetch = originalFetch;
-    await new Promise<void>(resolve => server.close(() => resolve()));
-  }
-});
+}
