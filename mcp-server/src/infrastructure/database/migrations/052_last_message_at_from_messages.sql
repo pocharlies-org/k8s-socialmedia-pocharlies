@@ -1,4 +1,4 @@
--- 051 — recomponer los last_message_at pintados por la ingesta (DGX-2034). EXPAND only.
+-- 052 — recomponer los last_message_at pintados por la ingesta (DGX-2034). EXPAND only.
 -- ensureConversation del conductor de WhatsApp ponía last_message_at = now() (hora del
 -- sync, no del mensaje): cada pasada de history sync marcaba todos los chats antiguos
 -- como recientes. El código ya usa el wa_timestamp del mensaje; esta recomposición
