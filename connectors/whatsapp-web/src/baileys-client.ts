@@ -463,6 +463,7 @@ import { notifyDashboard as dashboardNotify } from '@mcp-socialmedia/shared';
 
 import { readArchiveSnapshot, readCurrentArchiveSnapshot } from './archive-snapshot';
 import { enrichArchiveGroupNames } from './archive-group-names';
+import { streamLivenessOk } from './liveness';
 
 // WhatsApp Web message status enum → human/dashboard strings.
 // proto.WebMessageInfo.Status: ERROR=0, PENDING=1, SERVER_ACK=2, DELIVERY_ACK=3, READ=4, PLAYED=5
@@ -1683,6 +1684,9 @@ export class BaileysClient extends EventEmitter {
     10
   );
   private readonly initializeMaxMs = parseInt(process.env.WA_INITIALIZE_MAX_MS || '180000', 10);
+  // INFRA-1662: gracia antes de que el health anónimo dé 503 y kubelet reinicie el pod.
+  private readonly livenessGraceMs =
+    parseInt(process.env.WA_LIVENESS_GRACE_MINUTES || '30', 10) * 60_000;
   private readonly retryMessageCacheTtlMs = parseInt(
     process.env.WA_RETRY_MESSAGE_CACHE_TTL_MS || String(24 * 60 * 60 * 1000),
     10
@@ -9428,6 +9432,13 @@ export class BaileysClient extends EventEmitter {
 
   isConnected(): boolean {
     return this.ready;
+  }
+
+  isLivenessOk(): boolean {
+    return streamLivenessOk(
+      { ready: this.ready, lastState: this.lastState, lastDisconnectedAt: this.lastDisconnectedAt },
+      this.livenessGraceMs
+    );
   }
 
   // ---------------------------------------------------------------------------
