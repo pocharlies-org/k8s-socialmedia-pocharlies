@@ -106,7 +106,9 @@ function configFromEnv(): BackfillConfig {
     includeMedia: boolEnv('INSTAGRAM_BACKFILL_INCLUDE_MEDIA', true),
     includeComments: boolEnv('INSTAGRAM_BACKFILL_INCLUDE_COMMENTS', true),
     includeMentions: boolEnv('INSTAGRAM_BACKFILL_INCLUDE_MENTIONS', true),
-    maxConversations: intEnv('INSTAGRAM_BACKFILL_MAX_CONVERSATIONS', 50),
+    // 50 con los campos de perfil ya devolvía 500 de Meta («reduce the amount of
+    // data») — mismo tope que el conector (connectors/instagram getConversations).
+    maxConversations: intEnv('INSTAGRAM_BACKFILL_MAX_CONVERSATIONS', 20),
     maxMessagesPerConversation: intEnv('INSTAGRAM_BACKFILL_MAX_MESSAGES_PER_CONVERSATION', 100),
     maxMedia: intEnv('INSTAGRAM_BACKFILL_MAX_MEDIA', 100),
     maxCommentsPerMedia: intEnv('INSTAGRAM_BACKFILL_MAX_COMMENTS_PER_MEDIA', 100),
@@ -254,8 +256,10 @@ async function backfill(config: BackfillConfig, service: InstagramIngestionServi
   };
 
   if (config.includeDms && config.maxConversations > 0) {
+    // DGX-2032: sin `fields` Graph no devuelve participants y el backfill escribía
+    // nombres pero nunca avatares (peerAvatarUrl siempre vacío).
     const conversations = await fetchJson<{ data?: Conversation[] }>(
-      `${base}/conversations?limit=${config.maxConversations}`
+      `${base}/conversations?limit=${config.maxConversations}&fields=id,participants{id,username,profile_picture_url},updated_time`
     ).catch(error => {
       logger.warn({ error: String(error) }, 'instagram DMs unavailable; continuing without DMs');
       return { data: [] };
