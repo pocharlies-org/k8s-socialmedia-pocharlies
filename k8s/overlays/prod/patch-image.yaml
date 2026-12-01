@@ -163,7 +163,7 @@ spec:
     spec:
       containers:
         - name: instagram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-instagram-connector:v1.3.221@sha256:130c43e14cac1a75c83d8a43a5ba7367d2ce9fbc465c444539b00536c24ee1f3
+          image: harbor.e-dani.com/homelab/whatsappmcp-instagram-connector:v1.3.223@sha256:3d54a12ae4cc8a016459ff359b18fc943b2b194a15e51fb00b0a4a0b7ff3626c
 ---
 apiVersion: apps/v1
 kind: Deployment
