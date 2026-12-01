@@ -104,8 +104,12 @@ spec:
         # deploy/prod@8758b2f = #585): ensureConversation ya no pinta last_message_at con la
         # hora del sync (la lista de DGX Messages marcaba «hace 7 min» en chats de julio).
         # Solo la casa personal (norma de la casa). Digest en Harbor (crane digest).
+        # INFRA-1662 01-12: v1.3.224 -> sha-7da8f98a7da0 (deploy/prod@7da8f98 = #601): auto-reparación —
+        # el health anónimo da 503 tras WA_LIVENESS_GRACE_MINUTES (30) con el stream caído y el
+        # livenessProbe reinicia el pod (tormenta stream:error 503 del 01-12: 12 h sin /messages).
+        # v1.3.228 lo ocupó otro commit en Harbor (tag inmutable); se pinea el tag sha del commit.
         - name: whatsapp-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.224@sha256:89d7d006f8d9ff9e1962c5a15cc2f37045fd7337f64eeca6eb88c029aa63b3da
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:sha-7da8f98a7da0@sha256:cf78320eac4d8e59d356ab843f59435eebf47ec7bb72bfb1d649ff80c4f3880a
 ---
 # SKIRM-103 10-10: whatsapp-connector-professional advances v1.3.103 -> v1.3.109 (run 38008072969,
 # deploy/prod@3cdf251: F4a-F4d and the signed /api/public/* and /api/v1/history/* doors).
