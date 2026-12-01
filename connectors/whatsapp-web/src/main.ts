@@ -93,7 +93,11 @@ async function main(): Promise<void> {
   app.use(express.json({ limit: '15mb' })); // large enough for base64 voice notes
   // INFRA-1662: el health anónimo (el que consulta el livenessProbe) lo corta este
   // middleware, no el del router: el callback del stream va aquí.
-  app.use(createConnectorAccess(CONNECTOR_SHARED_SECRET, undefined, undefined, undefined, () => client.isLivenessOk()));
+  app.use(
+    createConnectorAccess(CONNECTOR_SHARED_SECRET, undefined, undefined, undefined, () =>
+      client.isLivenessOk()
+    )
+  );
   // SC-705: the mcp-server forwards the verified caller identity
   // (`x-user-sub`, from the gateway JWT) on every connector call. Phase 1.5
   // logs it (observable proof the header traverses gateway→mcp-server→
