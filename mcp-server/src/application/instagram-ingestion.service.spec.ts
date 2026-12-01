@@ -65,6 +65,12 @@ describe('InstagramIngestionService avatares (DGX-2032)', () => {
     expect(insertInto(calls, 'conversations')[6]).toBe(
       's3://bucket/avatars/conversations/ig_skirmshop_thread_t1'
     );
+    // La ingesta IG reventaba en prod con «INSERT has more target columns than
+    // expressions»: columnas 8, placeholders 7. Ningún test miraba el SQL.
+    for (const c of calls) {
+      const max = Math.max(...[...c.sql.matchAll(/\$(\d+)/g)].map(m => Number(m[1])));
+      expect(max).toBe(c.params.length);
+    }
     fetchSpy.mockRestore();
   });
 

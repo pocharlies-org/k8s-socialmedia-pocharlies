@@ -171,8 +171,10 @@ export class InstagramIngestionService {
          -- ::text casts: the NAS fork rekeyed these identity columns to text
          -- (migration 008_provider_identity_schema); a text literal must not be
          -- offered as an untyped parameter on a column that could still be uuid.
-         VALUES ($1::text, $2, $3, $4, $1::text, $5, $6)
+         VALUES ($1::text, $2, $3, $4, $1::text, $5, $6, $7)
          ON CONFLICT (id) DO UPDATE SET
+           -- DGX-2032: la foto del par solo se escribe si viene; nunca se borra la guardada.
+           avatar_url = COALESCE(EXCLUDED.avatar_url, conversations.avatar_url),
            -- DGX-2020: a DM webhook without a resolved username carries the numeric
            -- IGSID; it must never overwrite a real @username already on the thread.
            name = CASE

@@ -371,7 +371,9 @@ export async function createInstagramApp(opts: InstagramAppOptions): Promise<Exp
       return undefined;
     let found = new Map<string, PeerProfile>();
     try {
-      found = mapPeers(await accounts.get(account)?.api?.getConversations(50));
+      // 50 con los campos de perfil ya devolvía 500 de Meta («reduce the amount of
+      // data»); 20 cubre los hilos recientes, que son los que se resuelven.
+      found = mapPeers(await accounts.get(account)?.api?.getConversations(20));
     } catch (err) {
       opts.log?.warn({ account, err: String(err) }, 'peer profile lookup failed');
     }
