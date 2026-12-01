@@ -151,6 +151,8 @@ spec:
 # DGX-2020 30-11: v1.3.217 (run 46493750577, deploy/prod@d8e07fa, #570) — @usuario
 # del par resuelto en el webhook y registro del id de IG de cuentas store-only con
 # fbAccessToken (ruteo correcto de los DM).
+# DGX-2028 01-12: v1.3.219 (run 46564026318, deploy/prod@8979a82, #573) — eco del móvil
+# nombrado por el par (peerUsername desde recipient.id).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -161,7 +163,7 @@ spec:
     spec:
       containers:
         - name: instagram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-instagram-connector:v1.3.217@sha256:28a5cc47352c9b12b0d2cfca6a086be567958d7f762d389100ac5df6ad7398c1
+          image: harbor.e-dani.com/homelab/whatsappmcp-instagram-connector:v1.3.219@sha256:3e21a34b3e6bec597be913788391848a9c6454ebcf5f19aaa7fb28c8cdbed712
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -264,7 +266,7 @@ spec:
     spec:
       containers:
         - name: mcp-server
-          image: harbor.e-dani.com/homelab/whatsappmcp-mcp-server:v1.3.217@sha256:d9fc679057f1bfabb5c02a18a5ab923f80c390901f7fcc025b7f97438ee22888 # DGX-2020 #570: social_list_messages IG por índice (sin #100); upsert de conversations no pisa @usuario con IGSID
+          image: harbor.e-dani.com/homelab/whatsappmcp-mcp-server:v1.3.219@sha256:9d8c50c51c304a07c926ff15654f53bcbde7ae9fcc34ee91828e734ec496ef2f # DGX-2028 #573: el hilo DM se nombra por el par también en el eco del móvil (peerUsername)
 ---
 apiVersion: apps/v1
 kind: Deployment
