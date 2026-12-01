@@ -129,8 +129,10 @@ spec:
         # deploy/prod@8758b2f = #585): ensureConversation ya no pinta last_message_at con la
         # hora del sync (misma corrección que la casa personal en #588). Solo professional
         # (norma de la casa: un conector por PR). Digest en Harbor (crane digest).
+        # INFRA-1662 01-12: v1.3.224 -> sha-7da8f98a7da0 (#601): auto-reparación del health (503 con
+        # el stream caído >30 min → kubelet reinicia). Mismo pin que la casa personal en #604.
         - name: whatsapp-connector-professional
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.224@sha256:89d7d006f8d9ff9e1962c5a15cc2f37045fd7337f64eeca6eb88c029aa63b3da
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:sha-7da8f98a7da0@sha256:cf78320eac4d8e59d356ab843f59435eebf47ec7bb72bfb1d649ff80c4f3880a
 ---
 # SC-1144 fase 2: la cuenta leila corre la MISMA imagen que las otras dos Baileys.
 # SKIRM-103 10-10: whatsapp-connector-leila advances v1.3.103 -> v1.3.109 (run 38008072969,
