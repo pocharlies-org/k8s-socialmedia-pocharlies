@@ -16,8 +16,13 @@ ENV NODE_ENV=production TZ=Europe/Madrid
 WORKDIR /app
 # El digest de la base (arriba) fija el snapshot de Alpine; fijar la versión de
 # ffmpeg rompería el build cuando el repo de Alpine la actualice.
+# DGX-2041 01-12: ese mismo snapshot trae openssl 3.5.9-r0 y el feed de Alpine ya
+# publica 3.5.9-r2 (CVE-2026-124709, HIGH arreglable): el gate Trivy de
+# Release Production rechaza la imagen y la release muere antes de publicar. Se
+# sube contra el feed vivo, sin fijar versión; cuando el digest de la base la
+# incorpore, este upgrade pasa a no-op.
 # hadolint ignore=DL3018
-RUN apk add --no-cache ffmpeg
+RUN apk add --no-cache ffmpeg && apk upgrade --no-cache libcrypto3 libssl3
 COPY package.json package-lock.json ./
 # La app en runtime solo usa node + ffmpeg (lo llama server.mjs); el npm que
 # trae node:22-alpine arrastra HIGHs arreglables (pacote, sigstore, ip-address,
