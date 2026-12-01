@@ -624,10 +624,13 @@ export class MCPServer {
       );
     }
     const mutates = definition.effect !== 'read' && definition.effect !== 'compute';
+    // manageNotifications escribe solo la tabla local de políticas (DGX-1999): nunca
+    // llega al proveedor, así que el gate de canal/cuenta (anti-misrouteo de envíos) no aplica.
     if (
       mutates &&
       definition.handler !== 'sendCurrentChat' &&
-      definition.handler !== 'deliverCurrentChat'
+      definition.handler !== 'deliverCurrentChat' &&
+      definition.handler !== 'manageNotifications'
     ) {
       if (typeof args.channel !== 'string' || !args.channel.trim()) {
         throw this.canonicalError('invalid_request', 'channel is required for every write');
