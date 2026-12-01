@@ -133,9 +133,12 @@ images:
   # DGX-2028 ruteo 01-12: v1.3.219 -> v1.3.220 (run 46575224434, deploy/prod@2963bb0 = #575):
   # con el system token compartido cada cuenta conserva su ruteo (INSTAGRAM_<N>_INSTAGRAM_USER_ID
   # fijado en base/manifest.yaml); un id descubierto ya reclamado no se pisa. Digest (crane digest).
+  # DGX-2032 01-12: v1.3.221 -> v1.3.223 (run 46627468443, deploy/prod@f6d5cd6 = #583):
+  # previews legibles para todos los tipos de adjunto y profile_picture_url del par en
+  # el evento NATS (senderAvatarUrl/peerAvatarUrl). Digest (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-instagram-connector
-    newTag: v1.3.221
-    digest: sha256:130c43e14cac1a75c83d8a43a5ba7367d2ce9fbc465c444539b00536c24ee1f3
+    newTag: v1.3.223
+    digest: sha256:3d54a12ae4cc8a016459ff359b18fc943b2b194a15e51fb00b0a4a0b7ff3626c
   # fase 3: v1.3.64 (run 36568095620) trajo las migraciones 009/010 (#95/#108);
   # v1.3.65 (run 36603533264, deploy/prod@c8cce97) añade PR-3 #110 (social_delete_message
   # por POST /messages/delete); v1.3.66 (run 36612247560, deploy/prod@c36993e) añade la
@@ -286,9 +289,13 @@ images:
   # DGX-1999 01-12: v1.3.219 -> v1.3.222 (run 46619142819, deploy/prod@e0efa43 = #580/#581):
   # social_manage_notifications puede por fin escribir (eximido del gate channel/accountId).
   # El dispatch y el digest ya corrían con 219; sin migraciones nuevas. Digest en Harbor (crane digest).
+  # DGX-2032 01-12: v1.3.222 -> v1.3.223 (run 46627468443, deploy/prod@f6d5cd6 = #583):
+  # copia la foto del par a objeto-storage y escribe conversations.avatar_url; migración
+  # 051 re-keyea los 6 hilos barbelpapis ruteados como skirmshop y reescribe los previews
+  # '[tipo]' crudos. Digest en Harbor (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.222
-    digest: sha256:e134e8c12efaf76e543bd985054ffb6c0e7d89dcbc21349a14627045646cb89d
+    newTag: v1.3.223
+    digest: sha256:9366d69091bb3b1b225d85c7aa453c2da5277e87211e4580c20019ad8abd17b7
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).
