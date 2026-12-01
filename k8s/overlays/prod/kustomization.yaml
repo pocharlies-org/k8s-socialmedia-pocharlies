@@ -127,9 +127,12 @@ images:
   # store-only con fbAccessToken registra su id de IG al arrancar — sin él el
   # recipient.id del webhook caía al primer account (los DM de @barbelpapis se
   # guardaban bajo skirmshop). Digest en Harbor (crane digest).
+  # DGX-2028 01-12: v1.3.217 -> v1.3.219 (run 46564026318, deploy/prod@8979a82 = #573):
+  # el eco de un DM contestado desde el móvil (sender.id = id propio) se publica con
+  # peerUsername resuelto del recipient.id — antes el hilo se nombraba con un número.
   - name: harbor.e-dani.com/homelab/whatsappmcp-instagram-connector
-    newTag: v1.3.217
-    digest: sha256:28a5cc47352c9b12b0d2cfca6a086be567958d7f762d389100ac5df6ad7398c1
+    newTag: v1.3.219
+    digest: sha256:3e21a34b3e6bec597be913788391848a9c6454ebcf5f19aaa7fb28c8cdbed712
   # fase 3: v1.3.64 (run 36568095620) trajo las migraciones 009/010 (#95/#108);
   # v1.3.65 (run 36603533264, deploy/prod@c8cce97) añade PR-3 #110 (social_delete_message
   # por POST /messages/delete); v1.3.66 (run 36612247560, deploy/prod@c36993e) añade la
@@ -274,9 +277,12 @@ images:
   # conversations no pisa un @username real con un IGSID numérico. Mueve también
   # mcp-sse, social-api, brain-windows y el Job de migración (sin migraciones nuevas
   # entre 211 y 217). Digest en Harbor (crane digest).
+  # DGX-2028 01-12: v1.3.217 -> v1.3.219 (run 46564026318, deploy/prod@8979a82 = #573):
+  # la ingesta IG nombra el hilo DM con peerUsername (eco del móvil) antes que con el
+  # senderId numérico. Sin migraciones nuevas. Digest en Harbor (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.217
-    digest: sha256:d9fc679057f1bfabb5c02a18a5ab923f80c390901f7fcc025b7f97438ee22888
+    newTag: v1.3.219
+    digest: sha256:9d8c50c51c304a07c926ff15654f53bcbde7ae9fcc34ee91828e734ec496ef2f
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).
