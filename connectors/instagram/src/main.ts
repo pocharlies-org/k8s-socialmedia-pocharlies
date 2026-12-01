@@ -362,7 +362,14 @@ export async function createInstagramApp(opts: InstagramAppOptions): Promise<Exp
       bizIdToAccount,
       async (account, event) => {
         if (event.type === 'dm' && !event.senderUsername && event.senderId) {
-          event.senderUsername = await resolvePeerUsername(account, event.senderId);
+          // DGX-2028: a reply sent from the phone arrives with senderId = our own IG id —
+          // the thread's peer is the recipient, so name it from recipientId instead.
+          const ownId = accounts.get(account)?.api?.ownUserId?.();
+          if (event.senderId === ownId && event.recipientId) {
+            event.peerUsername = await resolvePeerUsername(account, event.recipientId);
+          } else {
+            event.senderUsername = await resolvePeerUsername(account, event.senderId);
+          }
         }
         publisher.publish(account, event);
       },
