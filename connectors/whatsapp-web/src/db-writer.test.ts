@@ -322,3 +322,38 @@ test('storeMessage persists pending transcription metadata for voice rows only',
     restore();
   }
 });
+
+test('ensureConversation stamps the message timestamp, never the ingest time (DGX-2034)', async () => {
+  const { calls, restore } = stubPoolQuery();
+  try {
+    const w = await loadWriter('personal');
+    const sentAt = new Date('2026-07-26T23:03:35Z');
+    await w.ensureConversation({
+      id: '34600@s.whatsapp.net',
+      name: 'Sara',
+      isGroup: false,
+      participantCount: 2,
+      lastMessageAt: sentAt,
+    });
+    const conv = find(calls, 'conversations');
+    assert.equal(conv.params[6], sentAt, 'last_message_at binds the message wa_timestamp');
+    assert.match(
+      conv.sql,
+      /last_message_at = GREATEST\(conversations\.last_message_at, EXCLUDED\.last_message_at\)/,
+      'upsert must never advance last_message_at to now()'
+    );
+
+    // Without a timestamp (e.g. a name-only refresh) the bound value is NULL and
+    // GREATEST keeps the stored one.
+    await w.ensureConversation({
+      id: '34600@s.whatsapp.net',
+      name: 'Sara',
+      isGroup: false,
+      participantCount: 2,
+    });
+    const again = calls.filter(c => tableOf(c.sql) === 'conversations')[1];
+    assert.equal(again.params[6], null);
+  } finally {
+    restore();
+  }
+});
