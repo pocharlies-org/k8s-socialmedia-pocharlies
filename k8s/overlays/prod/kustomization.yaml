@@ -293,9 +293,12 @@ images:
   # copia la foto del par a objeto-storage y escribe conversations.avatar_url; migración
   # 051 re-keyea los 6 hilos barbelpapis ruteados como skirmshop y reescribe los previews
   # '[tipo]' crudos. Digest en Harbor (crane digest).
+  # DGX-2034 01-12: v1.3.223 -> v1.3.224 (run 46637482691, deploy/prod@8758b2f = #585):
+  # migración 052, que recompone los last_message_at pintados por la ingesta (la lista de
+  # DGX Messages marcaba «hace 7 min» en chats de julio). Digest en Harbor (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.223
-    digest: sha256:9366d69091bb3b1b225d85c7aa453c2da5277e87211e4580c20019ad8abd17b7
+    newTag: v1.3.224
+    digest: sha256:8d67cd1625fb41f7b95aac3b941c054444e1752f35b1a9aec8753d6ec54155d2
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).
