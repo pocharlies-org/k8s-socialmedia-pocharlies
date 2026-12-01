@@ -94,3 +94,26 @@ test('missing configuration fails closed', async () => {
     await new Promise<void>(resolve => server.close(() => resolve()));
   }
 });
+
+// INFRA-1662: el livenessProbe de k8s vive de esta rama anónima: sin el callback (los
+// otros conectores) el comportamiento es el de siempre; con él, 503 = reinicio del pod.
+test('anonymous health answers 503 when the stream liveness callback says down', async () => {
+  let up = true;
+  const app = express();
+  app.use(createConnectorAccess(secret, { username: 'operator', password: 'test-password' }, '', undefined, () => up));
+  app.get('/api/v1/health', (_req, res) => res.json({ status: 'ok', connected: up }));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise<void>(resolve => server.once('listening', resolve));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    assert.deepEqual(await (await fetch(base + '/api/v1/health')).json(), { status: 'alive' });
+    up = false;
+    const down = await fetch(base + '/api/v1/health');
+    assert.equal(down.status, 503);
+    assert.deepEqual(await down.json(), { status: 'down' });
+    // Con credenciales manda el handler detallado, como siempre.
+    assert.deepEqual(await (await fetch(base + '/api/v1/health', { headers: { authorization: basic } })).json(), { status: 'ok', connected: false });
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+});
