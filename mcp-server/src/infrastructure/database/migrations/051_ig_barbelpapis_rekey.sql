@@ -3,13 +3,16 @@
 -- El panel los contaba como skirmshop y el badge de cuenta nunca salía (barbelpapis conv=0).
 -- Re-key de los hilos cuyo id lleva el id propio de barbelpapis (17841463712974291).
 -- Idempotente: la segunda pasada no encuentra filas. Las FK son NO ACTION no diferibles
--- (medido en prod) y re-keyear padre e hijos a la vez las viola en cualquier orden, así que
--- se apagan los triggers de las cuatro tablas durante el re-key (el Job de migrate es dueño
--- de las tablas; el DDL va en la misma transacción y se reenciende abajo).
-ALTER TABLE messages DISABLE TRIGGER ALL;
-ALTER TABLE conversation_participants DISABLE TRIGGER ALL;
-ALTER TABLE participants DISABLE TRIGGER ALL;
-ALTER TABLE conversations DISABLE TRIGGER ALL;
+-- (medido en prod) y re-keyear padre e hijos a la vez las viola en cualquier orden. La
+-- primera versión apagaba los triggers de las tablas (DISABLE TRIGGER ALL), pero eso exige
+-- superuser y el usuario `whatsappmcp` no lo es: el Job moría en «RI_ConstraintTrigger …
+-- is a system trigger» (DGX-2034, 01-12). Se diferinan en su lugar las cuatro FK que el
+-- re-key cruza (el dueño de la tabla puede; la comprobación cae al COMMIT, cuando el
+-- estado ya es consistente) y se devuelven a NO DEFERRABLE al final de la transacción.
+ALTER TABLE messages ALTER CONSTRAINT messages_conversation_id_fkey DEFERRABLE INITIALLY DEFERRED;
+ALTER TABLE conversation_participants ALTER CONSTRAINT conversation_participants_conversation_id_fkey DEFERRABLE INITIALLY DEFERRED;
+ALTER TABLE conversation_participants ALTER CONSTRAINT conversation_participants_participant_id_fkey DEFERRABLE INITIALLY DEFERRED;
+ALTER TABLE conversations ALTER CONSTRAINT conversations_merged_into_fkey DEFERRABLE INITIALLY DEFERRED;
 
 CREATE TEMP TABLE rekey ON COMMIT DROP AS
 SELECT
@@ -82,7 +85,10 @@ FROM (VALUES
 ) AS l(tag, label)
 WHERE m.content = l.tag AND m.platform = 'instagram';
 
-ALTER TABLE conversations ENABLE TRIGGER ALL;
-ALTER TABLE participants ENABLE TRIGGER ALL;
-ALTER TABLE conversation_participants ENABLE TRIGGER ALL;
-ALTER TABLE messages ENABLE TRIGGER ALL;
+-- Vuelta a NO DEFERRABLE: primero se fuerzan las comprobaciones diferidas (si no, el
+-- ALTER de la tabla rechaza con «pending trigger events») sobre el estado ya re-keyeado.
+SET CONSTRAINTS ALL IMMEDIATE;
+ALTER TABLE messages ALTER CONSTRAINT messages_conversation_id_fkey NOT DEFERRABLE;
+ALTER TABLE conversation_participants ALTER CONSTRAINT conversation_participants_conversation_id_fkey NOT DEFERRABLE;
+ALTER TABLE conversation_participants ALTER CONSTRAINT conversation_participants_participant_id_fkey NOT DEFERRABLE;
+ALTER TABLE conversations ALTER CONSTRAINT conversations_merged_into_fkey NOT DEFERRABLE;
