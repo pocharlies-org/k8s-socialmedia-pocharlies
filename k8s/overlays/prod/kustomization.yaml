@@ -136,9 +136,12 @@ images:
   # DGX-2032 01-12: v1.3.221 -> v1.3.223 (run 46627468443, deploy/prod@f6d5cd6 = #583):
   # previews legibles para todos los tipos de adjunto y profile_picture_url del par en
   # el evento NATS (senderAvatarUrl/peerAvatarUrl). Digest (crane digest).
+  # DGX-2032 01-12: v1.3.223 -> v1.3.228 (run 46732458801, deploy/prod@b1ffeb2 = #600):
+  # getConversations baja de 50 a 20 — Meta devolvía 500 («reduce the amount of data»)
+  # con los campos de perfil y el backfill de fotos no encontraba ningún hilo.
   - name: harbor.e-dani.com/homelab/whatsappmcp-instagram-connector
-    newTag: v1.3.223
-    digest: sha256:3d54a12ae4cc8a016459ff359b18fc943b2b194a15e51fb00b0a4a0b7ff3626c
+    newTag: v1.3.228
+    digest: sha256:bc594b2c996d9a71bacbfde831b5dca3de9f597d29108371ca3336813b97a72f
   # fase 3: v1.3.64 (run 36568095620) trajo las migraciones 009/010 (#95/#108);
   # v1.3.65 (run 36603533264, deploy/prod@c8cce97) añade PR-3 #110 (social_delete_message
   # por POST /messages/delete); v1.3.66 (run 36612247560, deploy/prod@c36993e) añade la
@@ -303,9 +306,12 @@ images:
   # DGX-2032 01-12: v1.3.225 -> v1.3.227 (run 46709578641, deploy/prod@18fc6d0 = #595):
   # migración 053 (fusión del gemelo skirmshop cuyo destino barbelpapis ya existe). El
   # v1.3.226 de otra sesión se quedó el tag antes de este build y no la llevaba. Digest (crane).
+  # DGX-2032 01-12: v1.3.227 -> v1.3.228 (run 46732458801, deploy/prod@b1ffeb2 = #600):
+  # el INSERT de conversations llevaba 8 columnas y 7 placeholders ($7 de avatar_url
+  # faltante) — toda ingesta IG reventaba desde v1.3.227. Digest (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.227
-    digest: sha256:9fd131d964d0ce9737813150789470cee83de8b63d6bb34e42f7d4cc074d0a64
+    newTag: v1.3.228
+    digest: sha256:7dc589d45717eb6547d3df62a68a04adc4f8b3fe7b7f1c4fec734f2f56695730
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).

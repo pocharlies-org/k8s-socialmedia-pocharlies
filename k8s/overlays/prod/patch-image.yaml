@@ -161,6 +161,8 @@ spec:
 # fbAccessToken (ruteo correcto de los DM).
 # DGX-2028 01-12: v1.3.219 (run 46564026318, deploy/prod@8979a82, #573) — eco del móvil
 # nombrado por el par (peerUsername desde recipient.id).
+# DGX-2032 01-12: v1.3.228 (run 46732458801, deploy/prod@b1ffeb2, #600) — getConversations
+# a 20 (Meta 500 con 50 y los campos de perfil).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -171,7 +173,7 @@ spec:
     spec:
       containers:
         - name: instagram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-instagram-connector:v1.3.223@sha256:3d54a12ae4cc8a016459ff359b18fc943b2b194a15e51fb00b0a4a0b7ff3626c
+          image: harbor.e-dani.com/homelab/whatsappmcp-instagram-connector:v1.3.228@sha256:bc594b2c996d9a71bacbfde831b5dca3de9f597d29108371ca3336813b97a72f
 ---
 apiVersion: apps/v1
 kind: Deployment
