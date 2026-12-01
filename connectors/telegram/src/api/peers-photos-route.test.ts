@@ -17,9 +17,15 @@ class FakeMtcute {
   // photo → bytes; una entrada ausente se descarga vacia (se descarta).
   bytes = new Map<unknown, Uint8Array>();
   failWith: Error | null = null;
+  // getDialogs() (la reconstruccion de la cache de DGX-2035) se sirve por aqui.
+  dialogsCalled = 0;
 
   withParams() {
     return this;
+  }
+
+  async *iterDialogs(): AsyncGenerator<never> {
+    this.dialogsCalled++;
   }
 
   // getProfilePhotos no resuelve ids: el peer debe venir de getPeer (si no,
@@ -127,4 +133,44 @@ test('los avatares animados se saltan (no son un jpeg estatico para vision)', as
   assert.equal(r.status, 200);
   assert.equal((r.body.photos as unknown[]).length, 1, 'solo la foto estatica');
   assert.equal(fake.downloads.length, 1, 'el avatar animado ni se descarga');
+});
+
+// DGX-2035: tras un reinicio del conector la caché de peers esta vacia y Telegram
+// no resuelve un id suelto sin su access_hash → «not found in local cache» → el
+// album y el avatar salian rotos (502). Se reconstruye la caché con la lista de
+// dialogos (cada respuesta trae sus users completos) y se reintenta una vez.
+class MtPeerNotFoundError extends Error {}
+
+test('peer sin caché: se reconstruye desde los dialogos y reintenta (un solo reindex por peer)', async () => {
+  const fake = new FakeMtcute();
+  const a = photo(1);
+  fake.photos = [a];
+  fake.bytes.set(a, new Uint8Array([7, 7]));
+  const original = fake.getPeer.bind(fake);
+  let misses = 1;
+  fake.getPeer = async (peer: unknown) => {
+    if (misses-- > 0) throw new MtPeerNotFoundError(`Peer ${PEER} is not found in local cache`);
+    return original(peer);
+  };
+  const base = await serve(fake);
+
+  const r = await get(base, `/api/v1/peers/${PEER}/photos`);
+  assert.equal(r.status, 200, 'el miss de caché no puede ser un 502 para el usuario');
+  assert.equal(fake.dialogsCalled, 1, 'la caché se reconstruye con la lista de dialogos');
+
+  const again = await get(base, `/api/v1/peers/${PEER}/photos`);
+  assert.equal(again.status, 200);
+  assert.equal(fake.dialogsCalled, 1, 'un peer ya reindexado no vuelve a enumerar los dialogos');
+});
+
+test('un peer que Telegram rechaza (no es miss de caché) sigue fallando sin enumerar dialogos', async () => {
+  const fake = new FakeMtcute();
+  fake.getPeer = async () => {
+    throw new Error('PEER_ID_INVALID');
+  };
+  const base = await serve(fake);
+
+  const r = await get(base, `/api/v1/peers/${PEER}/photos`);
+  assert.equal(r.status, 502);
+  assert.equal(fake.dialogsCalled, 0, 'nada que reindexar: no se enumeran 1000 dialogos en vano');
 });

@@ -46,6 +46,7 @@ import {
   editOwnTextMessage,
   inboundTextEdit,
   isOwnMessage,
+  isPeerNotFound,
 } from './message-edit';
 
 const AVATAR_DEADLINE_MS = 20_000;
@@ -370,6 +371,9 @@ export class TelegramClientWrapper extends EventEmitter {
   private sessionInvalidatedHook: (() => Promise<void> | void) | null = null;
   // Last known text per message: one telegram.MessageEdited per real edit.
   private readonly edits = new EditDeduper();
+  // DGX-2035: peers whose cache we already rebuilt from the dialog list, so a
+  // peer that is not a dialog does not re-enumerate 1000 dialogs on every click.
+  private readonly peersReindexed = new Set<string>();
 
   constructor(config: TelegramClientConfig) {
     super();
@@ -1864,6 +1868,28 @@ export class TelegramClientWrapper extends EventEmitter {
   }
 
   /**
+   * DGX-2035: `getPeer` for the two photo routes. After a connector restart the
+   * mtcute peer cache is empty and Telegram does not resolve a bare user id
+   * without its access_hash, so `getPeer` answers "not found in local cache" and
+   * the console shows a broken album (and a dead avatar). The dialog list brings
+   * every dialog peer complete — mtcute stores the `users`/`chats` of each
+   * response — so on that miss the cache is rebuilt from it and the resolve is
+   * retried once. A peer Telegram itself rejects still propagates.
+   */
+  private async peerForPhotos(client: any, peerId: string): Promise<any> {
+    try {
+      return await client.getPeer(toMtcutePeer(peerId));
+    } catch (e) {
+      const key = String(peerId);
+      if (!isPeerNotFound(e) || this.peersReindexed.has(key)) throw e;
+      this.peersReindexed.add(key);
+      this.logger.warn(`peers: rebuilding the input cache from the dialog list for ${peerId}`);
+      await this.getDialogs();
+      return await client.getPeer(toMtcutePeer(peerId));
+    }
+  }
+
+  /**
    * Download the profile photo (big size) of a peer (user OR chat).
    * Returns null if the peer has no photo or it's not accessible (privacy).
    */
@@ -1871,7 +1897,7 @@ export class TelegramClientWrapper extends EventEmitter {
     if (!this.connected) throw new Error('Not connected');
     return withDownloadDeadline(async signal => {
       const client = telegramReadClient(this.client.withParams({ abortSignal: signal }), signal);
-      const peer: any = await client.getPeer(toMtcutePeer(peerId));
+      const peer: any = await this.peerForPhotos(client, peerId);
       signal.throwIfAborted();
       const photo: any = peer.photo;
       if (!photo) return null;
@@ -1909,8 +1935,8 @@ export class TelegramClientWrapper extends EventEmitter {
     return withDownloadDeadline(async signal => {
       const client = telegramReadClient(this.client.withParams({ abortSignal: signal }), signal);
       // getProfilePhotos needs the peer resolvable (it is not fetched by id):
-      // getPeer resolves it through the API and caches it, like downloadPeerPhoto.
-      const peer: any = await client.getPeer(toMtcutePeer(peerId));
+      // peerForPhotos resolves it (rebuilding the cache on a miss), like downloadPeerPhoto.
+      const peer: any = await this.peerForPhotos(client, peerId);
       signal.throwIfAborted();
       const photos: readonly any[] = await client.getProfilePhotos(peer, { limit });
       const out: Buffer[] = [];
