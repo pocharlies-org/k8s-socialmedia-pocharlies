@@ -57,9 +57,9 @@ export async function discoverFacebookInstagramAccount(
     data?: Array<{ instagram_business_account?: FacebookInstagramAccount }>;
   };
   const accounts = (payload.data ?? [])
-    .map((entry) => entry.instagram_business_account)
+    .map(entry => entry.instagram_business_account)
     .filter((entry): entry is FacebookInstagramAccount => Boolean(entry?.id));
-  const exact = expectedId ? accounts.find((account) => account.id === expectedId) : undefined;
+  const exact = expectedId ? accounts.find(account => account.id === expectedId) : undefined;
   if (exact) return exact;
   return accounts.length === 1 ? accounts[0] : undefined;
 }
@@ -77,7 +77,7 @@ export interface MediaItem {
 
 export interface Conversation {
   id: string;
-  participants: { data: Array<{ id: string; username: string }> };
+  participants: { data: Array<{ id: string; username?: string; profile_picture_url?: string }> };
   messages: {
     data: Array<{
       id: string;
@@ -136,7 +136,9 @@ export class InstagramAPI {
   }
 
   private primaryBaseUrl(): string {
-    return this.config.primaryApi === 'facebook-login' ? graphBaseUrl('facebook') : graphBaseUrl('instagram');
+    return this.config.primaryApi === 'facebook-login'
+      ? graphBaseUrl('facebook')
+      : graphBaseUrl('instagram');
   }
 
   private primaryAccessToken(): string {
@@ -249,14 +251,12 @@ export class InstagramAPI {
   }
 
   async getConversations(limit = 20) {
-    return this.request<{ data: Conversation[] }>(
-      `/${this.primaryAccountId()}/conversations`,
-      {
-        fields: 'id,participants,messages{id,message,from,created_time},updated_time',
-        platform: 'instagram',
-        limit: String(limit),
-      }
-    );
+    return this.request<{ data: Conversation[] }>(`/${this.primaryAccountId()}/conversations`, {
+      fields:
+        'id,participants{id,username,profile_picture_url},messages{id,message,from,created_time},updated_time',
+      platform: 'instagram',
+      limit: String(limit),
+    });
   }
 
   async sendMessage(recipientId: string, messageText: string) {
@@ -315,14 +315,16 @@ export class InstagramAPI {
    * (400 code 100 si falta); se manda true (comentarios ON por defecto en cuentas de empresa).
    */
   async updateMediaCaption(mediaId: string, caption: string) {
-    return this.fbRequest<{ success: boolean }>(`/${mediaId}`, {}, 'POST', { caption, comment_enabled: 'true' });
+    return this.fbRequest<{ success: boolean }>(`/${mediaId}`, {}, 'POST', {
+      caption,
+      comment_enabled: 'true',
+    });
   }
 
   async getMediaContainerStatus(containerId: string) {
-    return this.request<{ id: string; status_code?: string; status?: string }>(
-      `/${containerId}`,
-      { fields: 'id,status_code,status' }
-    );
+    return this.request<{ id: string; status_code?: string; status?: string }>(`/${containerId}`, {
+      fields: 'id,status_code,status',
+    });
   }
 
   async waitForMediaReady(containerId: string): Promise<void> {
@@ -342,7 +344,7 @@ export class InstagramAPI {
       if (Date.now() >= deadline) {
         throw new Error(`Timed out waiting for Instagram media container ${containerId}`);
       }
-      await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+      await new Promise(resolve => setTimeout(resolve, pollIntervalMs));
     }
   }
 

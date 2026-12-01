@@ -283,9 +283,12 @@ images:
   # DGX-2028 01-12: v1.3.217 -> v1.3.219 (run 46564026318, deploy/prod@8979a82 = #573):
   # la ingesta IG nombra el hilo DM con peerUsername (eco del móvil) antes que con el
   # senderId numérico. Sin migraciones nuevas. Digest en Harbor (crane digest).
+  # DGX-1999 01-12: v1.3.219 -> v1.3.222 (run 46619142819, deploy/prod@e0efa43 = #580/#581):
+  # social_manage_notifications puede por fin escribir (eximido del gate channel/accountId).
+  # El dispatch y el digest ya corrían con 219; sin migraciones nuevas. Digest en Harbor (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.219
-    digest: sha256:9d8c50c51c304a07c926ff15654f53bcbde7ae9fcc34ee91828e734ec496ef2f
+    newTag: v1.3.222
+    digest: sha256:e134e8c12efaf76e543bd985054ffb6c0e7d89dcbc21349a14627045646cb89d
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).

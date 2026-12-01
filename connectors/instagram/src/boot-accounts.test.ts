@@ -464,18 +464,28 @@ for (const c of [
     name: 'DM entrante del par → senderUsername',
     sender: 's-1',
     recipient: '17841444094675941',
-    expect: { senderUsername: 'pepe_gr', peerUsername: undefined },
+    expect: {
+      senderUsername: 'pepe_gr',
+      peerUsername: undefined,
+      senderAvatarUrl: 'https://cdn/pepe.jpg',
+      peerAvatarUrl: undefined,
+    },
   },
   {
     name: 'eco de respuesta desde el móvil → peerUsername del recipient',
     sender: '17841444094675941',
     recipient: 's-1',
-    expect: { senderUsername: undefined, peerUsername: 'pepe_gr' },
+    expect: {
+      senderUsername: undefined,
+      peerUsername: 'pepe_gr',
+      senderAvatarUrl: undefined,
+      peerAvatarUrl: 'https://cdn/pepe.jpg',
+    },
   },
 ]) {
   test(`store-only + fbAccessToken: ${c.name}`, async () => {
     const IG_USER_ID = '17841444094675941';
-    const events: Array<{ account: string; senderUsername?: string; peerUsername?: string }> = [];
+    const events: Array<Record<string, unknown>> = [];
     const env = {
       // barbelpapis first: the fallback for an unregistered recipient is the FIRST account,
       // so routing to skirmshop can only come from the id registered by the fb branch.
@@ -486,7 +496,9 @@ for (const c of [
       FACEBOOK_APP_SECRET: 'test-app-secret',
       WEBHOOK_VERIFY_TOKEN: 'test-verify-token',
     } as NodeJS.ProcessEnv;
-    stubInstagramGraph(IG_USER_ID, [{ id: 's-1', username: 'pepe_gr' }]);
+    stubInstagramGraph(IG_USER_ID, [
+      { id: 's-1', username: 'pepe_gr', profile_picture_url: 'https://cdn/pepe.jpg' },
+    ]);
     const { server, base } = await listen(await appWith(env, events));
     try {
       const status = await postSignedWebhook(base, env.FACEBOOK_APP_SECRET, {
@@ -580,7 +592,10 @@ function restoreFetch(): void {
 }
 
 /** Graph stub: /me/accounts answers only `ownId` (skirmshopes) and /conversations `peers`. */
-function stubInstagramGraph(ownId: string, peers: Array<{ id: string; username: string }>): void {
+function stubInstagramGraph(
+  ownId: string,
+  peers: Array<{ id: string; username: string; profile_picture_url?: string }>
+): void {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
     const u = String(url);
@@ -619,6 +634,8 @@ async function appWith(env: NodeJS.ProcessEnv, events: Array<Record<string, unkn
           account,
           senderUsername: event.senderUsername,
           peerUsername: event.peerUsername,
+          senderAvatarUrl: event.senderAvatarUrl,
+          peerAvatarUrl: event.peerAvatarUrl,
         });
       },
     },

@@ -10,6 +10,7 @@
  */
 import { Pool } from 'pg';
 import { requireAccount } from '../domain/account-registry';
+import type { MinIOClient } from '../infrastructure/storage/minio-client';
 import pino from 'pino';
 
 export interface InstagramEvent {
@@ -27,17 +28,55 @@ export interface InstagramEvent {
   direction?: 'INBOUND' | 'OUTBOUND';
   /** DGX-2028: peer's @username when senderId is our own account (reply sent from the phone). */
   peerUsername?: string;
+  /** DGX-2032: Graph profile_picture_url of the sender / of the thread's peer (inbox avatar). */
+  senderAvatarUrl?: string;
+  peerAvatarUrl?: string;
 }
 
 export class InstagramIngestionService {
   private dbClient: Pool;
   private logger: pino.Logger;
 
-  constructor(dbClient: Pool) {
+  // DGX-2032: convId → stored avatar ref, so a burst of DMs uploads the picture once.
+  // shortcut: per-process; a restart re-checks (the CDN URL itself rotates anyway).
+  private avatarRefs = new Map<string, string>();
+
+  constructor(
+    dbClient: Pool,
+    private storage?: MinIOClient
+  ) {
     this.dbClient = dbClient;
     this.logger = pino({
       transport: { target: 'pino-pretty', options: { colorize: true } },
     });
+  }
+
+  /**
+   * DGX-2032: copies the peer's profile picture to object storage so the inbox
+   * serves it through the dashboard's avatar proxy (`s3://` ref). Meta's CDN URLs
+   * expire — storing the bytes is what makes the photo survive. Soft fail: the
+   * thread keeps whatever avatar it had.
+   */
+  private async storeAvatar(url: string, convId: string): Promise<string | undefined> {
+    if (!this.storage || !/^https?:\/\//.test(url)) return undefined;
+    const cached = this.avatarRefs.get(convId);
+    if (cached) return cached;
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+      if (!res.ok) return undefined;
+      const bytes = Buffer.from(await res.arrayBuffer());
+      if (bytes.length === 0 || bytes.length > 5 * 1024 * 1024) return undefined;
+      const ref = await this.storage.uploadFile(
+        `avatars/conversations/${convId}`,
+        bytes,
+        res.headers.get('content-type') || 'image/jpeg'
+      );
+      this.avatarRefs.set(convId, ref);
+      return ref;
+    } catch (err) {
+      this.logger.warn({ convId, err: String(err) }, 'IG avatar copy failed');
+      return undefined;
+    }
   }
 
   async handleEvent(event: InstagramEvent): Promise<void> {
@@ -109,6 +148,12 @@ export class InstagramIngestionService {
       // Scoped by Instagram account: the same IGSID seen by two accounts is two
       // participants. The bare `ig_<id>` key made the upsert below re-file the
       // participant under whichever account wrote last.
+      // DGX-2032: the thread is named by the peer (echo) or the sender (inbound) —
+      // the same profile picture belongs in conversations.avatar_url for the inbox.
+      let avatarRef: string | null = null;
+      const avatarSource = event.peerAvatarUrl || event.senderAvatarUrl;
+      if (avatarSource) avatarRef = (await this.storeAvatar(avatarSource, convId)) ?? null;
+
       const senderWaId = `ig_${event.account}_${event.senderId}`;
       const isGroup = convType === 'GROUP';
       const senderName = event.senderUsername || null;
@@ -122,7 +167,7 @@ export class InstagramIngestionService {
       };
 
       await this.dbClient.query(
-        `INSERT INTO conversations (id, name, is_group, type, wa_chat_id, last_message_at, account)
+        `INSERT INTO conversations (id, name, is_group, type, wa_chat_id, last_message_at, account, avatar_url)
          -- ::text casts: the NAS fork rekeyed these identity columns to text
          -- (migration 008_provider_identity_schema); a text literal must not be
          -- offered as an untyped parameter on a column that could still be uuid.
@@ -138,7 +183,7 @@ export class InstagramIngestionService {
            account = EXCLUDED.account,
            last_message_at = GREATEST(conversations.last_message_at, EXCLUDED.last_message_at),
            updated_at = now()`,
-        [convId, convName, isGroup, convType, ts, account]
+        [convId, convName, isGroup, convType, ts, account, avatarRef]
       );
 
       await this.dbClient.query(
