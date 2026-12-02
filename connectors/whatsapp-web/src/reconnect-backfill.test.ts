@@ -24,6 +24,7 @@ import pg from 'pg';
 import type { WAMessage } from '@whiskeysockets/baileys';
 import { BaileysClient, reconnectBackfillLimitsFromEnv } from './baileys-client';
 import { resetDurableStoreStateForTests } from './durable-message-store';
+import { fireOpenAwaitBackfill } from './test-support/backfill';
 
 process.env.WA_DIRECT_PRIVACY_PREFLIGHT = 'false';
 
@@ -125,26 +126,6 @@ function useBackfillEnv(env: Record<string, string | undefined>): () => void {
       else process.env[k] = v;
     }
   };
-}
-
-/** Fire connection.update "open" and await the fire-and-forget backfill it starts. */
-async function fireOpenAwaitBackfill(
-  client: BaileysClient,
-  handlers: Record<string, (update: any) => unknown>
-): Promise<void> {
-  const orig = priv(client).backfillReconnectWindow.bind(client);
-  let started: Promise<unknown> | null = null;
-  priv(client).backfillReconnectWindow = () => {
-    started = orig();
-    return started;
-  };
-  try {
-    await handlers['connection.update']({ connection: 'open' });
-    assert.ok(started, 'connection.update open must start the backfill');
-    await started;
-  } finally {
-    delete priv(client).backfillReconnectWindow;
-  }
 }
 
 // ---------------------------------------------------------------------------
