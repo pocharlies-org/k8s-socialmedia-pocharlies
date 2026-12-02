@@ -660,7 +660,9 @@ class TtlCache implements CacheStore {
  * 500 and the real code (400, 403, 404…) is the number in `data`.
  */
 export function boomStatus(e: any): number {
-  return Number(typeof e?.data === 'number' ? e.data : (e?.output?.statusCode ?? e?.data?.statusCode));
+  return Number(
+    typeof e?.data === 'number' ? e.data : (e?.output?.statusCode ?? e?.data?.statusCode)
+  );
 }
 
 export class WhatsAppSendError extends Error {
@@ -6534,7 +6536,9 @@ export class BaileysClient extends EventEmitter {
       if (status === 404) {
         throw new GroupActionError(reason, 404, classes.unavailable, { code: '404' });
       }
-      throw new GroupActionError(reason, 422, classes.rejected ?? 'rejected_by_whatsapp', { code: String(status) });
+      throw new GroupActionError(reason, 422, classes.rejected ?? 'rejected_by_whatsapp', {
+        code: String(status),
+      });
     }
   }
 
@@ -6672,7 +6676,11 @@ export class BaileysClient extends EventEmitter {
       '@g.us',
       () => sock.groupAcceptInvite(code),
       // An invalid, revoked or full invite is a 4xx too (400 bad-request, 410 gone…): same class.
-      { forbidden: 'invite_not_allowed', unavailable: 'group_unavailable', rejected: 'invite_not_allowed' }
+      {
+        forbidden: 'invite_not_allowed',
+        unavailable: 'group_unavailable',
+        rejected: 'invite_not_allowed',
+      }
     );
     if (!joined || !isJidGroup(joined)) {
       throw new GroupActionError(
