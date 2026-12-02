@@ -3064,7 +3064,7 @@ contracts:
       pending) is transcribed by event, not by the 5-min CronJob. The whatsapp-web connector publishes it
       through POST /eventos (HMAC with whatsapp.webhook.secret, the same credential as /webhooks/whatsapp);
       the resident worker (Deployment whatsapp-voice-transcribe, ns whatsapp-mcp) consumes queue
-      voice-transcribe, claims the row and calls stt-turbo. Body {messageId, account, waMessageId}. If the
+      voice-transcribe, claims the row and calls the house STT (LiteLLM alias `stt`, DGX-2023). Body {messageId, account, waMessageId}. If the
       bytes are not in MinIO yet the worker requeues via voice-transcribe.retry (TTL -> DLX), not hot.
       Registry: synapse libs/synapse-contracts/registry.yaml.'
   - id: voice-transcribe

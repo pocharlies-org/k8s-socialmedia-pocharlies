@@ -11,7 +11,7 @@
  *
  * Env:
  *   DATABASE_URL            required (SC-1239 C2: no fallback)
- *   VOICE_STT_URL           Whisper base URL (default stt-turbo in ns llm)
+ *   VOICE_STT_URL           STT gateway (default LiteLLM); VOICE_STT_MODEL alias (default `stt`), VOICE_LITELLM_KEY its key
  *   VOICE_LANGUAGE          forced language, '' = auto-detect (default 'es';
  *                           empty results auto-retry with detection)
  *   VOICE_ACCOUNT           optional: personal|professional|leila only

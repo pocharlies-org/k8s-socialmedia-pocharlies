@@ -111,9 +111,12 @@ DB_ENV = _env(
     "postgresql://$(DB_USER):$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp",
 )
 # 29-11 (Dani): Telegram vuelve a Whisper grande — el sync deja el faster-whisper
-# `small` local y POSTea al servicio stt-turbo (large-v3-turbo, GPU). Sin esta URL el
-# sync usa el modelo local (comportamiento histórico).
-STT_TURBO_URL_ENV = _env("STT_TURBO_URL", "http://stt-turbo.llm.svc.cluster.local:8000")
+# `small` local y POSTea al servicio. Sin esta URL el sync usa el modelo local.
+# DGX-2023: el servicio es LiteLLM con el alias de papel `stt` (hoy Whisper) y la key
+# `telegram-sync` (Secret telegram-sync-litellm, creado por security en DGX-2045).
+STT_TURBO_URL_ENV = _env("STT_TURBO_URL", "http://litellm.litellm.svc.cluster.local:4000")
+STT_KEY_ENV = {"name": "STT_LITELLM_KEY",
+               "valueFrom": {"secretKeyRef": {"name": "telegram-sync-litellm", "key": "STT_LITELLM_KEY"}}}
 SECRETS_ENV_FROM = [{"secretRef": {"name": "whatsapp-mcp-secrets"}}]
 
 
@@ -389,6 +392,7 @@ def render_telegram(account):
         s_env.append(_env("CONNECTOR_ACCOUNT", aid))
     s_env.append(_env("CONNECTOR_BASE_URL", f"http://{cname}.{SVC}:3002"))
     s_env.append(STT_TURBO_URL_ENV)
+    s_env.append(STT_KEY_ENV)
     s_env += S3_ENV
     sync_spec = {
         "enableServiceLinks": False,

@@ -73,9 +73,12 @@ spec:
             - { name: LEGACY_MINIO_SECRET_KEY, value: "$(AWS_SECRET_ACCESS_KEY)" }
             - { name: LEGACY_MINIO_USE_SSL, value: "true" }
             - { name: LEGACY_MINIO_BUCKET, value: "socialmedia-media" }
-            # STT (29-11, Dani): vuelta a Whisper stt-turbo — con notas de voz reales de
-            # WhatsApp Parakeet escribe inglés sobre español coloquial rápido. OpenAI-compatible.
-            - { name: VOICE_STT_URL, value: "http://stt-turbo.llm.svc.cluster.local:8000" }
+            # STT (29-11, Dani): Whisper — con notas de voz reales de WhatsApp Parakeet escribe
+            # inglés sobre español coloquial rápido. DGX-2023: por LiteLLM, alias de papel `stt`
+            # (hoy Whisper) y la key `whatsapp-voice` (DGX-2045); el motor lo decide LiteLLM.
+            - { name: VOICE_STT_URL, value: "http://litellm.litellm.svc.cluster.local:4000" }
+            - { name: VOICE_STT_MODEL, value: "stt" }
+            - { name: VOICE_LITELLM_KEY, valueFrom: { secretKeyRef: { name: voice-transcribe-litellm, key: VOICE_LITELLM_KEY } } }
             - { name: VOICE_LANGUAGE, value: "es" }
             - { name: VOICE_MAX_ATTEMPTS, value: "3" }
             - { name: VOICE_MEDIA_GRACE_HOURS, value: "6" }
@@ -145,7 +148,9 @@ spec:
                 - { name: LEGACY_MINIO_SECRET_KEY, value: "$(AWS_SECRET_ACCESS_KEY)" }
                 - { name: LEGACY_MINIO_USE_SSL, value: "true" }
                 - { name: LEGACY_MINIO_BUCKET, value: "socialmedia-media" }
-                - { name: VOICE_STT_URL, value: "http://stt-turbo.llm.svc.cluster.local:8000" }
+                - { name: VOICE_STT_URL, value: "http://litellm.litellm.svc.cluster.local:4000" }
+                - { name: VOICE_STT_MODEL, value: "stt" }
+                - { name: VOICE_LITELLM_KEY, valueFrom: { secretKeyRef: { name: voice-transcribe-litellm, key: VOICE_LITELLM_KEY } } }
                 - { name: VOICE_LANGUAGE, value: "es" }
                 - { name: VOICE_BATCH, value: "20" }
                 - { name: VOICE_CONCURRENCY, value: "2" }
@@ -157,3 +162,33 @@ spec:
               resources:
                 requests: { cpu: 50m, memory: 128Mi }
                 limits:   { memory: 512Mi }
+---
+# DGX-2023: las keys de LiteLLM de la transcripción de notas de voz (alias `whatsapp-voice` y
+# `telegram-sync`, allowlist `stt`/`stt-vivo`; las creó security en DGX-2045).
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: voice-transcribe-litellm
+  namespace: whatsapp-mcp
+spec:
+  refreshInterval: 24h
+  refreshPolicy: OnChange
+  secretStoreRef: { name: onepassword-connect, kind: ClusterSecretStore }
+  target: { name: voice-transcribe-litellm, creationPolicy: Owner }
+  data:
+    - secretKey: VOICE_LITELLM_KEY
+      remoteRef: { key: voice-transcribe-litellm, property: credential }
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: telegram-sync-litellm
+  namespace: whatsapp-mcp
+spec:
+  refreshInterval: 24h
+  refreshPolicy: OnChange
+  secretStoreRef: { name: onepassword-connect, kind: ClusterSecretStore }
+  target: { name: telegram-sync-litellm, creationPolicy: Owner }
+  data:
+    - secretKey: STT_LITELLM_KEY
+      remoteRef: { key: telegram-sync-litellm, property: credential }

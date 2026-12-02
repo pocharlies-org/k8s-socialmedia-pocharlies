@@ -67,7 +67,7 @@ function transcribeWithoutAttachment(pool: FakePool, createdAt: Date) {
     {
       pool: pool as never,
       download: async () => Buffer.from('x'),
-      stt: { url: 'http://stt.test', timeoutMs: 100, fetchImpl: fakeFetch([{ ok: true }]).fn },
+      stt: { model: 'stt', url: 'http://stt.test', timeoutMs: 100, fetchImpl: fakeFetch([{ ok: true }]).fn },
       now: () => NOW,
     },
     voiceRow({ attachment_id: null, file_url: null, created_at: createdAt }),
@@ -77,9 +77,9 @@ function transcribeWithoutAttachment(pool: FakePool, createdAt: Date) {
 
 /** fetch double: records the FormData sent per call and replies with canned JSON. */
 function fakeFetch(replies: { ok: boolean; status?: number; body?: unknown }[]) {
-  const seen: { fields: [string, string][]; hasFile: boolean }[] = [];
+  const seen: { url: string; auth: string | null; fields: [string, string][]; hasFile: boolean }[] = [];
   let i = 0;
-  const fn = (async (_url: string, init: RequestInit) => {
+  const fn = (async (url: string, init: RequestInit) => {
     const form = init.body as FormData;
     const fields: [string, string][] = [];
     let hasFile = false;
@@ -87,7 +87,8 @@ function fakeFetch(replies: { ok: boolean; status?: number; body?: unknown }[]) 
       if (typeof v === 'string') fields.push([k, v]);
       else hasFile = true;
     }
-    seen.push({ fields, hasFile });
+    const auth = (init.headers as Record<string, string> | undefined)?.Authorization ?? null;
+    seen.push({ url, auth, fields, hasFile });
     const r = replies[Math.min(i, replies.length - 1)];
     i += 1;
     if (!r.ok) {
@@ -161,7 +162,7 @@ describe('transcribeVoiceRow', () => {
           downloaded.push(url);
           return Buffer.from('oggbytes');
         },
-        stt: { url: 'http://stt.test:8000', timeoutMs: 1000, fetchImpl: fn },
+        stt: { model: 'stt', url: 'http://stt.test:8000', timeoutMs: 1000, fetchImpl: fn },
         now: () => NOW,
       },
       voiceRow(),
@@ -170,6 +171,8 @@ describe('transcribeVoiceRow', () => {
     expect(out.outcome).toBe('done');
     expect(downloaded).toEqual([voiceRow().file_url]);
     expect(seen[0].fields).toContainEqual(['language', 'es']);
+    expect(seen[0].fields).toContainEqual(['model', 'stt']);
+    expect(seen[0].auth).toBeNull();
     expect(seen[0].hasFile).toBe(true);
     const updates = pool.updates();
     expect(updates[0].sql).toContain("'processing'");
@@ -182,6 +185,24 @@ describe('transcribeVoiceRow', () => {
     });
   });
 
+  it('DGX-2023: pide el alias a LiteLLM con su key', async () => {
+    const pool = new FakePool();
+    const { fn, seen } = fakeFetch([{ ok: true, body: { text: 'hola', language: 'es' } }]);
+    await transcribeVoiceRow(
+      {
+        pool: pool as never,
+        download: async () => Buffer.from('x'),
+        stt: { model: 'stt', key: 'k-whatsapp', url: 'http://litellm.test:4000/', timeoutMs: 1000, fetchImpl: fn },
+        now: () => NOW,
+      },
+      voiceRow(),
+      runOpts()
+    );
+    expect(seen[0].url).toBe('http://litellm.test:4000/v1/audio/transcriptions');
+    expect(seen[0].auth).toBe('Bearer k-whatsapp');
+    expect(seen[0].fields).toContainEqual(['model', 'stt']);
+  });
+
   it('Spanish-first: empty es result retries with auto-detect', async () => {
     const pool = new FakePool();
     const { fn, seen } = fakeFetch([
@@ -192,7 +213,7 @@ describe('transcribeVoiceRow', () => {
       {
         pool: pool as never,
         download: async () => Buffer.from('x'),
-        stt: { url: 'http://stt.test:8000', timeoutMs: 1000, fetchImpl: fn },
+        stt: { model: 'stt', url: 'http://stt.test:8000', timeoutMs: 1000, fetchImpl: fn },
         now: () => NOW,
       },
       voiceRow(),
@@ -214,7 +235,7 @@ describe('transcribeVoiceRow', () => {
         downloads += 1;
         return Buffer.from('x');
       },
-      stt: { url: 'http://stt.test', timeoutMs: 100, fetchImpl: fn },
+      stt: { model: 'stt', url: 'http://stt.test', timeoutMs: 100, fetchImpl: fn },
       now: () => NOW,
     };
     const out = await transcribeVoiceRow(deps, voiceRow(), runOpts());
@@ -261,7 +282,7 @@ describe('transcribeVoiceRow', () => {
         download: async () => {
           throw err;
         },
-        stt: { url: 'http://stt.test', timeoutMs: 100, fetchImpl: fakeFetch([{ ok: true }]).fn },
+        stt: { model: 'stt', url: 'http://stt.test', timeoutMs: 100, fetchImpl: fakeFetch([{ ok: true }]).fn },
         now: () => NOW,
       },
       voiceRow(),
@@ -277,7 +298,7 @@ describe('transcribeVoiceRow', () => {
       {
         pool: pool as never,
         download: async () => Buffer.from('x'),
-        stt: { url: 'http://stt.test', timeoutMs: 100, fetchImpl: fn },
+        stt: { model: 'stt', url: 'http://stt.test', timeoutMs: 100, fetchImpl: fn },
         now: () => NOW,
       },
       voiceRow({ attempts: 1 }),
@@ -297,7 +318,7 @@ describe('transcribeVoiceRow', () => {
       {
         pool: pool as never,
         download: async () => Buffer.from('x'),
-        stt: { url: 'http://stt.test', timeoutMs: 100, fetchImpl: fn },
+        stt: { model: 'stt', url: 'http://stt.test', timeoutMs: 100, fetchImpl: fn },
         now: () => NOW,
       },
       voiceRow({ attempts: 2 }),
@@ -315,7 +336,7 @@ describe('transcribeVoiceRow', () => {
       {
         pool: pool as never,
         download: async () => Buffer.from('x'),
-        stt: { url: 'http://stt.test', timeoutMs: 100, fetchImpl: fn },
+        stt: { model: 'stt', url: 'http://stt.test', timeoutMs: 100, fetchImpl: fn },
         now: () => NOW,
       },
       voiceRow(),
@@ -331,7 +352,7 @@ describe('transcribeVoiceRow', () => {
       {
         pool: pool as never,
         download: async () => Buffer.from('x'),
-        stt: { url: 'http://stt.test', timeoutMs: 100, fetchImpl: fn },
+        stt: { model: 'stt', url: 'http://stt.test', timeoutMs: 100, fetchImpl: fn },
         now: () => NOW,
       },
       voiceRow(),
@@ -378,7 +399,7 @@ describe('runVoicePass', () => {
       {
         pool: pool as never,
         download: async () => Buffer.from('x'),
-        stt: { url: 'http://stt.test', timeoutMs: 100, fetchImpl: fn },
+        stt: { model: 'stt', url: 'http://stt.test', timeoutMs: 100, fetchImpl: fn },
         now: () => NOW,
       },
       {
@@ -403,7 +424,7 @@ describe('runVoicePass', () => {
       {
         pool: pool as never,
         download: async () => Buffer.from('x'),
-        stt: { url: 'http://stt.test', timeoutMs: 100, fetchImpl: fn },
+        stt: { model: 'stt', url: 'http://stt.test', timeoutMs: 100, fetchImpl: fn },
         now: () => NOW,
       },
       { ...runOpts(), batch: 10, concurrency: 1, maxRows: 1, maxRuntimeMs: 60_000 }

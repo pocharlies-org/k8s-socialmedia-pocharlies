@@ -1,4 +1,4 @@
-"""Service mode: con STT_TURBO_URL el sync POSTea a stt-turbo y no carga modelo local."""
+"""Service mode: con STT_TURBO_URL el sync POSTea al servicio (LiteLLM, alias `stt`) y no carga modelo local."""
 import httpx
 
 from sync import transcriber
@@ -25,13 +25,16 @@ def test_transcribe_uses_service(tmp_path, monkeypatch):
     def fake_post(url, **kw):
         seen["url"] = url
         seen["data"] = kw["data"]
+        seen["headers"] = kw["headers"]
         return _Resp("  hola  ")
 
-    monkeypatch.setattr(transcriber, "STT_TURBO_URL", "http://stt-turbo:8000")
+    monkeypatch.setattr(transcriber, "STT_TURBO_URL", "http://litellm:4000")
+    monkeypatch.setattr(transcriber, "STT_KEY", "k-telegram")
     monkeypatch.setattr(httpx, "post", fake_post)
     assert transcriber._transcribe(None, str(audio)) == "hola"
-    assert seen["url"] == "http://stt-turbo:8000/v1/audio/transcriptions"
-    assert seen["data"] == {"model": "whisper"}
+    assert seen["url"] == "http://litellm:4000/v1/audio/transcriptions"
+    assert seen["data"] == {"model": "stt"}
+    assert seen["headers"] == {"Authorization": "Bearer k-telegram"}
 
 
 def test_load_model_skips_whisper_in_service_mode(monkeypatch):
