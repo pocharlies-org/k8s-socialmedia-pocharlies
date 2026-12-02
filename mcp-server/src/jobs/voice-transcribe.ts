@@ -11,12 +11,12 @@
  *
  * Env:
  *   DATABASE_URL            required (SC-1239 C2: no fallback)
- *   VOICE_STT_URL           Whisper base URL (default stt-turbo in ns llm)
+ *   VOICE_STT_URL           STT gateway (default LiteLLM); VOICE_STT_MODEL alias (default `stt`), VOICE_LITELLM_KEY its key
  *   VOICE_LANGUAGE          forced language, '' = auto-detect (default 'es';
  *                           empty results auto-retry with detection)
  *   VOICE_ACCOUNT           optional: personal|professional|leila only
  *   VOICE_BATCH             rows per claim (default 20)
- *   VOICE_CONCURRENCY       parallel STT requests (default 2 — stt-turbo is 1 replica)
+ *   VOICE_CONCURRENCY       parallel STT requests (default 2 — courtesy cap on the shared STT engine)
  *   VOICE_MAX_ROWS          cap per run, 0 = no cap (default 0)
  *   VOICE_MAX_RUNTIME_MS    self-limit per run (default 240000)
  *   VOICE_MAX_ATTEMPTS      transient-failure retry budget (default 3)

@@ -36,6 +36,7 @@ function deps(pool: FakePool, sttText = 'hola'): VoiceDeps {
     pool: pool as unknown as VoiceDeps['pool'],
     download: async () => Buffer.from('audio-bytes'),
     stt: {
+      model: 'stt',
       url: 'http://stt.test',
       timeoutMs: 1000,
       fetchImpl: (async () => ({

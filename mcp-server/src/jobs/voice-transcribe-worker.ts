@@ -21,7 +21,9 @@
  * Env (same names as the old CronJob, plus the bus):
  *   DATABASE_URL        required (SC-1239 C2: no fallback)
  *   RABBITMQ_URL        required (amqp://…@shared-rabbitmq…/%2Fsynapse)
- *   VOICE_STT_URL       default http://stt-turbo.llm.svc.cluster.local:8000
+ *   VOICE_STT_URL       default http://litellm.litellm.svc.cluster.local:4000 (LiteLLM)
+ *   VOICE_STT_MODEL     default `stt` (alias de papel; DGX-2023)
+ *   VOICE_LITELLM_KEY   key de LiteLLM `whatsapp-voice`
  *   VOICE_LANGUAGE      default 'es'
  *   VOICE_MAX_ATTEMPTS  default 3
  *   VOICE_MEDIA_GRACE_HOURS default 6

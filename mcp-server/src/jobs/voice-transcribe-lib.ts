@@ -13,7 +13,7 @@
  * the Telegram sync uses, so consumers (window builder, Hindsight) see one shape.
  *
  * Unlike telegram-sync (which runs faster-whisper in-process on CPU), this
- * worker is a thin client of `stt-turbo` (ns `llm`, whisper-large-v3,
+ * worker is a thin client of LiteLLM's `stt` alias (DGX-2023;
  * OpenAI-compatible POST /v1/audio/transcriptions). The GPU stays where it
  * already is: the worker schedules on the regular LAN amd64 nodes like every
  * other whatsapp-mcp workload — nothing new lands on the Sparks.
@@ -263,8 +263,15 @@ export async function recoverStuckProcessing(pool: Pool, olderThanMs: number): P
 // --- STT client ---------------------------------------------------------------
 
 export interface SttConfig {
-  /** Base URL of the Whisper service, e.g. http://stt-turbo.llm.svc:8000 */
+  /**
+   * Base URL of the STT gateway. DGX-2023: LiteLLM (http://litellm.litellm.svc:4000), which
+   * picks the engine from `model`.
+   */
   url: string;
+  /** Role alias to ask LiteLLM for: `stt` (accurate, Whisper today) — a voice note is not live audio. */
+  model: string;
+  /** LiteLLM key (alias `whatsapp-voice`); empty = no Authorization header. */
+  key?: string;
   /** ISO language code to force ('es'), or '' / undefined for auto-detect. */
   language?: string;
   timeoutMs: number;
@@ -275,6 +282,15 @@ export interface SttConfig {
 export interface SttResult {
   text: string;
   language: string | null;
+}
+
+/** DGX-2023: the STT gateway, alias and key from the env — one place for the worker and the backfill. */
+export function sttFromEnv(): Pick<SttConfig, 'url' | 'model' | 'key'> {
+  return {
+    url: process.env.VOICE_STT_URL || 'http://litellm.litellm.svc.cluster.local:4000',
+    model: process.env.VOICE_STT_MODEL || 'stt',
+    key: process.env.VOICE_LITELLM_KEY || '',
+  };
 }
 
 /**
@@ -291,12 +307,14 @@ export async function sttTranscribe(
   const doFetch = cfg.fetchImpl ?? fetch;
   const form = new FormData();
   form.append('file', new Blob([new Uint8Array(audio)], { type: contentType }), filename);
+  form.append('model', cfg.model);
   if (cfg.language) form.append('language', cfg.language);
   form.append('response_format', 'json');
   form.append('temperature', '0');
   const res = await doFetch(`${cfg.url.replace(/\/+$/, '')}/v1/audio/transcriptions`, {
     method: 'POST',
     body: form,
+    headers: cfg.key ? { Authorization: `Bearer ${cfg.key}` } : undefined,
     signal: AbortSignal.timeout(cfg.timeoutMs),
   });
   if (!res.ok) {
@@ -361,7 +379,7 @@ export function buildVoiceDeps(logger?: VoiceDeps['logger']): { pool: Pool; deps
     pool,
     download: url => minio.downloadFile(url),
     stt: {
-      url: process.env.VOICE_STT_URL || 'http://stt-turbo.llm.svc.cluster.local:8000',
+      ...sttFromEnv(),
       timeoutMs: parseInt(process.env.VOICE_STT_TIMEOUT_MS || '120000', 10),
     },
     now: () => new Date(),
