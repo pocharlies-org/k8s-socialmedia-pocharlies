@@ -654,6 +654,17 @@ class TtlCache implements CacheStore {
   }
 }
 
+/**
+ * The status of a Baileys Boom. An IQ refusal from WhatsApp comes as
+ * `new Boom(text, { data: <code> })` (`assertNodeErrorFree`): its output says
+ * 500 and the real code (400, 403, 404…) is the number in `data`.
+ */
+export function boomStatus(e: any): number {
+  return Number(
+    typeof e?.data === 'number' ? e.data : (e?.output?.statusCode ?? e?.data?.statusCode)
+  );
+}
+
 export class WhatsAppSendError extends Error {
   failureClass: WhatsAppSendFailureClass;
   details: SendFailureDetails;
@@ -4587,7 +4598,7 @@ export class BaileysClient extends EventEmitter {
         saveOnPrimaryAddressbook: true,
       } satisfies proto.SyncActionValue.IContactAction);
     } catch (e: any) {
-      const status = Number(e?.output?.statusCode ?? e?.data?.statusCode);
+      const status = boomStatus(e);
       if (e?.isBoom && status >= 400 && status < 500 && ![401, 408, 428, 440].includes(status)) {
         throw new MessageMutationError(
           `WhatsApp rejected the contact: ${e?.message || e}`,
@@ -5851,7 +5862,7 @@ export class BaileysClient extends EventEmitter {
     try {
       await sock.appPatch(patch);
     } catch (e: any) {
-      const status = Number(e?.output?.statusCode ?? e?.data?.statusCode);
+      const status = boomStatus(e);
       const connectionStatus = [401, 408, 428, 440].includes(status);
       if (e?.isBoom && status >= 400 && status < 500 && !connectionStatus) {
         throw new MessageMutationError(
@@ -5979,7 +5990,7 @@ export class BaileysClient extends EventEmitter {
     try {
       await sock.chatModify(modification, chatJid);
     } catch (e: any) {
-      const status = Number(e?.output?.statusCode ?? e?.data?.statusCode);
+      const status = boomStatus(e);
       const connectionStatus = [401, 408, 428, 440].includes(status);
       if (e?.isBoom && status >= 400 && status < 500 && !connectionStatus) {
         throw new MessageMutationError(
@@ -6498,7 +6509,8 @@ export class BaileysClient extends EventEmitter {
   /**
    * A group call to WhatsApp. Its refusals come back as Boom with the IQ
    * error code: 403 → 403 not_group_admin (WhatsApp says we may not), 404 →
-   * 404 group_unavailable, other 4xx → 422 rejected_by_whatsapp; connection
+   * 404 group_unavailable, other 4xx → 422 rejected_by_whatsapp (or the call's
+   * own `rejected` class); connection
    * statuses (401, 408, 428, 440) and the rest go on as send failures. A
    * community call names its own 403 / 404 classes.
    */
@@ -6506,7 +6518,7 @@ export class BaileysClient extends EventEmitter {
     what: string,
     raw: string,
     call: () => Promise<T>,
-    classes: { forbidden: string; unavailable: string } = {
+    classes: { forbidden: string; unavailable: string; rejected?: string } = {
       forbidden: 'not_group_admin',
       unavailable: 'group_unavailable',
     }
@@ -6514,7 +6526,7 @@ export class BaileysClient extends EventEmitter {
     try {
       return await call();
     } catch (e: any) {
-      const status = Number(e?.output?.statusCode ?? e?.data?.statusCode);
+      const status = boomStatus(e);
       const connectionStatus = [401, 408, 428, 440].includes(status);
       if (!e?.isBoom || !(status >= 400 && status < 500) || connectionStatus) throw e;
       const reason = `WhatsApp rejected ${what} of ${raw}: ${e?.message || e}`;
@@ -6524,7 +6536,9 @@ export class BaileysClient extends EventEmitter {
       if (status === 404) {
         throw new GroupActionError(reason, 404, classes.unavailable, { code: '404' });
       }
-      throw new GroupActionError(reason, 422, 'rejected_by_whatsapp', { code: String(status) });
+      throw new GroupActionError(reason, 422, classes.rejected ?? 'rejected_by_whatsapp', {
+        code: String(status),
+      });
     }
   }
 
@@ -6661,7 +6675,12 @@ export class BaileysClient extends EventEmitter {
       'joining the group by invite',
       '@g.us',
       () => sock.groupAcceptInvite(code),
-      { forbidden: 'invite_not_allowed', unavailable: 'group_unavailable' }
+      // An invalid, revoked or full invite is a 4xx too (400 bad-request, 410 gone…): same class.
+      {
+        forbidden: 'invite_not_allowed',
+        unavailable: 'group_unavailable',
+        rejected: 'invite_not_allowed',
+      }
     );
     if (!joined || !isJidGroup(joined)) {
       throw new GroupActionError(
@@ -7850,7 +7869,7 @@ export class BaileysClient extends EventEmitter {
     try {
       return await call();
     } catch (e: any) {
-      const status = Number(e?.output?.statusCode ?? e?.data?.statusCode);
+      const status = boomStatus(e);
       const connectionStatus = [401, 408, 428, 440].includes(status);
       if (e?.isBoom && status >= 400 && status < 500 && !connectionStatus) {
         throw new MessageMutationError(
