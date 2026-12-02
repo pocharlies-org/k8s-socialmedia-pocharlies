@@ -18,8 +18,9 @@ WORKDIR /app
 # ffmpeg rompería el build cuando el repo de Alpine la actualice.
 # DGX-2034: CVE-2026-124709 (HIGH, fix r2) salió con la base ya fijada por
 # digest; se sube openssl en runtime o el gate Trivy del release no deja publicar.
+# DGX-2023: igual con busybox (CVE-2026-140044, HIGH, fix 1.37.0-r32).
 # hadolint ignore=DL3018
-RUN apk add --no-cache ffmpeg && apk upgrade --no-cache libcrypto3 libssl3
+RUN apk add --no-cache ffmpeg && apk upgrade --no-cache libcrypto3 libssl3 busybox busybox-binsh ssl_client
 COPY package.json package-lock.json ./
 # La app en runtime solo usa node + ffmpeg (lo llama server.mjs); el npm que
 # trae node:22-alpine arrastra HIGHs arreglables (pacote, sigstore, ip-address,
