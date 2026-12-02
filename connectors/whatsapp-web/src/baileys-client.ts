@@ -9202,11 +9202,13 @@ export class BaileysClient extends EventEmitter {
     count: number
   ): Promise<Map<string, number>> {
     const answer = new Promise<Map<string, number>>(resolve => {
+      // Ref'd on purpose: an in-flight request is real work, and an unref'd
+      // timer let node empty the loop and cancel the awaiting test (CI
+      // 02-12, e2e-disconnect cancelledByParent) before the batch settled.
       const timer = setTimeout(
         () => this.settleHistoryBatch(new Map()),
         this.historyBatchTimeoutMs
       );
-      (timer as any).unref?.();
       this.pendingHistoryBatch = batch => {
         clearTimeout(timer);
         resolve(batch);
