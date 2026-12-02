@@ -80,9 +80,11 @@ images:
   # telegram-sync mantiene telegram_bot_commands (migración 047) de los bots de cada chat.
   # DGX-1966 29-11: v1.3.207 -> v1.3.211 (run 46310236381, deploy/prod@381ed41): modo servicio
   # STT_TURBO_URL — el audio se transcribe en stt-turbo (whisper large-v3-turbo) y no con el `small` local.
+  # DGX-2023 02-12: v1.3.211 -> v1.3.230 (run 46869017317, deploy/prod@7364c53): transcribe por LiteLLM con
+  # el alias `stt` y su key (STT_LITELLM_KEY), no contra la URL de stt-turbo.
   - name: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync
-    newTag: v1.3.211
-    digest: sha256:21874b91539c73412a8137cc6383996cc7d918e0856f60eb513638dd6daaeff6
+    newTag: v1.3.230
+    digest: sha256:65448d1c76d8f0bef6d31b78dfc32a486994438376a5797a0761784197f0cc5b
   # SC-1214 C4 re-pin: v1.3.55 (run 36075936408, deploy/prod@7d6c030 — after
   # ee71b15, the SC-1143/P1 merge) carries the IG pairing flow + credential
   # resolution (resolveCredential) + the oauth callback route, still dark:
@@ -312,9 +314,11 @@ images:
   # DGX-2032 01-12: v1.3.228 -> v1.3.229 (run 46753044707, deploy/prod@0d7f650 = #603):
   # el backfill pedía /conversations sin fields — Graph no devuelve participants y las
   # fotos del par nunca se resolvían. Tope por defecto a 20 (Meta 500 con 50 + fields).
+  # DGX-2023 02-12: v1.3.229 -> v1.3.230 (run 46869017317, deploy/prod@7364c53): las notas de voz
+  # (whatsapp-voice-transcribe y su backfill) transcriben por LiteLLM con el alias `stt` y VOICE_LITELLM_KEY.
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.229
-    digest: sha256:04c9c6b5fbd56934e0dfef82ab4bffa85d4c7311584785108a593424dd6a9ffb
+    newTag: v1.3.230
+    digest: sha256:eacdbf54e216f7efeaa4f1e906651538f3cf9dd1250bab32f64cba63298d8cad
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).

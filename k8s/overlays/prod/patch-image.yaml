@@ -295,7 +295,7 @@ spec:
     spec:
       containers:
         - name: mcp-server
-          image: harbor.e-dani.com/homelab/whatsappmcp-mcp-server:v1.3.219@sha256:9d8c50c51c304a07c926ff15654f53bcbde7ae9fcc34ee91828e734ec496ef2f # DGX-2028 #573: el hilo DM se nombra por el par también en el eco del móvil (peerUsername)
+          image: harbor.e-dani.com/homelab/whatsappmcp-mcp-server:v1.3.230@sha256:eacdbf54e216f7efeaa4f1e906651538f3cf9dd1250bab32f64cba63298d8cad # DGX-2028 #573: el hilo DM se nombra por el par también en el eco del móvil (peerUsername)
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -309,7 +309,7 @@ spec:
         - name: telegram-sync
           # DGX-1966 29-11 (run 46310236381, deploy/prod@381ed41): modo servicio — con STT_TURBO_URL
           # el audio se transcribe en stt-turbo (whisper large-v3-turbo, GPU) en vez del `small` local.
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync:v1.3.211@sha256:21874b91539c73412a8137cc6383996cc7d918e0856f60eb513638dd6daaeff6
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync:v1.3.230@sha256:65448d1c76d8f0bef6d31b78dfc32a486994438376a5797a0761784197f0cc5b
 ---
 apiVersion: apps/v1
 kind: Deployment
