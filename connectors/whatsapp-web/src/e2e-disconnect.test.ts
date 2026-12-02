@@ -15,50 +15,22 @@
 import './test-env';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import pg from 'pg';
 import type { WAMessage } from '@whiskeysockets/baileys';
 import { BaileysClient } from './baileys-client';
 import { resetDurableStoreStateForTests } from './durable-message-store';
-import { fireOpenAwaitBackfill } from './test-support/backfill';
+import {
+  fireOpenAwaitBackfill,
+  isAnchorSelect,
+  makeClientWithSock,
+  makeSock,
+  priv,
+  stubPool,
+  useBackfillEnv,
+  type FetchCall,
+  type Rows,
+} from './test-support/backfill';
 
 process.env.WA_DIRECT_PRIVACY_PREFLIGHT = 'false';
-
-interface QueryCall {
-  sql: string;
-  params: unknown[];
-}
-
-interface FetchCall {
-  count: number;
-  key: { remoteJid: string; id: string; fromMe?: boolean };
-  oldestTimestamp: number;
-}
-
-type Rows = Record<string, unknown>[];
-
-/** Stub pg.Pool#query: `route` picks the rows by SQL; every call is captured. */
-function stubPool(route: (sql: string, params: unknown[]) => Rows = () => []): {
-  calls: QueryCall[];
-  restore: () => void;
-} {
-  const calls: QueryCall[] = [];
-  const original = pg.Pool.prototype.query;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  (pg.Pool.prototype as any).query = function (sql: string, params: unknown[] = []) {
-    calls.push({ sql, params });
-    return Promise.resolve({ rows: route(sql, params) });
-  };
-  return {
-    calls,
-    restore: () => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (pg.Pool.prototype as any).query = original;
-    },
-  };
-}
-
-const isAnchorSelect = (sql: string): boolean =>
-  /FROM whatsapp_message_keys/i.test(sql) && !/INSERT/i.test(sql);
 
 /** The one anchor of the chat '34600@s.whatsapp.net', newest-known at tsMs. */
 function singleAnchor(tsMs: number): Rows {
@@ -74,41 +46,6 @@ function singleAnchor(tsMs: number): Rows {
   ];
 }
 
-/** A fake sock whose ev.on captures the socket-event handlers. */
-function makeSock(fetchCalls: FetchCall[]): {
-  sock: any;
-  handlers: Record<string, (update: any) => unknown>;
-} {
-  const handlers: Record<string, (update: any) => unknown> = {};
-  const sock = {
-    ev: {
-      on: (event: string, fn: (update: any) => unknown) => {
-        handlers[event] = fn;
-      },
-    },
-    fetchMessageHistory: async (count: number, key: any, oldestTimestamp: number) => {
-      fetchCalls.push({ count, key, oldestTimestamp });
-      return 'stub';
-    },
-    end: () => {},
-  };
-  return { sock, handlers };
-}
-
-/** Client already holding sock A, with the real handlers bound to it. */
-function makeClientWithSock(fetchCalls: FetchCall[]): {
-  client: BaileysClient;
-  handlers: Record<string, (update: any) => unknown>;
-} {
-  const client = new BaileysClient('/tmp/unused-session', 'k'.repeat(16));
-  const { sock, handlers } = makeSock(fetchCalls);
-  const internals = client as unknown as { sock: unknown; ready: boolean };
-  internals.sock = sock;
-  internals.ready = true;
-  priv(client).bindSocketEvents(async () => {});
-  return { client, handlers };
-}
-
 /** Capture logger.info/warn/error into an array (the prod log lines are evidence). */
 function captureLogger(client: BaileysClient): string[] {
   const logs: string[] = [];
@@ -117,26 +54,6 @@ function captureLogger(client: BaileysClient): string[] {
   };
   priv(client).logger = { info: record, warn: record, error: record, debug: record };
   return logs;
-}
-
-function priv(client: BaileysClient): any {
-  return client as any;
-}
-
-/** Set the reconnect-backfill env for one test, restoring it afterwards. */
-function useBackfillEnv(env: Record<string, string | undefined>): () => void {
-  const saved: Record<string, string | undefined> = {};
-  for (const [k, v] of Object.entries(env)) {
-    saved[k] = process.env[k];
-    if (v === undefined) delete process.env[k];
-    else process.env[k] = v;
-  }
-  return () => {
-    for (const [k, v] of Object.entries(saved)) {
-      if (v === undefined) delete process.env[k];
-      else process.env[k] = v;
-    }
-  };
 }
 
 /**
