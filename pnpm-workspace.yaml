@@ -70,6 +70,10 @@ overrides:
   # @modelcontextprotocol/sdk 1.32.1, which declares `^7.0.6` — 7.1.0 is inside the
   # range its parent already asks for. Drop this entry when the sdk ships a lock on 7.1.0.
   cross-spawn: ^7.1.0
+  # CVE-2026-140009 (HIGH) is fixed in 8.23.0. ws is transitive through openai 4.104.0
+  # and @mtcute/node 0.29.7, which ask for ws ^8 — 8.23.0 is inside that range. Drop this
+  # entry when both parents lock 8.23.0 or later.
+  ws@8: ^8.23.0
 
 # pnpm >=10 blocks postinstall scripts unless listed here. Only the ones that
 # genuinely need to run are enabled, so the runtime images stay free of a native
