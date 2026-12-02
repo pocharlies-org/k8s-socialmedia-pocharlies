@@ -19,6 +19,7 @@ overrides:
   body-parser@2: ^2.4.0
   handlebars: ^4.7.10
   cross-spawn: ^7.1.0
+  ws@8: ^8.23.0
 
 patchedDependencies:
   '@whiskeysockets/baileys@7.0.0-rc13': 87c4a04a74943ac8184b7f910790388eaec5a6244b2bcbdbce88a5f68a47ef03
@@ -143,7 +144,7 @@ importers:
         version: link:../../shared
       '@mtcute/node':
         specifier: ^0.29.7
-        version: 0.29.7(ws@8.21.1)
+        version: 0.29.7(ws@8.23.1)
       big-integer:
         specifier: ^1.6.52
         version: 1.6.52
@@ -363,7 +364,7 @@ importers:
         version: 2.29.3
       openai:
         specifier: ^4.20.1
-        version: 4.104.0(ws@8.21.1)(zod@4.6.7)
+        version: 4.104.0(ws@8.23.1)(zod@4.6.7)
       pg:
         specifier: ^8.11.3
         version: 8.22.0
@@ -865,7 +866,7 @@ packages:
   '@fuman/node@0.0.19':
     resolution: {integrity: sha512-1VNTBb47yrN5BzuXiP4t6An7mDPklH5N+vUtkeL3XATK+xWbtlQsSsU244T7iqGurmDpYrLM9kIUjdMFm8OhDw==}
     peerDependencies:
-      ws: ^8.18.1
+      ws: ^8.23.0
     peerDependenciesMeta:
       ws:
         optional: true
@@ -3054,7 +3055,7 @@ packages:
     resolution: {integrity: sha512-p99EFNsA/yX6UhVO93f5kJsDRLAg+CTA2RBqdHK4RtK8u5IJw32Hyb2dTGKbnnFmnuoBv5r7Z2CURI9sGZpSuA==}
     hasBin: true
     peerDependencies:
-      ws: ^8.18.0
+      ws: ^8.23.0
       zod: ^3.23.8
     peerDependenciesMeta:
       ws:
@@ -3988,8 +3989,8 @@ packages:
     resolution: {integrity: sha512-7KxauUdBmSdWnmpaGFg+ppNjKF8uNLry8LyzjauQDOVONfFLNKrKvQOxZ/VuTIcS/gge/YNahf5RIIQWTSarlg==}
     engines: {node: ^12.13.0 || ^14.15.0 || >=16.0.0}
 
-  ws@8.21.1:
-    resolution: {integrity: sha512-+0NTnW77fFN/DjQi6k/Sq/Yvk4Sgajw7urW8V+asjXnRgDs9gyGkdb7EzgfhA4goXsRIZKE28fzIXBHEzhuiWw==}
+  ws@8.23.1:
+    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -4378,13 +4379,13 @@ snapshots:
       '@fuman/io': 0.0.19
       '@fuman/utils': 0.0.19
 
-  '@fuman/node@0.0.19(ws@8.21.1)':
+  '@fuman/node@0.0.19(ws@8.23.1)':
     dependencies:
       '@fuman/io': 0.0.19
       '@fuman/net': 0.0.19
       '@fuman/utils': 0.0.19
     optionalDependencies:
-      ws: 8.21.1
+      ws: 8.23.1
 
   '@fuman/utils@0.0.19': {}
 
@@ -4783,10 +4784,10 @@ snapshots:
       '@mtcute/core': 0.29.7
       long: 5.3.2
 
-  '@mtcute/node@0.29.7(ws@8.21.1)':
+  '@mtcute/node@0.29.7(ws@8.23.1)':
     dependencies:
       '@fuman/net': 0.0.19
-      '@fuman/node': 0.0.19(ws@8.21.1)
+      '@fuman/node': 0.0.19(ws@8.23.1)
       '@fuman/utils': 0.0.19
       '@mtcute/core': 0.29.7
       '@mtcute/html-parser': 0.29.7
@@ -5156,7 +5157,7 @@ snapshots:
       protobufjs: 7.6.5
       sharp: 0.35.5(@types/node@22.20.1)
       whatsapp-rust-bridge: 0.5.4
-      ws: 8.21.1
+      ws: 8.23.1
     optionalDependencies:
       link-preview-js: 4.0.4
     transitivePeerDependencies:
@@ -7007,7 +7008,7 @@ snapshots:
     dependencies:
       mimic-fn: 2.1.0
 
-  openai@4.104.0(ws@8.21.1)(zod@4.6.7):
+  openai@4.104.0(ws@8.23.1)(zod@4.6.7):
     dependencies:
       '@types/node': 18.19.130
       '@types/node-fetch': 2.6.13
@@ -7017,7 +7018,7 @@ snapshots:
       formdata-node: 4.4.1
       node-fetch: 2.7.0
     optionalDependencies:
-      ws: 8.21.1
+      ws: 8.23.1
       zod: 4.6.7
     transitivePeerDependencies:
       - encoding
@@ -7983,7 +7984,7 @@ snapshots:
       imurmurhash: 0.1.4
       signal-exit: 3.0.7
 
-  ws@8.21.1: {}
+  ws@8.23.1: {}
 
   xml2js@0.5.0:
     dependencies:
