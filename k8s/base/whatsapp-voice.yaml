@@ -5,16 +5,15 @@
 # búsqueda los veía. Telegram sí lo hace (connectors/telegram-sync, faster-whisper
 # en el propio pod). Aquí se reutiliza el CONTRATO de metadata de Telegram
 # (needs_transcription / transcription_status pending→processing→done/failed /
-# transcription_attempts) pero el STT es el servicio ya residente `stt-turbo`
-# (ns llm, whisper-large-v3, API OpenAI /v1/audio/transcriptions): el worker es
-# un cliente HTTP fino, no monta modelo ni GPU propios.
+# transcription_attempts) pero el STT es LiteLLM con el alias `stt` (API OpenAI
+# /v1/audio/transcriptions): el worker es un cliente HTTP fino, no monta modelo
+# ni GPU propios.
 #
 # El worker y el CronJob de backfill corren en `topology: lan, amd64` (sauvage/ks5/ubuntu), como
 # todo el namespace: NADA se programa en los Sparks (gx10-ec3d / nvidia-dgx).
-# stt-turbo vive en gx10-ec3d porque es un servicio residente preexistente del
-# plano llm; llamarlo por HTTP no añade carga de programación a los Sparks y su
-# cola es de un solo worker (el worker va de uno en uno, prefetch 1; el
-# VOICE_CONCURRENCY=2 del backfill es un tope de cortesía).
+# El motor STT lo decide LiteLLM y vive en el plano llm; llamarlo por HTTP no añade
+# carga de programación a los Sparks y su cola es de un solo worker (el worker va
+# de uno en uno, prefetch 1; el VOICE_CONCURRENCY=2 del backfill es un tope de cortesía).
 #
 # Imagen: la misma que mcp-server (whatsappmcp-mcp-server, fuente
 # + tsx). El pin de digest del overlay (`patch-image.yaml` / `images:` del
@@ -26,7 +25,7 @@
 # `pending` al insertar. Reemplaza al CronJob de cada 5 min: el disparo pasa de un reloj a
 # un evento (regla: eventos, nunca sondeo). La cola es durable, así que un audio entrado
 # con el worker caído no se pierde: queda encolado hasta que reconecta. El worker reusa la
-# misma maquinaria del cron (voice-transcribe-lib: claim, stt-turbo, escritura), solo cambia
+# misma maquinaria del cron (voice-transcribe-lib: claim, STT, escritura), solo cambia
 # el disparo. NO toca el histórico: eso sigue por el Job de backfill (abajo).
 #
 # RABBITMQ_URL (amqp://…@shared-rabbitmq.databases.svc.cluster.local:5672/%2Fsynapse) llega

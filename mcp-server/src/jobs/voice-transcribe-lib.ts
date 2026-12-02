@@ -13,7 +13,7 @@
  * the Telegram sync uses, so consumers (window builder, Hindsight) see one shape.
  *
  * Unlike telegram-sync (which runs faster-whisper in-process on CPU), this
- * worker is a thin client of `stt-turbo` (ns `llm`, whisper-large-v3,
+ * worker is a thin client of LiteLLM's `stt` alias (DGX-2023;
  * OpenAI-compatible POST /v1/audio/transcriptions). The GPU stays where it
  * already is: the worker schedules on the regular LAN amd64 nodes like every
  * other whatsapp-mcp workload — nothing new lands on the Sparks.
