@@ -138,6 +138,21 @@ function useBackfillEnv(env: Record<string, string | undefined>): () => void {
   };
 }
 
+/**
+ * Env both cases share: the professional account, a 500-message budget and a
+ * 5 ms batch timeout — the phone's answer arrives after the open burst has
+ * returned, so the short timeout ends the run as a silent phone would.
+ */
+function useProfessionalBackfillEnv(): () => void {
+  const restore = useBackfillEnv({
+    CONNECTOR_ACCOUNT: 'professional',
+    WA_RECONNECT_BACKFILL_MAX_MESSAGES: '500',
+    WA_RECONNECT_BACKFILL_BATCH_TIMEOUT_MS: '5',
+  });
+  resetDurableStoreStateForTests();
+  return restore;
+}
+
 /** Fire connection.update "open" and await the fire-and-forget backfill it starts. */
 async function fireOpenAwaitBackfill(
   client: BaileysClient,
@@ -177,14 +192,7 @@ async function waitUntil(
 // ---------------------------------------------------------------------------
 
 test('E2E: socket drops, a message arrives during the outage, the reconnect backfill ingests it as baileys_history_sync', async () => {
-  const restoreEnv = useBackfillEnv({
-    CONNECTOR_ACCOUNT: 'professional',
-    WA_RECONNECT_BACKFILL_MAX_MESSAGES: '500',
-    // The phone's answer arrives in phase 8, after the open burst has returned:
-    // a short batch timeout makes the run end before it, as a silent phone would.
-    WA_RECONNECT_BACKFILL_BATCH_TIMEOUT_MS: '5',
-  });
-  resetDurableStoreStateForTests();
+  const restoreEnv = useProfessionalBackfillEnv();
 
   // Phase 1: client with sock A, capturing logger, counting NATS publishes.
   const fetchCalls: FetchCall[] = [];
@@ -293,12 +301,7 @@ test('E2E: socket drops, a message arrives during the outage, the reconnect back
 // ---------------------------------------------------------------------------
 
 test('E2E: a reconnect flap inside the 60s cooldown asks for history once, never twice', async () => {
-  const restoreEnv = useBackfillEnv({
-    CONNECTOR_ACCOUNT: 'professional',
-    WA_RECONNECT_BACKFILL_MAX_MESSAGES: '500',
-    WA_RECONNECT_BACKFILL_BATCH_TIMEOUT_MS: '5',
-  });
-  resetDurableStoreStateForTests();
+  const restoreEnv = useProfessionalBackfillEnv();
   const fetchCalls: FetchCall[] = [];
   const anchorTsMs = Date.now() - 9 * 60_000;
   const { restore } = stubPool(sql => (isAnchorSelect(sql) ? singleAnchor(anchorTsMs) : []));
