@@ -20,7 +20,7 @@ import type { Server } from 'node:http';
 import express from 'express';
 import pg from 'pg';
 import { generateWAMessageContent } from '@whiskeysockets/baileys';
-import { BaileysClient, BaileysClientOptions } from './baileys-client';
+import { BaileysClient, BaileysClientOptions, boomStatus } from './baileys-client';
 import {
   addRequestOf,
   GroupActionError,
@@ -621,6 +621,40 @@ test('joinGroup: no jid → 409 change_not_confirmed; a Boom 404 → group_unava
       (e: unknown) =>
         e instanceof GroupActionError && e.status === 404 && e.failureClass === 'group_unavailable'
     );
+  } finally {
+    pool.restore();
+  }
+});
+
+// Baileys' real refusal (assertNodeErrorFree): `new Boom(text, { data: <IQ code> })`, output 500.
+function iqRefusal(text: string, code: number): Error {
+  return Object.assign(new Error(text), { isBoom: true, output: { statusCode: 500 }, data: code });
+}
+
+test('boomStatus: the IQ code in data wins over the 500 of a WhatsApp refusal', () => {
+  assert.equal(boomStatus(iqRefusal('bad-request', 400)), 400);
+  assert.equal(boomStatus({ isBoom: true, output: { statusCode: 403 } }), 403);
+  assert.equal(boomStatus({ isBoom: true, output: { statusCode: 500 }, data: { statusCode: 404 } }), 500);
+});
+
+test('joinGroup: WhatsApp refusing the invite (bad-request, gone, forbidden) → invite_not_allowed; item-not-found → group_unavailable', async () => {
+  useAccount('personal');
+  const pool = stubPool();
+  try {
+    for (const [text, code, status, failureClass] of [
+      ['bad-request', 400, 422, 'invite_not_allowed'],
+      ['gone', 410, 422, 'invite_not_allowed'],
+      ['forbidden', 403, 403, 'invite_not_allowed'],
+      ['item-not-found', 404, 404, 'group_unavailable'],
+    ] as const) {
+      const { client } = makeClient({}, { acceptInvite: async () => { throw iqRefusal(text, code); } });
+      await assert.rejects(
+        client.joinGroup('AbCd1234EfGh'),
+        (e: unknown) =>
+          e instanceof GroupActionError && e.status === status && e.failureClass === failureClass,
+        `${code} ${text}`
+      );
+    }
   } finally {
     pool.restore();
   }
