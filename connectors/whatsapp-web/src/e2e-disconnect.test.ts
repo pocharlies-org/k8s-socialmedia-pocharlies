@@ -179,8 +179,10 @@ async function waitUntil(
 test('E2E: socket drops, a message arrives during the outage, the reconnect backfill ingests it as baileys_history_sync', async () => {
   const restoreEnv = useBackfillEnv({
     CONNECTOR_ACCOUNT: 'professional',
-    WA_RECONNECT_BACKFILL_WINDOW_HOURS: '6',
     WA_RECONNECT_BACKFILL_MAX_MESSAGES: '500',
+    // The phone's answer arrives in phase 8, after the open burst has returned:
+    // a short batch timeout makes the run end before it, as a silent phone would.
+    WA_RECONNECT_BACKFILL_BATCH_TIMEOUT_MS: '5',
   });
   resetDurableStoreStateForTests();
 
@@ -238,8 +240,8 @@ test('E2E: socket drops, a message arrives during the outage, the reconnect back
     assert.equal(fetchCalls.length, 0, 'sock A never asked for history');
     assert.equal(priv(client).sock, sockB.sock, 'reconnectNow replaced the socket');
 
-    // Phase 7: sock B opens → the bounded window is asked from the anchor.
-    const beforeOpen = Date.now();
+    // Phase 7: sock B opens → the catch-up asks from the chat's own newest
+    // known message (there is no `now - window` start any more).
     await fireOpenAwaitBackfill(client, sockB.handlers);
     assert.equal(fetchCalls.length, 1, 'exactly one fetchMessageHistory burst per reconnect');
     const fetch = fetchCalls[0];
@@ -248,11 +250,7 @@ test('E2E: socket drops, a message arrives during the outage, the reconnect back
     assert.equal(fetch.key.remoteJid, '34600@s.whatsapp.net');
     assert.equal(fetch.oldestTimestamp, anchorTsMs);
     const anchorQuery = calls.find(c => isAnchorSelect(c.sql))!;
-    assert.ok(
-      Math.abs((anchorQuery.params[0] as number) - (beforeOpen - 6 * 60 * 60 * 1000)) < 10_000,
-      `anchors asked from now - 6h (got ${anchorQuery.params[0]})`
-    );
-    assert.equal(anchorQuery.params[1], 'professional', 'anchors scoped to this account');
+    assert.equal(anchorQuery.params[0], 'professional', 'anchors scoped to this account');
 
     // Phase 8: the phone answers with the message that arrived during the
     // outage, via messaging-history.set on sock B.
@@ -297,8 +295,8 @@ test('E2E: socket drops, a message arrives during the outage, the reconnect back
 test('E2E: a reconnect flap inside the 60s cooldown asks for history once, never twice', async () => {
   const restoreEnv = useBackfillEnv({
     CONNECTOR_ACCOUNT: 'professional',
-    WA_RECONNECT_BACKFILL_WINDOW_HOURS: '6',
     WA_RECONNECT_BACKFILL_MAX_MESSAGES: '500',
+    WA_RECONNECT_BACKFILL_BATCH_TIMEOUT_MS: '5',
   });
   resetDurableStoreStateForTests();
   const fetchCalls: FetchCall[] = [];

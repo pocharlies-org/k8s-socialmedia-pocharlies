@@ -127,16 +127,23 @@ Flags (todas entregadas INERTES por `k8s/base/social-pairing.yaml`, P3: `replica
 
 Tres piezas, todas por GitOps (rama `feat/infra-112-p6-integration` → PR → `deploy/prod` → ArgoCD):
 
-- **Backfill acotado (whatsapp-web)**: cuando la sesión Baileys se reengancha tras una caída, el conector
-  pide el histórico SOLO de la ventana perdida: `historyBackfillRequestedUntil` = ahora −
-  `WA_RECONNECT_BACKFILL_WINDOW_HOURS` (prod: `6`), con tope duro de `WA_RECONNECT_BACKFILL_MAX_MESSAGES`
-  mensajes (prod: `500`), newer-first. Se ingresa con el marcador que ya existía:
-  `source=baileys_history_sync` (`connectors/whatsapp-web/src/baileys-client.ts`) — nunca un marcador nuevo.
-  Los dos env se declaran en el registro de cuentas `k8s/base/social-accounts.json` (bloque `deploy.env`
+- **Catch-up al reconectar (whatsapp-web, INFRA-1665)**: cuando la sesión Baileys se reengancha tras una
+  caída, el conector arranca en el mensaje **más nuevo conocido de cada chat** (chats ordenados por
+  actividad reciente, no por `conversation_id`) y pagina hacia delante hasta que un lote no trae nada más
+  nuevo — sin ventana fija, así un corte de más de 6 h también se cierra. Cada petición re-arma
+  `historyBackfillRequestedUntil` (5 min), así que el ingest cubre todo el bucle. Topes por env, con
+  defaults seguros: `WA_RECONNECT_BACKFILL_MAX_MESSAGES` (prod: `2000`; 0/negativo = OFF),
+  `WA_RECONNECT_BACKFILL_MAX_MINUTES` (prod: `15`; 0/negativo = sin tope de tiempo) y, para la sesión
+  muda, `WA_RECONNECT_STALE_MESSAGES_MINUTES` (prod: `120`; conectado sin ningún `messages.upsert` en
+  directo durante ese tiempo → reconexión forzada, que relanza el catch-up; 0/negativo = OFF).
+  Se ingresa con el marcador que ya existía: `source=baileys_history_sync`
+  (`connectors/whatsapp-web/src/baileys-client.ts`) — nunca un marcador nuevo.
+  Los env se declaran en el registro de cuentas `k8s/base/social-accounts.json` (bloque `deploy.env`
   de las tres cuentas WhatsApp) y viajan a los pods vía `k8s/base/generated/connectors.yaml`
   (renderizado por `scripts/render-connectors.py`; CI falla si está obsoleto con `--check`).
-  `WA_HISTORY_SYNC_ON_LOGIN` global sigue SIN activarse: todo histórico queda acotado por estos dos env.
-  Test: `src/reconnect-backfill.test.ts` (afirma que `fetchMessageHistory` no se invoca por encima del tope).
+  `WA_HISTORY_SYNC_ON_LOGIN` global sigue SIN activarse: todo histórico queda acotado por estos env.
+  Test: `src/reconnect-backfill.test.ts` (topes, orden por actividad, corte de 20 h que llega a "ahora"
+  y sesión muda que fuerza reconexión).
 - **Retén NATS acotado (whatsapp-web + instagram)**: si el publish contra NATS falla, los publishers
   (`connectors/whatsapp-web/src/events/publisher.ts`, `connectors/instagram/src/publisher.ts`) ya NO
   descartan el evento: lo guardan en una cola con tope de entradas y antigüedad y lo republica al

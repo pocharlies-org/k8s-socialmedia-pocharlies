@@ -1,12 +1,16 @@
 /**
- * INFRA-288 (P1 of INFRA-112): bounded backfill of the window dropped between
- * a Baileys disconnect and the reconnect.
+ * INFRA-288 (P1 of INFRA-112) + INFRA-1665: catch-up of the gap between a
+ * Baileys disconnect and the reconnect.
  *
- * Three criteria, no socket and no DB:
- *  A. volume/batch caps and the window asked for (newer-first anchors).
+ * Criteria, no socket and no DB:
+ *  A. volume/batch caps; each chat anchored on its NEWEST message, chats by
+ *     recent activity (INFRA-1665 defect 1).
  *  B. defaults, defensive ceilings and OFF (a 0 flag = zero fetches).
  *  C. the replayed messages are ingested as source=baileys_history_sync with
  *     publishEvent=false, and only while the history window is armed.
+ *  D. a cut longer than the old 6h window pages forward until "now"
+ *     (INFRA-1665 defect 2/3).
+ *  E. connected but silent forces a reconnect (INFRA-1665 defect 4).
  *
  * The fake sock captures the handlers bindSocketEvents registers, so the
  * connection.update / messaging-history.set branches run exactly as in prod.
@@ -59,13 +63,13 @@ function stubPool(route: (sql: string, params: unknown[]) => Rows = () => []): {
 
 const isAnchorSelect = (sql: string): boolean => /FROM whatsapp_message_keys/i.test(sql);
 
-/** A newer-first anchor row as pg returns it for one chat. */
-function anchorRow(i: number, ageMinutes: number): Rows {
+/** One anchor row as pg returns it: the chat's newest known message. */
+function anchorRow(i: number, ageMinutes: number, jid = '34600@s.whatsapp.net'): Rows {
   return [
     {
-      conversation_id: 'professional:34600@s.whatsapp.net',
+      conversation_id: `professional:${jid}`,
       wa_message_id: `professional:MSG${i}`,
-      remote_jid: '34600@s.whatsapp.net',
+      remote_jid: jid,
       from_me: false,
       participant_jid: null,
       message_timestamp_ms: new Date(Date.now() - ageMinutes * 60_000),
@@ -98,6 +102,8 @@ function makeClientWithSock(fetchCalls: FetchCall[]): {
   // Register the real handlers (connection.update, messaging-history.set, …)
   // against the fake sock, exactly as the connect() flow does.
   priv(client).bindSocketEvents(async () => {});
+  // Tests never wait the real inter-batch pause.
+  priv(client).backfillBatchPause = async () => {};
   return { client, handlers };
 }
 
@@ -142,31 +148,41 @@ async function fireOpenAwaitBackfill(
 }
 
 // ---------------------------------------------------------------------------
-// A. Volume cap, batch cap, window asked for
+// A. Volume cap, batch cap, newest anchor per chat, recent activity first
 // ---------------------------------------------------------------------------
 
-test('reconnect backfill caps total volume at MAX_MESSAGES in batches of <=50 and asks the configured window', async () => {
+test('reconnect backfill caps total volume at MAX_MESSAGES in batches of <=50, freshest chat first', async () => {
   const restoreEnv = useBackfillEnv({
     CONNECTOR_ACCOUNT: 'professional',
-    WA_RECONNECT_BACKFILL_WINDOW_HOURS: '6',
     WA_RECONNECT_BACKFILL_MAX_MESSAGES: '120',
+    WA_RECONNECT_BACKFILL_BATCH_TIMEOUT_MS: '5',
   });
   resetDurableStoreStateForTests();
   const fetchCalls: FetchCall[] = [];
-  // 3 anchors → with max=120 and batch=50 the burst is 50, 50, 20.
+  // Rows as the SQL returns them: the freshest chat first.
   const { calls, restore } = stubPool(sql =>
-    isAnchorSelect(sql) ? [...anchorRow(1, 30), ...anchorRow(2, 90), ...anchorRow(3, 150)] : []
+    isAnchorSelect(sql)
+      ? [
+          ...anchorRow(1, 30, '111@s.whatsapp.net'),
+          ...anchorRow(2, 90, '222@s.whatsapp.net'),
+          ...anchorRow(3, 150, '333@s.whatsapp.net'),
+        ]
+      : []
   );
   try {
     const { client, handlers } = makeClientWithSock(fetchCalls);
-    const before = Date.now();
     await fireOpenAwaitBackfill(client, handlers);
 
-    assert.equal(fetchCalls.length, 3, 'one fetch per anchor, stopping at the volume cap');
+    assert.equal(fetchCalls.length, 3, 'one fetch per chat anchor, stopping at the volume cap');
     assert.deepEqual(
       fetchCalls.map(c => c.count),
       [50, 50, 20],
       'batch of 50 with the last request trimmed to the cap'
+    );
+    assert.deepEqual(
+      fetchCalls.map(c => c.key.remoteJid),
+      ['111@s.whatsapp.net', '222@s.whatsapp.net', '333@s.whatsapp.net'],
+      'chats are visited in recent-activity order, never alphabetically'
     );
     assert.ok(
       fetchCalls.reduce((s, c) => s + c.count, 0) <= 120,
@@ -178,29 +194,24 @@ test('reconnect backfill caps total volume at MAX_MESSAGES in batches of <=50 an
     );
 
     const anchorQuery = calls.find(c => isAnchorSelect(c.sql))!;
-    const windowStart = anchorQuery.params[0] as number;
-    assert.ok(
-      Math.abs(windowStart - (before - 6 * 60 * 60 * 1000)) < 10_000,
-      `window param is now - 6h (got ${windowStart})`
-    );
     assert.match(
       anchorQuery.sql,
-      /message_timestamp_ms DESC/,
-      'anchors are newer-first, not the oldest-first of backfillHistory'
+      /ORDER BY latest\.message_timestamp_ms DESC/,
+      'per-chat newest anchors ordered by recent activity'
     );
+    assert.match(anchorQuery.sql, /k\.message_timestamp_ms DESC/, 'the anchor is the chat NEWEST');
     assert.doesNotMatch(anchorQuery.sql, /message_timestamp_ms ASC/i);
-    assert.match(anchorQuery.sql, /message_timestamp_ms <= \$1/, 'anchor at or before window start');
     // Shared DB: anchors must be scoped to THIS connector's account (the table
     // has no account column; the join on messages carries it).
     assert.match(
       anchorQuery.sql,
-      /m\.account = \$2/,
+      /m\.account = \$1/,
       'anchors scoped to this connector account via messages join'
     );
-    assert.equal(anchorQuery.params[1], 'professional');
+    assert.equal(anchorQuery.params[0], 'professional');
     // The wire key is the bare id (namespaced rows stripped once).
     assert.equal(fetchCalls[0].key.id, 'MSG1');
-    assert.equal(fetchCalls[0].key.remoteJid, '34600@s.whatsapp.net');
+    assert.equal(fetchCalls[0].key.remoteJid, '111@s.whatsapp.net');
   } finally {
     restore();
     restoreEnv();
@@ -208,40 +219,167 @@ test('reconnect backfill caps total volume at MAX_MESSAGES in batches of <=50 an
 });
 
 // ---------------------------------------------------------------------------
+// D. A cut longer than the old 6h window pages forward until "now"
+// ---------------------------------------------------------------------------
+
+test('a cut longer than the old 6h window pages forward until the chat is caught up with now', async () => {
+  const restoreEnv = useBackfillEnv({
+    CONNECTOR_ACCOUNT: 'professional',
+    WA_RECONNECT_BACKFILL_MAX_MESSAGES: '500',
+    WA_RECONNECT_BACKFILL_MAX_MINUTES: '0', // no wall-clock cap inside the test
+    WA_RECONNECT_BACKFILL_BATCH_TIMEOUT_MS: '5',
+  });
+  resetDurableStoreStateForTests();
+  const fetchCalls: FetchCall[] = [];
+  const now = Date.now();
+  const cutStart = now - 20 * 60 * 60 * 1000; // 20h hole = 3x the old 6h window
+  let newestTs = cutStart;
+  const rowsForChat = (tsMs: number): Rows => [
+    {
+      conversation_id: 'professional:34600@s.whatsapp.net',
+      wa_message_id: `professional:MSG@${tsMs}`,
+      remote_jid: '34600@s.whatsapp.net',
+      from_me: false,
+      participant_jid: null,
+      message_timestamp_ms: new Date(tsMs),
+    },
+  ];
+  const { restore } = stubPool(sql => {
+    if (/k\.conversation_id = \$1/.test(sql)) return rowsForChat(newestTs);
+    if (isAnchorSelect(sql)) return rowsForChat(cutStart);
+    return [];
+  });
+  try {
+    const { client } = makeClientWithSock(fetchCalls);
+    // Each answered batch advances what the DB knows by 3h — the phone answers
+    // a contiguous chunk, newest known message moves forward, and the loop asks
+    // again from there. The last chunks land at "now".
+    priv(client).sock.fetchMessageHistory = async (
+      count: number,
+      key: any,
+      oldestTimestamp: number
+    ) => {
+      fetchCalls.push({ count, key, oldestTimestamp });
+      newestTs = Math.min(now, newestTs + 3 * 60 * 60 * 1000);
+      priv(client).settleHistoryBatch(new Map([['34600@c.us', newestTs]]));
+      return 'stub';
+    };
+
+    const result = await client.backfillReconnectWindow();
+
+    assert.ok(
+      fetchCalls.length >= 7,
+      `keeps paging past the old 6h window (got ${fetchCalls.length} batches)`
+    );
+    assert.ok(
+      fetchCalls[0].oldestTimestamp <= cutStart + 1000,
+      `first request starts from the real last known message, not now - 6h (got ${new Date(
+        fetchCalls[0].oldestTimestamp
+      ).toISOString()})`
+    );
+    assert.ok(
+      fetchCalls.at(-1)!.oldestTimestamp >= now - 3 * 60 * 60 * 1000,
+      'the last request starts from within 3h of now: the hole closed'
+    );
+    assert.equal(result.chats, 1);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// E. Connected but silent forces a reconnect (defect 4)
+// ---------------------------------------------------------------------------
+
+test('connected but silent: no live message for the stale window forces a reconnect, bounded; 0 disables it', async () => {
+  const restoreEnv = useBackfillEnv({
+    CONNECTOR_ACCOUNT: 'professional',
+    WA_RECONNECT_STALE_MESSAGES_MINUTES: '120',
+  });
+  resetDurableStoreStateForTests();
+  const fetchCalls: FetchCall[] = [];
+  const { restore } = stubPool();
+  try {
+    const { client } = makeClientWithSock(fetchCalls);
+    const reconnects: string[] = [];
+    priv(client).reconnectNow = async (reason: string) => {
+      reconnects.push(reason);
+    };
+
+    // Live traffic: the socket is delivering, leave it alone.
+    priv(client).lastLiveMessageAt = Date.now() - 60_000;
+    await priv(client).runWatchdog();
+    assert.deepEqual(reconnects, [], 'a socket with live traffic is left alone');
+
+    // CONNECTED for 3h without a single live upsert (the 01-12 incident).
+    priv(client).lastLiveMessageAt = Date.now() - 3 * 60 * 60 * 1000;
+    await priv(client).runWatchdog();
+    assert.equal(reconnects.length, 1, 'a silent connected session is forced to reconnect');
+    assert.match(reconnects[0], /no live messages/);
+
+    // Bounded: a second tick inside the same stale window does not loop.
+    await priv(client).runWatchdog();
+    assert.equal(reconnects.length, 1, 'at most one forced reconnect per stale window');
+  } finally {
+    restore();
+    restoreEnv();
+  }
+
+  const restoreOff = useBackfillEnv({
+    CONNECTOR_ACCOUNT: 'professional',
+    WA_RECONNECT_STALE_MESSAGES_MINUTES: '0',
+  });
+  try {
+    const { client } = makeClientWithSock([]);
+    const reconnects: string[] = [];
+    priv(client).reconnectNow = async (reason: string) => {
+      reconnects.push(reason);
+    };
+    priv(client).lastLiveMessageAt = Date.now() - 10 * 60 * 60 * 1000;
+    await priv(client).runWatchdog();
+    assert.deepEqual(reconnects, [], '0 disables the silent-session detection');
+  } finally {
+    restoreOff();
+  }
+});
+
+// ---------------------------------------------------------------------------
 // B. Defaults, ceilings and OFF
 // ---------------------------------------------------------------------------
 
-test('reconnectBackfillLimitsFromEnv: CTO defaults, ceilings and 0/negative = OFF', () => {
+test('reconnectBackfillLimitsFromEnv: defaults, ceilings and 0/negative = OFF', () => {
   assert.deepEqual(reconnectBackfillLimitsFromEnv({}), {
-    windowMs: 6 * 60 * 60 * 1000,
-    maxMessages: 500,
+    maxMessages: 2000,
+    maxRunMs: 15 * 60 * 1000,
     batchSize: 50,
   });
-  assert.equal(reconnectBackfillLimitsFromEnv({ WA_RECONNECT_BACKFILL_WINDOW_HOURS: '0' }), null);
   assert.equal(reconnectBackfillLimitsFromEnv({ WA_RECONNECT_BACKFILL_MAX_MESSAGES: '0' }), null);
+  assert.equal(reconnectBackfillLimitsFromEnv({ WA_RECONNECT_BACKFILL_MAX_MESSAGES: '-5' }), null);
+  // The time cap is the new knob: 0/negative leaves the run uncapped, it does
+  // not turn the feature off (that is MAX_MESSAGES' job).
   assert.equal(
-    reconnectBackfillLimitsFromEnv({ WA_RECONNECT_BACKFILL_WINDOW_HOURS: '-1' }),
-    null
+    reconnectBackfillLimitsFromEnv({ WA_RECONNECT_BACKFILL_MAX_MINUTES: '0' })!.maxRunMs,
+    0
   );
   assert.equal(
-    reconnectBackfillLimitsFromEnv({ WA_RECONNECT_BACKFILL_MAX_MESSAGES: '-5' }),
-    null
+    reconnectBackfillLimitsFromEnv({ WA_RECONNECT_BACKFILL_MAX_MINUTES: '-1' })!.maxRunMs,
+    0
   );
-  // Defensive ceilings: a misconfigured flag never asks for more than 24h / 1000.
+  // Defensive ceilings: a misconfigured flag never asks for more than 20k / 2h.
   assert.equal(
-    reconnectBackfillLimitsFromEnv({ WA_RECONNECT_BACKFILL_WINDOW_HOURS: '1000' })!.windowMs,
-    24 * 60 * 60 * 1000
+    reconnectBackfillLimitsFromEnv({ WA_RECONNECT_BACKFILL_MAX_MESSAGES: '50000' })!.maxMessages,
+    20000
   );
   assert.equal(
-    reconnectBackfillLimitsFromEnv({ WA_RECONNECT_BACKFILL_MAX_MESSAGES: '5000' })!.maxMessages,
-    1000
+    reconnectBackfillLimitsFromEnv({ WA_RECONNECT_BACKFILL_MAX_MINUTES: '1000' })!.maxRunMs,
+    120 * 60 * 1000
   );
 });
 
-test('with the flags at 0 (OFF) connection.open fetches nothing and the backfill is a no-op', async () => {
+test('with MAX_MESSAGES at 0 (OFF) connection.open fetches nothing and the backfill is a no-op', async () => {
   const restoreEnv = useBackfillEnv({
     CONNECTOR_ACCOUNT: 'professional',
-    WA_RECONNECT_BACKFILL_WINDOW_HOURS: '0',
     WA_RECONNECT_BACKFILL_MAX_MESSAGES: '0',
   });
   resetDurableStoreStateForTests();

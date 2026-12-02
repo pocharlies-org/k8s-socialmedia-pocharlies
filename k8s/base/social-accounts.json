@@ -15,12 +15,16 @@
       "qrPublicUrl": "https://whatsapp-qr.e-dani.com/qr/page",
       "env": [
         {
-          "name": "WA_RECONNECT_BACKFILL_WINDOW_HOURS",
-          "value": "6"
+          "name": "WA_RECONNECT_BACKFILL_MAX_MESSAGES",
+          "value": "2000"
         },
         {
-          "name": "WA_RECONNECT_BACKFILL_MAX_MESSAGES",
-          "value": "500"
+          "name": "WA_RECONNECT_BACKFILL_MAX_MINUTES",
+          "value": "15"
+        },
+        {
+          "name": "WA_RECONNECT_STALE_MESSAGES_MINUTES",
+          "value": "120"
         }
       ]
     },
@@ -40,12 +44,16 @@
       "allowWebRenew": true,
       "env": [
         {
-          "name": "WA_RECONNECT_BACKFILL_WINDOW_HOURS",
-          "value": "6"
+          "name": "WA_RECONNECT_BACKFILL_MAX_MESSAGES",
+          "value": "2000"
         },
         {
-          "name": "WA_RECONNECT_BACKFILL_MAX_MESSAGES",
-          "value": "500"
+          "name": "WA_RECONNECT_BACKFILL_MAX_MINUTES",
+          "value": "15"
+        },
+        {
+          "name": "WA_RECONNECT_STALE_MESSAGES_MINUTES",
+          "value": "120"
         }
       ]
     },
@@ -62,12 +70,16 @@
       "allowWebRenew": true,
       "env": [
         {
-          "name": "WA_RECONNECT_BACKFILL_WINDOW_HOURS",
-          "value": "6"
+          "name": "WA_RECONNECT_BACKFILL_MAX_MESSAGES",
+          "value": "2000"
         },
         {
-          "name": "WA_RECONNECT_BACKFILL_MAX_MESSAGES",
-          "value": "500"
+          "name": "WA_RECONNECT_BACKFILL_MAX_MINUTES",
+          "value": "15"
+        },
+        {
+          "name": "WA_RECONNECT_STALE_MESSAGES_MINUTES",
+          "value": "120"
         }
       ]
     },
