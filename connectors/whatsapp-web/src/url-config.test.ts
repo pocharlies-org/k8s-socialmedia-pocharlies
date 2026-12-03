@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import './test-env';
 import { dashboardUrl, qrPageUrl, whatsappSocketOptions } from './url-config';
 import { notifyDashboard } from '@mcp-socialmedia/shared';
@@ -36,11 +37,18 @@ test('dashboard absent or blank performs no fetch; configured dashboard preserve
 });
 
 test('provider socket override is validated and unsupported origin fails clearly', () => {
-  assert.deepEqual(whatsappSocketOptions({}), {});
-  assert.deepEqual(whatsappSocketOptions({ WHATSAPP_WEBSOCKET_URL: 'wss://gateway.example/ws' }), { waWebSocketUrl: 'wss://gateway.example/ws' });
+  assert.deepEqual(whatsappSocketOptions({}), { defaultQueryTimeoutMs: 10_000 });
+  assert.deepEqual(whatsappSocketOptions({ WHATSAPP_WEBSOCKET_URL: 'wss://gateway.example/ws' }), { waWebSocketUrl: 'wss://gateway.example/ws', defaultQueryTimeoutMs: 10_000 });
   assert.throws(() => whatsappSocketOptions({ WHATSAPP_WEBSOCKET_URL: 'https://gateway.example' }), /WHATSAPP_WEBSOCKET_URL/);
   assert.throws(() => whatsappSocketOptions({ WHATSAPP_ORIGIN: 'https://custom.example' }), /custom origins are unsupported/);
-  assert.deepEqual(whatsappSocketOptions({ WHATSAPP_ORIGIN: 'https://web.whatsapp.com' }), {});
+  assert.deepEqual(whatsappSocketOptions({ WHATSAPP_ORIGIN: 'https://web.whatsapp.com' }), { defaultQueryTimeoutMs: 10_000 });
+});
+
+test('the connected socket carries the default query timeout', () => {
+  // The option only works if makeWASocket receives it (INFRA-1668: without it an
+  // unanswered IQ outlives every caller).
+  const source = readFileSync(new URL('./baileys-client.ts', import.meta.url), 'utf8');
+  assert.match(source, /makeWASocket\(\{\s*\.\.\.whatsappSocketOptions\(\)/);
 });
 
 test('manual links honor provider base and encode message', () => {

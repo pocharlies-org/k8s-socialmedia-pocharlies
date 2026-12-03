@@ -7,6 +7,13 @@ import { BaileysClient } from './baileys-client';
 import { createRouter } from './api/controller';
 import { generateHMACSignature } from './api/auth';
 
+/** The blocklist as Baileys' query() answers it (raw iq node; readBlocklist parses it). */
+const blocklistAnswer = (jids: unknown[]) => ({
+  tag: 'iq',
+  attrs: { id: 'test', type: 'result', xmlns: 'blocklist', to: 's.whatsapp.net' },
+  content: [{ tag: 'list', attrs: {}, content: jids.map(jid => ({ tag: 'item', attrs: { jid } })) }],
+});
+
 test('provider blocklist keeps direct contacts and drops every unusable entry', () => {
   // rc13 answers with the raw `item.attrs.jid` of each blocklist item.
   assert.deepEqual(
@@ -186,7 +193,7 @@ test('an address the list shows is the same address the block read confirms', as
     '999@g.us',
     null,
   ];
-  const socket = { fetchBlocklist: async () => [...stored] };
+  const socket = { fetchBlocklist: async () => [...stored], query: async () => blocklistAnswer(stored) };
   const listed = parseProviderBlocklist(await socket.fetchBlocklist());
   assert.deepEqual(listed, [
     '34600111220@s.whatsapp.net',
@@ -209,6 +216,7 @@ test('a cleared address leaves the list that the browser reloads', async () => {
   const stored = ['34600111221@c.us', '444@lid'];
   const socket = {
     fetchBlocklist: async () => [...stored.slice()],
+    query: async () => blocklistAnswer(stored),
     updateBlockStatus: async (jid: string, action: string) => {
       if (action !== 'unblock') return;
       const written = jid.replace(/^(\d+):\d+@/, '$1@').replace(/@c\.us$/, '@s.whatsapp.net');
