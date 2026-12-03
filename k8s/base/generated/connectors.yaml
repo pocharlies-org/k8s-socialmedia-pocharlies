@@ -108,10 +108,12 @@ spec:
           value: bge-m3
         - name: EMBEDDING_DIMENSION
           value: '1024'
-        - name: WA_RECONNECT_BACKFILL_WINDOW_HOURS
-          value: '6'
         - name: WA_RECONNECT_BACKFILL_MAX_MESSAGES
-          value: '500'
+          value: '2000'
+        - name: WA_RECONNECT_BACKFILL_MAX_MINUTES
+          value: '15'
+        - name: WA_RECONNECT_STALE_MESSAGES_MINUTES
+          value: '120'
         envFrom:
         - secretRef:
             name: whatsapp-mcp-secrets
@@ -312,10 +314,12 @@ spec:
           value: bge-m3
         - name: EMBEDDING_DIMENSION
           value: '1024'
-        - name: WA_RECONNECT_BACKFILL_WINDOW_HOURS
-          value: '6'
         - name: WA_RECONNECT_BACKFILL_MAX_MESSAGES
-          value: '500'
+          value: '2000'
+        - name: WA_RECONNECT_BACKFILL_MAX_MINUTES
+          value: '15'
+        - name: WA_RECONNECT_STALE_MESSAGES_MINUTES
+          value: '120'
         envFrom:
         - secretRef:
             name: whatsapp-mcp-secrets
@@ -516,10 +520,12 @@ spec:
           value: bge-m3
         - name: EMBEDDING_DIMENSION
           value: '1024'
-        - name: WA_RECONNECT_BACKFILL_WINDOW_HOURS
-          value: '6'
         - name: WA_RECONNECT_BACKFILL_MAX_MESSAGES
-          value: '500'
+          value: '2000'
+        - name: WA_RECONNECT_BACKFILL_MAX_MINUTES
+          value: '15'
+        - name: WA_RECONNECT_STALE_MESSAGES_MINUTES
+          value: '120'
         envFrom:
         - secretRef:
             name: whatsapp-mcp-secrets

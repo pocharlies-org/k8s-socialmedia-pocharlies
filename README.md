@@ -34,14 +34,17 @@ Tool inventory (49 tools across the 3 platforms): see [MCP.md](./MCP.md).
 
 ### Reconnect backfill (WhatsApp) and NATS retention/reconnect — INFRA-112
 
-On WhatsApp reconnect the Baileys connector backfills only the dropped window:
-`WA_RECONNECT_BACKFILL_WINDOW_HOURS` (prod: 6) and `WA_RECONNECT_BACKFILL_MAX_MESSAGES`
-(prod: 500) bound it; ingested rows carry the existing `source=baileys_history_sync`
-marker. Both envs are declared in `k8s/base/social-accounts.json` (`deploy.env`, all
-three WhatsApp accounts) and reach the pods through the generated
-`k8s/base/generated/connectors.yaml` (re-run `scripts/render-connectors.py` after
-editing the registry; CI checks freshness). The global `WA_HISTORY_SYNC_ON_LOGIN`
-stays off.
+On WhatsApp reconnect the Baileys connector catches up chat by chat: it starts from
+each chat's newest known message (freshest chats first) and keeps paging forward until
+a batch brings nothing newer, so no fixed lookback window leaves a hole. A connected
+socket that receives no live message for the stale window is forced to reconnect.
+`WA_RECONNECT_BACKFILL_MAX_MESSAGES` (prod: 2000), `WA_RECONNECT_BACKFILL_MAX_MINUTES`
+(prod: 15) and `WA_RECONNECT_STALE_MESSAGES_MINUTES` (prod: 120) bound it; ingested
+rows carry the existing `source=baileys_history_sync` marker. The envs are declared in
+`k8s/base/social-accounts.json` (`deploy.env`, all three WhatsApp accounts) and reach
+the pods through the generated `k8s/base/generated/connectors.yaml` (re-run
+`scripts/render-connectors.py` after editing the registry; CI checks freshness). The
+global `WA_HISTORY_SYNC_ON_LOGIN` stays off.
 
 NATS publishers of whatsapp-web and instagram keep a bounded retry buffer (entries +
 age) instead of dropping events during an outage and republish on reconnect without
