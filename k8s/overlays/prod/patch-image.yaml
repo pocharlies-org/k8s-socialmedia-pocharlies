@@ -108,8 +108,12 @@ spec:
         # el health anónimo da 503 tras WA_LIVENESS_GRACE_MINUTES (30) con el stream caído y el
         # livenessProbe reinicia el pod (tormenta stream:error 503 del 01-12: 12 h sin /messages).
         # v1.3.228 lo ocupó otro commit en Harbor (tag inmutable); se pinea el tag sha del commit.
+        # INFRA-1584 03-12: sha-7da8f98a7da0 -> sha-83a1794c6578 (deploy/prod@83a1794 = #612): los rechazos
+        # de WhatsApp en join/leave salen tipados (el código IQ viene en Boom.data, no en output.statusCode;
+        # antes todo 403/404/410 llegaba como 502 unknown). Release Production run 47062576107 (v1.3.231).
+        # Solo la casa personal (norma de la casa: un conector por PR). Digest en Harbor (crane digest).
         - name: whatsapp-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:sha-7da8f98a7da0@sha256:cf78320eac4d8e59d356ab843f59435eebf47ec7bb72bfb1d649ff80c4f3880a
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:sha-83a1794c6578@sha256:bcb390989572db8e00d35aa35ff0bdc49356b3ca164056d661b63b78f4b4bd91
 ---
 # SKIRM-103 10-10: whatsapp-connector-professional advances v1.3.103 -> v1.3.109 (run 38008072969,
 # deploy/prod@3cdf251: F4a-F4d and the signed /api/public/* and /api/v1/history/* doors).
