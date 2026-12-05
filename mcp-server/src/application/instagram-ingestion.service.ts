@@ -10,6 +10,7 @@
  */
 import { Pool } from 'pg';
 import { requireAccount } from '../domain/account-registry';
+import type { MinIOClient } from '../infrastructure/storage/minio-client';
 import pino from 'pino';
 
 export interface InstagramEvent {
@@ -23,17 +24,59 @@ export interface InstagramEvent {
   text?: string;
   mediaId?: string;
   timestamp: string;
+  /** Absent = INBOUND (webhook). OUTBOUND = our own send, published by the connector (DGX-1978). */
+  direction?: 'INBOUND' | 'OUTBOUND';
+  /** DGX-2028: peer's @username when senderId is our own account (reply sent from the phone). */
+  peerUsername?: string;
+  /** DGX-2032: Graph profile_picture_url of the sender / of the thread's peer (inbox avatar). */
+  senderAvatarUrl?: string;
+  peerAvatarUrl?: string;
 }
 
 export class InstagramIngestionService {
   private dbClient: Pool;
   private logger: pino.Logger;
 
-  constructor(dbClient: Pool) {
+  // DGX-2032: convId → stored avatar ref, so a burst of DMs uploads the picture once.
+  // shortcut: per-process; a restart re-checks (the CDN URL itself rotates anyway).
+  private avatarRefs = new Map<string, string>();
+
+  constructor(
+    dbClient: Pool,
+    private storage?: MinIOClient
+  ) {
     this.dbClient = dbClient;
     this.logger = pino({
       transport: { target: 'pino-pretty', options: { colorize: true } },
     });
+  }
+
+  /**
+   * DGX-2032: copies the peer's profile picture to object storage so the inbox
+   * serves it through the dashboard's avatar proxy (`s3://` ref). Meta's CDN URLs
+   * expire — storing the bytes is what makes the photo survive. Soft fail: the
+   * thread keeps whatever avatar it had.
+   */
+  private async storeAvatar(url: string, convId: string): Promise<string | undefined> {
+    if (!this.storage || !/^https?:\/\//.test(url)) return undefined;
+    const cached = this.avatarRefs.get(convId);
+    if (cached) return cached;
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+      if (!res.ok) return undefined;
+      const bytes = Buffer.from(await res.arrayBuffer());
+      if (bytes.length === 0 || bytes.length > 5 * 1024 * 1024) return undefined;
+      const ref = await this.storage.uploadFile(
+        `avatars/conversations/${convId}`,
+        bytes,
+        res.headers.get('content-type') || 'image/jpeg'
+      );
+      this.avatarRefs.set(convId, ref);
+      return ref;
+    } catch (err) {
+      this.logger.warn({ convId, err: String(err) }, 'IG avatar copy failed');
+      return undefined;
+    }
   }
 
   async handleEvent(event: InstagramEvent): Promise<void> {
@@ -53,9 +96,14 @@ export class InstagramIngestionService {
       let waMessageId: string;
       let content = event.text || '';
 
+      const outbound = event.direction === 'OUTBOUND';
       if (event.eventType === 'dm') {
         convId = `ig_${event.account}_thread_${event.conversationId || event.senderId}`;
-        convName = event.senderUsername || event.senderId;
+        // On our own send, senderId is US — naming the thread after ourselves
+        // would overwrite the peer's name (COALESCE keeps it when null).
+        // DGX-2028: a phone reply is INBOUND but senderId is also US — the connector
+        // resolved the peer into peerUsername, which names the thread instead.
+        convName = outbound ? null : event.peerUsername || event.senderUsername || event.senderId;
         convType = 'INDIVIDUAL';
         messageType = 'TEXT';
         waMessageId = event.messageId
@@ -100,6 +148,12 @@ export class InstagramIngestionService {
       // Scoped by Instagram account: the same IGSID seen by two accounts is two
       // participants. The bare `ig_<id>` key made the upsert below re-file the
       // participant under whichever account wrote last.
+      // DGX-2032: the thread is named by the peer (echo) or the sender (inbound) —
+      // the same profile picture belongs in conversations.avatar_url for the inbox.
+      let avatarRef: string | null = null;
+      const avatarSource = event.peerAvatarUrl || event.senderAvatarUrl;
+      if (avatarSource) avatarRef = (await this.storeAvatar(avatarSource, convId)) ?? null;
+
       const senderWaId = `ig_${event.account}_${event.senderId}`;
       const isGroup = convType === 'GROUP';
       const senderName = event.senderUsername || null;
@@ -113,19 +167,30 @@ export class InstagramIngestionService {
       };
 
       await this.dbClient.query(
-        `INSERT INTO conversations (id, name, is_group, type, wa_chat_id, last_message_at, account)
-         VALUES ($1, $2, $3, $4, $1, $5, $6)
+        `INSERT INTO conversations (id, name, is_group, type, wa_chat_id, last_message_at, account, avatar_url)
+         -- ::text casts: the NAS fork rekeyed these identity columns to text
+         -- (migration 008_provider_identity_schema); a text literal must not be
+         -- offered as an untyped parameter on a column that could still be uuid.
+         VALUES ($1::text, $2, $3, $4, $1::text, $5, $6, $7)
          ON CONFLICT (id) DO UPDATE SET
-           name = COALESCE(EXCLUDED.name, conversations.name),
+           -- DGX-2032: la foto del par solo se escribe si viene; nunca se borra la guardada.
+           avatar_url = COALESCE(EXCLUDED.avatar_url, conversations.avatar_url),
+           -- DGX-2020: a DM webhook without a resolved username carries the numeric
+           -- IGSID; it must never overwrite a real @username already on the thread.
+           name = CASE
+             WHEN EXCLUDED.name ~ '^[0-9]+$' AND conversations.name !~ '^[0-9]+$'
+               THEN conversations.name
+             ELSE COALESCE(EXCLUDED.name, conversations.name)
+           END,
            account = EXCLUDED.account,
            last_message_at = GREATEST(conversations.last_message_at, EXCLUDED.last_message_at),
            updated_at = now()`,
-        [convId, convName, isGroup, convType, ts, account]
+        [convId, convName, isGroup, convType, ts, account, avatarRef]
       );
 
       await this.dbClient.query(
         `INSERT INTO participants (id, name, push_name, last_seen, account)
-         VALUES ($1, $2, $2, now(), $3)
+         VALUES ($1, $2::text, $2::text, now(), $3)
          ON CONFLICT (id) DO UPDATE SET
            name = COALESCE(EXCLUDED.name, participants.name),
            account = EXCLUDED.account,
@@ -143,7 +208,7 @@ export class InstagramIngestionService {
         `INSERT INTO messages (
            wa_message_id, conversation_id, sender_wa_id, wa_timestamp,
            direction, content, message_type, is_forwarded, platform, metadata, account
-         ) VALUES ($1, $2, $3, $4, 'INBOUND', $5, $6, false, 'instagram', $7, $8)
+         ) VALUES ($1, $2, $3, $4, $9, $5, $6, false, 'instagram', $7, $8)
          ON CONFLICT (wa_message_id) DO NOTHING`,
         [
           waMessageId,
@@ -154,6 +219,7 @@ export class InstagramIngestionService {
           messageType,
           JSON.stringify(metadata),
           account,
+          outbound ? 'OUTBOUND' : 'INBOUND',
         ]
       );
 
@@ -162,6 +228,9 @@ export class InstagramIngestionService {
       }
     } catch (error) {
       this.logger.error(`Failed to ingest IG event: ${error}`);
+      // Fail the caller: the NAS event pipeline retries on rejection, and a
+      // swallowed error here used to drop the message without a trace.
+      throw error;
     }
   }
 }

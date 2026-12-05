@@ -15,7 +15,7 @@ import os
 
 import asyncpg
 
-from sync import db, mapping, media_download, avatar_sync
+from sync import db, mapping, media_download, avatar_sync, bot_commands
 from sync.connector_client import ConnectorClient
 
 logger = logging.getLogger(__name__)
@@ -87,14 +87,14 @@ async def import_chat(connector: ConnectorClient, pool: asyncpg.Pool, dialog: di
             highest_seen = max(highest_seen, tg_id)
             if is_new:
                 new_count += 1
-                if (HISTORY_MEDIA and m.get("attachments")
-                        and kwargs["message_type"] in media_download.DOWNLOADABLE_TYPES):
-                    try:
-                        await media_download.download_and_store_media(
-                            connector, pool, m, message_id, kwargs["message_type"]
-                        )
-                    except Exception as e:
-                        logger.warning("history media error (msg %s): %s", message_id, e)
+            if (HISTORY_MEDIA
+                    and kwargs["message_type"] in media_download.DOWNLOADABLE_TYPES):
+                try:
+                    await media_download.download_and_store_media(
+                        connector, pool, m, message_id, kwargs["message_type"]
+                    )
+                except Exception as e:
+                    logger.warning("history media error (msg %s): %s", message_id, e)
 
         # Advance the cursor to the oldest id in this page and page OLDER. Do NOT
         # stop on a short page: Telegram/connector can return < limit even when
@@ -138,6 +138,11 @@ async def run(pool: asyncpg.Pool, connector: ConnectorClient) -> None:
                         avatars_done += 1
                 except Exception as e:
                     logger.warning("dialog state sync failed for %s: %s", dialog.get("name"), e)
+
+                try:
+                    await bot_commands.sync_bot_commands(connector, pool, dialog)
+                except Exception as e:
+                    logger.warning("bot commands sync failed for %s: %s", dialog.get("name"), e)
 
                 try:
                     await import_chat(connector, pool, dialog)

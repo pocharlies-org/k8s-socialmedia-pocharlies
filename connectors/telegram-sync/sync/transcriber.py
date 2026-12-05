@@ -31,8 +31,21 @@ MIN_DISK_MB = 500
 TRANSIENT_ERRORS = (ConnectionError, OSError, TimeoutError, asyncpg.PostgresError, httpx.HTTPError)
 
 
+# 29-11 (Dani): con STT_TURBO_URL el audio se transcribe en el servicio — el `small` local
+# fallaba en español coloquial. Sin la variable, modelo local como siempre.
+# DGX-2023: el servicio es LiteLLM con el alias de papel `stt` (hoy Whisper large-v3-turbo:
+# una nota de voz no es audio en directo) y la key `telegram-sync` (STT_LITELLM_KEY).
+STT_TURBO_URL = os.environ.get("STT_TURBO_URL", "").rstrip("/")
+STT_MODEL = os.environ.get("STT_MODEL", "stt")
+STT_KEY = os.environ.get("STT_LITELLM_KEY", "")
+
+
 def _load_model():
-    """Load faster-whisper model (called once at startup)."""
+    """Load faster-whisper model (called once at startup). None ⇒ service mode."""
+    if STT_TURBO_URL:
+        logger.info(f"Transcribing via service: {STT_TURBO_URL}")
+        return None
+
     from faster_whisper import WhisperModel
 
     model_name = os.environ.get("WHISPER_MODEL", "small")
@@ -52,6 +65,20 @@ def _check_disk_space() -> bool:
 
 
 def _transcribe(model, file_path: str) -> str:
+    if model is None:
+        # Service mode: sin language ⇒ autodetección, como language=None local.
+        with open(file_path, "rb") as f:
+            resp = httpx.post(
+                f"{STT_TURBO_URL}/v1/audio/transcriptions",
+                headers={"Authorization": f"Bearer {STT_KEY}"} if STT_KEY else {},
+                files={"file": (os.path.basename(file_path), f)},
+                data={"model": STT_MODEL},
+                timeout=120,
+            )
+        resp.raise_for_status()
+        text = (resp.json().get("text") or "").strip()
+        logger.info(f"Transcribed {os.path.basename(file_path)} via service: {len(text)} chars")
+        return text
     segments, info = model.transcribe(file_path, language=None)
     texts = [seg.text.strip() for seg in segments if seg.text.strip()]
     full_text = " ".join(texts)
