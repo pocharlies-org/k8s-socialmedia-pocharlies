@@ -115,8 +115,10 @@ spec:
         # INFRA-1668 03-12: sha-83a1794c6578 -> sha-b06c65920799 (deploy/prod@b06c659 = #616): el socket de
         # Baileys deja de esperar IQs sin respuesta (defaultQueryTimeoutMs 10 s) y el blocklist falla tipado
         # (504 provider_timeout en vez de 502 a los 20 s). Release Production run 47097814831 (v1.3.232).
+        # DGX-2081 06-12: sha-b06c65920799 -> v1.3.234 (Release Production run 47627923880, commit a37ec44,
+        # incluye #620: el conector Telegram lee, vota y crea encuestas). Solo personal; professional/leila/pairing intactos.
         - name: whatsapp-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:sha-b06c65920799@sha256:90b20695c89a9935c85be91c9fe6ade65a5cb0b4dd115694acd53febed9cde98
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.234@sha256:9550c2e3401463ff42a4c1a35e1f4d8cab96320ce99f998c111845066e365d0b
 ---
 # SKIRM-103 10-10: whatsapp-connector-professional advances v1.3.103 -> v1.3.109 (run 38008072969,
 # deploy/prod@3cdf251: F4a-F4d and the signed /api/public/* and /api/v1/history/* doors).
