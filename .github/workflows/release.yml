@@ -19,6 +19,9 @@ permissions:
   # caller's permissions, so without this the run dies at startup
   # (startup_failure, 0s, no log).
   id-token: write
+  # Since INFRA-352 (gitops 4f59c69) the reusable's notify job requests
+  # actions: read; same rule — without it the run dies at startup.
+  actions: read
 
 concurrency:
   group: release-prod-${{ github.repository }}
