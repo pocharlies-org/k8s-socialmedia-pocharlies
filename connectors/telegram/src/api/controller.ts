@@ -1080,6 +1080,7 @@ export function createRouter(
       } catch (e) {
         if (e instanceof MessageMutationError) mutationErrorResponse(res, e);
         else if (!respondRateLimit(res, e)) {
+          logger.error(`Error reading poll results ${chatId}/${msgId}: ${String(e)}`);
           res
             .status(502)
             .json({ error: 'Failed to read poll results', failureClass: 'connector_error' });
@@ -1117,6 +1118,7 @@ export function createRouter(
       } catch (e) {
         if (e instanceof MessageMutationError) mutationErrorResponse(res, e);
         else if (!respondRateLimit(res, e)) {
+          logger.error(`Error voting poll ${chatId}/${messageId}: ${String(e)}`);
           res
             .status(502)
             .json({ error: 'Failed to vote in the poll', failureClass: 'connector_error' });
@@ -1160,6 +1162,7 @@ export function createRouter(
       } catch (e) {
         if (e instanceof MessageMutationError) mutationErrorResponse(res, e);
         else if (!respondRateLimit(res, e)) {
+          logger.error(`Error sending poll to ${chatId}: ${String(e)}`);
           res
             .status(502)
             .json({ error: 'Failed to send the poll', failureClass: 'connector_error' });
