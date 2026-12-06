@@ -1,0 +1,36 @@
+diff --git a/index.js b/index.js
+index c23aeb14f46b0ef03780a4ef430a78067c949010..56c89c80dd7a7c39b5b37ae61f8e1732dfea4f95 100644
+--- a/index.js
++++ b/index.js
+@@ -36364,6 +36364,11 @@ export const proto = $root.proto = (() => {
+                         m.accounts.push($root.proto.Account.decode(r, r.uint32(), undefined, n + 1));
+                         break;
+                     }
++                case 19: {
++                        // patched: nctSalt (WA Web HistorySync field 19), used to derive cstoken
++                        m.nctSalt = r.bytes();
++                        break;
++                    }
+                 default:
+                     r.skipType(t & 7, n);
+                     break;
+@@ -94044,6 +94049,19 @@ export const proto = $root.proto = (() => {
+                         m.interactiveMessageAction = $root.proto.SyncActionValue.InteractiveMessageAction.decode(r, r.uint32(), undefined, n + 1);
+                         break;
+                     }
++                case 80: {
++                        // patched: nctSaltSyncAction { bytes salt = 1 } (app-state index "nct_salt_sync")
++                        var nl = r.uint32(), ne = r.pos + nl, salt = undefined;
++                        while (r.pos < ne) {
++                            var nt = r.uint32();
++                            if ((nt >>> 3) === 1)
++                                salt = r.bytes();
++                            else
++                                r.skipType(nt & 7, n);
++                        }
++                        m.nctSaltSyncAction = { salt: salt };
++                        break;
++                    }
+                 default:
+                     r.skipType(t & 7, n);
+                     break;

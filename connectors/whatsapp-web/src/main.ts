@@ -16,7 +16,6 @@ import {
   PostgresCredentialStore,
   requireConnectorSecret,
 } from '@mcp-socialmedia/shared';
-import { scrubSignalSessionLogs } from './signal-log-scrub';
 import { getPool } from './db-writer';
 import {
   CredentialWriteBack,
@@ -24,17 +23,6 @@ import {
   credentialSessionKeyFromEnv,
   sessionPathForSub,
 } from './credential-session';
-
-// F0.8: redact libsignal SessionEntry console dumps (privKey/rootKey/chainKey
-// Buffers) BEFORE any Baileys socket can open/close a session. Display-only;
-// see signal-log-scrub.ts for the root cause. A failure to patch is loud but
-// non-fatal: the connector must keep delivering messages regardless.
-if (!scrubSignalSessionLogs()) {
-  console.error(
-    'signal-log-scrub: could not install SessionEntry inspect redaction — ' +
-      'libsignal shape changed; session logs may leak private keys'
-  );
-}
 
 const SESSION_PATH = process.env.SESSION_PATH || join(process.cwd(), 'session-data');
 const ENCRYPTION_KEY =

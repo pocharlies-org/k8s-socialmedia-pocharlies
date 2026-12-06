@@ -54,7 +54,7 @@ la inspeccion. Ninguna prueba de esta revision envia mensajes a WhatsApp.
 
 - La app consulta hasta 500 chats y los ultimos 200 mensajes por conversacion;
   mostrar mas historial requiere paginacion y posiblemente backfill adicional.
-- Baileys instalado: 7.0.0-rc13. Que la biblioteca admita una operacion no implica
+- Baileys instalado: 7.1.0. Que la biblioteca admita una operacion no implica
   que el connector, el MCP o la app ya la expongan correctamente.
 - El endpoint legacy de history del connector fija fromMe=false; la app utiliza
   la consulta SQL con direction, que preserva la direccion real.

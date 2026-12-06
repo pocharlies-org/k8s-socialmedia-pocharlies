@@ -28,7 +28,7 @@ Los clientes de producto (Hermes, Claude, Synapse) consumen el MCP vía AgentGat
   la tabla «Dónde va cada cosa» viven en `dgx-messages/ARCHITECTURE.md` §«Frontera con Synapse» (fuente única; aquí no se copian).
   Un arreglo de las épicas DGX-1982/1983/1984 que mueva una pieza de aquí actualiza esa tabla en el mismo cambio.
 - **Depende de** — Postgres compartido + pgvector, Redis/Valkey, OVH Object Storage (`skirmshop-drive`, legacy `socialmedia-media`), NATS (`whatsapp-mcp-nats.whatsapp-mcp`), LiteLLM, Meta Graph/Cloud
-  API, Baileys parcheado (`patches/@whiskeysockets__baileys@7.0.0-rc13.patch`), Harbor, 1Password/ExternalSecrets.
+  API, Baileys 7.1.0 parcheado (`patches/@whiskeysockets__baileys@7.1.0.patch` + `patches/protococktail@1.1029496320.1.patch`), Harbor, 1Password/ExternalSecrets.
 - **Búsqueda semántica → Hindsight** (banco `personal`, ruta de máquina `/hindsight-personal` de AgentGateway con el principal
   `socialmedia-hindsight` de solo lectura; SC-4304 S8; SC-5827 retiró el Brain y Qdrant). Hacia el otro lado, Hindsight depende de
   `brain-windows` (este repo) para su contenido: publica `brain_window.*` por Synapse y `synapse-adapter-hindsight` lo retiene.

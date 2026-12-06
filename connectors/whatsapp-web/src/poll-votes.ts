@@ -815,7 +815,7 @@ function buildForkPollVoteContent(input: PollVoteBuildInput): WAMessageContent {
   const plaintext = proto.Message.PollVoteMessage.encode({
     selectedOptions: input.optionNames.map(name => new Uint8Array(sha256(Buffer.from(name)))),
   }).finish();
-  const iv = input.iv ?? randomBytes(8);
+  const iv = input.iv ?? randomBytes(12);
   const encPayload = aesEncryptGCM(plaintext, voteKey, iv, aad);
   return {
     pollUpdateMessage: {
