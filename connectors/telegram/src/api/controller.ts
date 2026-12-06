@@ -1080,6 +1080,7 @@ export function createRouter(
       } catch (e) {
         if (e instanceof MessageMutationError) mutationErrorResponse(res, e);
         else if (!respondRateLimit(res, e)) {
+          logger.error(`Error reading poll results ${chatId}/${msgId}: ${String(e)}`);
           res
             .status(502)
             .json({ error: 'Failed to read poll results', failureClass: 'connector_error' });
@@ -1092,10 +1093,11 @@ export function createRouter(
   //   (the complete selection; [] retracts) → {voted, retracted}
   router.post('/poll/vote', requireSending, (req: Request, res: Response): void => {
     void (async () => {
+      // Declared before the try so the catch can name the failing chat/message (DGX-2081).
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const chatId = String(body.chatId ?? '');
+      const messageId = parseTopicId(body.messageId);
       try {
-        const body = (req.body ?? {}) as Record<string, unknown>;
-        const chatId = String(body.chatId ?? '');
-        const messageId = parseTopicId(body.messageId);
         const raw = body.options;
         const options = Array.isArray(raw) ? raw : [];
         if (
@@ -1117,6 +1119,7 @@ export function createRouter(
       } catch (e) {
         if (e instanceof MessageMutationError) mutationErrorResponse(res, e);
         else if (!respondRateLimit(res, e)) {
+          logger.error(`Error voting poll ${chatId}/${messageId}: ${String(e)}`);
           res
             .status(502)
             .json({ error: 'Failed to vote in the poll', failureClass: 'connector_error' });
@@ -1129,9 +1132,10 @@ export function createRouter(
   //   multiple?, topicId?} → {sent, messageId}
   router.post('/poll', requireSending, (req: Request, res: Response): void => {
     void (async () => {
+      // Declared before the try so the catch can name the failing chat (DGX-2081).
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const chatId = String(body.chatId ?? '');
       try {
-        const body = (req.body ?? {}) as Record<string, unknown>;
-        const chatId = String(body.chatId ?? '');
         const question = typeof body.question === 'string' ? body.question.trim() : '';
         const raw = body.options;
         const options = Array.isArray(raw) ? raw.filter(o => typeof o === 'string') : [];
@@ -1160,6 +1164,7 @@ export function createRouter(
       } catch (e) {
         if (e instanceof MessageMutationError) mutationErrorResponse(res, e);
         else if (!respondRateLimit(res, e)) {
+          logger.error(`Error sending poll to ${chatId}: ${String(e)}`);
           res
             .status(502)
             .json({ error: 'Failed to send the poll', failureClass: 'connector_error' });

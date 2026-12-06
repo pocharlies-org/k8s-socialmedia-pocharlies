@@ -1017,7 +1017,22 @@ export class TelegramClientWrapper extends EventEmitter {
     topicId?: number
   ): Promise<string | null> {
     if (!this.connected) throw new Error('Not connected to Telegram');
-    const peer = await this.client.resolvePeer(toMtcutePeer(chatId));
+    // Warm mtcute's input cache the way getMessages does (SC-1500): resolvePeer on a
+    // cold cache throws "not found in local cache" or PEER_ID_INVALID (no access_hash);
+    // getPeer reindexes it from the API and resolvePeer then succeeds. sendPoll had no
+    // such warm-up (DGX-2081): a group not already in the cache failed to send (502).
+    // Unlike getMessages, retry PEER_ID_INVALID too — this is an explicit send to a
+    // known chat, not the ingest loop where a bad peer is correctly skipped.
+    let peer: any;
+    try {
+      peer = await this.client.resolvePeer(toMtcutePeer(chatId));
+    } catch (e) {
+      const s = String(e);
+      if (!s.includes('is not found in local cache') && !s.includes('PEER_ID_INVALID')) throw e;
+      this.logger.warn(`sendPoll: reindexing input cache for peer ${chatId} via API`);
+      await this.client.getPeer(toMtcutePeer(chatId));
+      peer = await this.client.resolvePeer(toMtcutePeer(chatId));
+    }
     const randomLong = () => BigInt.asIntN(64, BigInt('0x' + randomBytes(8).toString('hex')));
     // Raw call: the poll is sent as inputMediaPoll with the bare TL shape
     // (bigint ids, TextWithEntities question/answer), which the generated
