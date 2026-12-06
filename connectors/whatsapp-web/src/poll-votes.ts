@@ -3,10 +3,10 @@
  * adapted to prod) — the pure part: poll definitions, request validation and
  * the vote crypto. No socket, no DB (poll-event-store.ts is the DB side).
  *
- * Baileys 7.0.0-rc13 sends poll CREATION (`sendMessage({ poll })`) but has no
+ * Baileys 7.1.0 sends poll CREATION (`sendMessage({ poll })`) but has no
  * vote helper: `generateWAMessageContent` has no `pollUpdateMessage` branch
- * and the inbound vote decryption in `processMessage` is commented out
- * upstream. It does export every primitive (`decryptPollVote`,
+ * and `processMessage` only surfaces inbound votes as `messages.update`
+ * `pollUpdates`. It does export every primitive (`decryptPollVote`,
  * `aesEncryptGCM`, `hmacSign`, `sha256`, `proto`), so both directions are
  * built here.
  *
@@ -474,12 +474,12 @@ export function int64Ms(value: unknown): number | undefined {
 }
 
 /**
- * WhatsApp poll voting on Baileys 7.0.0-rc13.
+ * WhatsApp poll voting on Baileys 7.1.0.
  *
- * rc13 ships poll CREATION (`sendMessage({ poll })`) but no vote helper:
- * `generateWAMessageContent` has no `pollUpdateMessage` branch, the automatic
- * inbound-vote decryption in `processMessage` is commented out upstream, and
- * there is no `getPollVotes`-style retrieval. What the library does export is
+ * 7.1.0 ships poll CREATION (`sendMessage({ poll })`) but no vote helper:
+ * `generateWAMessageContent` has no `pollUpdateMessage` branch, `processMessage`
+ * only surfaces inbound votes as `messages.update` `pollUpdates`, and there is
+ * no `getPollVotes`-style retrieval. What the library does export is
  * every primitive needed to do it ourselves: `decryptPollVote` (the exact
  * HMAC/AES-GCM scheme WA uses), `aesEncryptGCM`, `hmacSign`, `sha256`,
  * `getKeyAuthor`, `proto`, and `generateWAMessageFromContent`.
