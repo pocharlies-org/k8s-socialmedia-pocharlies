@@ -122,11 +122,15 @@ async def init_schema(pool: asyncpg.Pool):
     logger.info("Database schema initialized")
 
 
-async def recover_stuck_transcriptions(pool: asyncpg.Pool) -> int:
+async def recover_stuck_transcriptions(pool: asyncpg.Pool, account: str) -> int:
+    # Account-scoped: each sync worker only recovers its own account's stuck rows,
+    # so a restart of one account never re-queues the other's in-flight work (DGX-2080).
     async with pool.acquire() as conn:
         result = await conn.execute(
             "UPDATE messages SET metadata = jsonb_set(metadata, '{transcription_status}', '\"pending\"') "
-            "WHERE platform = 'telegram' AND metadata->>'transcription_status' = 'processing'"
+            "WHERE platform = 'telegram' AND account = $1 "
+            "AND metadata->>'transcription_status' = 'processing'",
+            account,
         )
     count = int(result.split()[-1]) if result else 0
     if count > 0:
@@ -381,7 +385,12 @@ async def record_media_result(pool: asyncpg.Pool, message_id: MessageId,
 
 # --- Transcription helpers ---------------------------------------------------
 
-async def get_pending_transcription(pool: asyncpg.Pool) -> dict | None:
+async def get_pending_transcription(pool: asyncpg.Pool, account: str) -> dict | None:
+    # Account-scoped: each sync worker (personal / professional) only drains its own
+    # account's queue. Without this the two workers race on one shared queue and the
+    # professional worker grabs personal rows, whose media the professional connector
+    # cannot resolve ("Peer ... not found in local cache" -> 502), marking them failed
+    # so the personal worker — which selects only status='pending' — never recovers them.
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
             "SELECT m.id, "
@@ -391,10 +400,12 @@ async def get_pending_transcription(pool: asyncpg.Pool) -> dict | None:
             "FROM messages m "
             "LEFT JOIN conversations c ON m.conversation_id = c.id "
             "WHERE m.platform = 'telegram' "
+            "  AND m.account = $1 "
             "  AND (m.metadata->>'needs_transcription')::text = 'true' "
             "  AND m.metadata->>'transcription_status' = 'pending' "
             "  AND COALESCE((m.metadata->>'transcription_attempts')::int, 0) < 3 "
-            "ORDER BY m.wa_timestamp ASC LIMIT 1"
+            "ORDER BY m.wa_timestamp ASC LIMIT 1",
+            account,
         )
     return dict(row) if row else None
 
