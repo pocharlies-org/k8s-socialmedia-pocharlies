@@ -14,14 +14,10 @@ interface Log {
 }
 
 /** The latest WA version or, when Baileys cannot fetch it, the last good one saved on the PVC. */
-export async function resolveWaVersion(
-  sessionPath: string,
-  logger: Log,
-  fetchLatest: typeof fetchLatestBaileysVersion = fetchLatestBaileysVersion
-): Promise<WAVersion> {
+export async function resolveWaVersion(sessionPath: string, logger: Log): Promise<WAVersion> {
   // Beside baileys-auth, not inside it: the credential store uploads that directory.
   const file = join(sessionPath, 'wa-version.json');
-  const { version, isLatest, error } = await fetchLatest();
+  const { version, isLatest, error } = await fetchLatestBaileysVersion();
   if (isLatest) {
     await fsp
       .writeFile(file, JSON.stringify(version))
@@ -52,10 +48,8 @@ const DEFAULT_METRICS_URL =
   'http://vmsingle-vm-victoria-metrics-k8s-stack.monitoring.svc:8428/api/v1/import/prometheus?extra_label=job=whatsapp_connector';
 
 /** Best effort POST to VictoriaMetrics' import; WA_METRICS_URL='' turns it off. */
-export function vmImport(
-  warn: (line: string) => void,
-  url = process.env.WA_METRICS_URL ?? DEFAULT_METRICS_URL
-): (body: string) => Promise<void> {
+export function vmImport(warn: (line: string) => void): (body: string) => Promise<void> {
+  const url = process.env.WA_METRICS_URL ?? DEFAULT_METRICS_URL;
   return async body => {
     if (!url) return;
     try {
