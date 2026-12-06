@@ -1057,6 +1057,118 @@ export function createRouter(
   });
 
   /**
+   * Polls (DGX-2081). The console shows the real recuento and lets the operator
+   * vote and create polls; before this the connector dropped Telegram's poll
+   * counts on ingest and exposed no vote/send path, so messages+ showed every
+   * option at 0. Results are read live (messages.getPollResults) because
+   * Telegram only ships counts with a message when they are viewable.
+   */
+  // CONTRACT: http.telegram-connector.poll-results.v1 — GET /poll/results?chatId=&msgId= →
+  //   {question, options:[{text, voters|null, chosen}], totalVoters|null, multiple, closed}
+  router.get('/poll/results', (req: Request, res: Response): void => {
+    void (async () => {
+      const chatId = String(req.query.chatId ?? '');
+      const msgId = /^[1-9]\d{0,9}$/.test(String(req.query.msgId ?? ''))
+        ? Number(req.query.msgId)
+        : 0;
+      if (!TELEGRAM_PEER_RE.test(chatId) || msgId === 0) {
+        res.status(400).json({ error: 'Invalid chatId or msgId', failureClass: 'invalid_request' });
+        return;
+      }
+      try {
+        res.json(await client.pollResults(chatId, msgId));
+      } catch (e) {
+        if (e instanceof MessageMutationError) mutationErrorResponse(res, e);
+        else if (!respondRateLimit(res, e)) {
+          res
+            .status(502)
+            .json({ error: 'Failed to read poll results', failureClass: 'connector_error' });
+        }
+      }
+    })();
+  });
+
+  // CONTRACT: http.telegram-connector.poll-vote.v1 — body {chatId, messageId, options:[0-based indices]}
+  //   (the complete selection; [] retracts) → {voted, retracted}
+  router.post('/poll/vote', requireSending, (req: Request, res: Response): void => {
+    void (async () => {
+      try {
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const chatId = String(body.chatId ?? '');
+        const messageId = parseTopicId(body.messageId);
+        const raw = body.options;
+        const options = Array.isArray(raw) ? raw : [];
+        if (
+          !TELEGRAM_PEER_RE.test(chatId) ||
+          messageId === null ||
+          !Array.isArray(raw) ||
+          options.some(
+            o => !Number.isInteger(o) || (o as number) < 0 || (o as number) > 2147483647
+          ) ||
+          new Set(options).size !== options.length
+        ) {
+          res.status(400).json({
+            error: 'chatId, messageId and options (unique 0-based indices) are required',
+            failureClass: 'invalid_request',
+          });
+          return;
+        }
+        res.json(await client.votePoll(chatId, messageId, options as number[]));
+      } catch (e) {
+        if (e instanceof MessageMutationError) mutationErrorResponse(res, e);
+        else if (!respondRateLimit(res, e)) {
+          res
+            .status(502)
+            .json({ error: 'Failed to vote in the poll', failureClass: 'connector_error' });
+        }
+      }
+    })();
+  });
+
+  // CONTRACT: http.telegram-connector.poll-send.v1 — body {chatId, question, options:[string],
+  //   multiple?, topicId?} → {sent, messageId}
+  router.post('/poll', requireSending, (req: Request, res: Response): void => {
+    void (async () => {
+      try {
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const chatId = String(body.chatId ?? '');
+        const question = typeof body.question === 'string' ? body.question.trim() : '';
+        const raw = body.options;
+        const options = Array.isArray(raw) ? raw.filter(o => typeof o === 'string') : [];
+        const topicId = parseTopicId(body.topicId) ?? undefined;
+        if (
+          !TELEGRAM_PEER_RE.test(chatId) ||
+          !question ||
+          options.length < 2 ||
+          options.length > 12 ||
+          new Set(options).size !== options.length
+        ) {
+          res.status(400).json({
+            error: 'chatId, question and 2-12 unique options are required',
+            failureClass: 'invalid_request',
+          });
+          return;
+        }
+        const messageId = await client.sendPoll(
+          chatId,
+          question,
+          options,
+          body.multiple === true,
+          topicId
+        );
+        res.json({ sent: true, messageId });
+      } catch (e) {
+        if (e instanceof MessageMutationError) mutationErrorResponse(res, e);
+        else if (!respondRateLimit(res, e)) {
+          res
+            .status(502)
+            .json({ error: 'Failed to send the poll', failureClass: 'connector_error' });
+        }
+      }
+    })();
+  });
+
+  /**
    * POST /messages/edit - Edit one of our own text messages.
    * NOTE: Must be registered BEFORE the POST /messages/:chatId route.
    *

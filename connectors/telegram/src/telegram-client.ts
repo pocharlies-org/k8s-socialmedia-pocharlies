@@ -26,6 +26,7 @@ import {
   capDialogs,
 } from './bounded-storage';
 import { EventEmitter } from 'events';
+import { randomBytes } from 'crypto';
 import pino from 'pino';
 import { notifyDashboard as dashboardNotify } from './dashboard-notifier';
 import { isSessionInvalidatedError } from './credential-session';
@@ -241,8 +242,22 @@ export interface TelegramMessage {
    * showed the generic "Mensaje"). `multiple` is Telegram's multiple-answer
    * flag; the unified row maps it to `metadata.poll.selectableCount`
    * (0 = any number, 1 = single) the way the WhatsApp connector does.
+   *
+   * DGX-2081: the snapshot Telegram sent with the message (counts, totals, our
+   * own choices) is kept too — before this the counts were dropped on ingest
+   * and messages+ showed every option at 0. `results`/`totalVoters` are absent
+   * when Telegram hides them (anonymous poll not yet voted); `pollId` is the
+   * poll hash `messages.getPollResults` needs for a live re-read.
    */
-  poll?: { question: string; options: string[]; multiple: boolean };
+  poll?: {
+    question: string;
+    options: string[];
+    multiple: boolean;
+    pollId?: string;
+    totalVoters?: number;
+    results?: { option: string; voters: number; chosen: boolean }[];
+    closed?: boolean;
+  };
 }
 
 export interface InlineKeyboardButton {
@@ -465,6 +480,34 @@ export class TelegramClientWrapper extends EventEmitter {
     });
     this.logger.info('Update (edit_message → reactions snapshot) handler registered');
 
+    // Poll votes/changes (DGX-2081): Telegram dispatches updateMessagePoll when
+    // somebody votes (public polls always; anonymous ones once results become
+    // viewable). Forward it so the console re-reads the poll live instead of
+    // showing a stale recuento until the chat is re-opened.
+    this.client.onUpdate.add(async (upd: any) => {
+      if (upd?.name !== 'poll') return;
+      const raw = upd.data?.raw;
+      const peerId = raw?.peerId;
+      const bare =
+        peerId?._ === 'peerChannel'
+          ? String(peerId.channelId)
+          : peerId?._ === 'peerChat'
+            ? String(peerId.chatId)
+            : peerId?._ === 'peerUser'
+              ? String(peerId.userId)
+              : null;
+      if (!bare || !raw?.messageId) return;
+      try {
+        await dashboardNotify('/_connector/poll-update', {
+          conversation_id: `tg_${bare}`,
+          wa_message_id: `tg_${bare}_${raw.messageId}`,
+        });
+      } catch (e) {
+        this.logger.warn(`poll update forward failed: ${(e as Error).message}`);
+      }
+    });
+    this.logger.info('Update (poll → poll-update) handler registered');
+
     // Text edits (a contact's, our phone's) → 'messageEdited' → NATS
     // telegram.MessageEdited → telegram-sync records them on the row. Only
     // text messages with an edit date: reaction changes also arrive as edits
@@ -594,14 +637,33 @@ export class TelegramClientWrapper extends EventEmitter {
             // question and its options are lost and the row ingests empty.
             messageType = 'POLL';
             const p = media as unknown as {
+              id?: { toString(): string };
               question: string;
-              answers: ReadonlyArray<{ text: string }>;
+              answers: ReadonlyArray<{ text: string; voters: number; chosen: boolean }>;
               isMultiple: boolean;
+              isClosed: boolean;
+              results?: unknown;
+              voters?: number;
             };
             poll = {
               question: p.question || '',
-              options: (p.answers || []).map((a) => a.text).filter((t) => typeof t === 'string'),
+              options: (p.answers || []).map(a => a.text).filter(t => typeof t === 'string'),
               multiple: !!p.isMultiple,
+              pollId: p.id ? String(p.id) : undefined,
+              closed: !!p.isClosed,
+              // Telegram only ships counts when they are viewable (public poll, or
+              // an anonymous one once voted/closed); keep them when present so the
+              // console shows the real recuento instead of zeros (DGX-2081).
+              ...(p.results
+                ? {
+                    totalVoters: p.voters ?? 0,
+                    results: (p.answers || []).map(a => ({
+                      option: a.text,
+                      voters: a.voters || 0,
+                      chosen: !!a.chosen,
+                    })),
+                  }
+                : {}),
             };
             break;
           }
@@ -832,6 +894,159 @@ export class TelegramClientWrapper extends EventEmitter {
       if (!parsed) throw new Error('Failed to parse existing Telegram message');
       return parsed;
     }, mediaDeadlineMs());
+  }
+
+  /**
+   * Live results of a poll (DGX-2081). Telegram only ships counts with the
+   * message when they are viewable, so this re-reads them with
+   * `messages.getPollResults` (the call the official client makes to refresh a
+   * poll) and falls back to the snapshot the message itself carries. `voters`
+   * is null when neither source has counts (anonymous poll not yet voted).
+   */
+  async pollResults(
+    chatId: string,
+    messageId: number
+  ): Promise<{
+    question: string;
+    options: { text: string; voters: number | null; chosen: boolean }[];
+    totalVoters: number | null;
+    multiple: boolean;
+    closed: boolean;
+  }> {
+    if (!this.connected) throw new Error('Not connected to Telegram');
+    const peer = await this.client.resolvePeer(toMtcutePeer(chatId));
+    const message = await this.actionMessage(this.client, toMtcutePeer(chatId), messageId);
+    const poll =
+      (message.media as { type?: string } | undefined)?.type === 'poll'
+        ? (message.media as unknown as {
+            id?: { toString(): string };
+            question: string;
+            answers: ReadonlyArray<{
+              text: string;
+              data: Uint8Array;
+              voters: number;
+              chosen: boolean;
+            }>;
+            isMultiple: boolean;
+            isClosed: boolean;
+            results?: unknown;
+            voters?: number;
+          })
+        : null;
+    if (!poll) throw new MessageMutationError('Message is not a poll', 422, 'not_a_poll');
+    let live: Map<string, { voters?: number; chosen: boolean }> | null = null;
+    let totalVoters: number | null = poll.results ? (poll.voters ?? 0) : null;
+    try {
+      const res = (await this.client.call({
+        _: 'messages.getPollResults',
+        peer,
+        msgId: messageId,
+        pollHash: (poll.id as unknown as Long) ?? 0,
+      })) as unknown as {
+        results?: { option: Uint8Array; voters?: number; flags: number }[];
+        totalVoters?: number;
+      }[];
+      const results = (Array.isArray(res) ? res[0] : res)?.results;
+      if (results) {
+        live = new Map(
+          results.map(r => [
+            Buffer.from(r.option).toString('base64'),
+            { voters: r.voters, chosen: !!(r.flags & 1) },
+          ])
+        );
+        if (res[0]?.totalVoters !== undefined) totalVoters = res[0].totalVoters;
+      }
+    } catch (e) {
+      // A poll Telegram refuses to re-read (closed, old) still has its snapshot.
+      this.logger.warn(
+        `getPollResults failed for ${chatId}/${messageId}: ${String(e).slice(0, 200)}`
+      );
+    }
+    const options = (poll.answers || []).map(a => {
+      const hit = live?.get(Buffer.from(a.data).toString('base64'));
+      return {
+        text: a.text,
+        voters: hit?.voters ?? (poll.results ? a.voters || 0 : null),
+        chosen: hit?.chosen ?? !!a.chosen,
+      };
+    });
+    return {
+      question: poll.question,
+      options,
+      totalVoters,
+      multiple: !!poll.isMultiple,
+      closed: !!poll.isClosed,
+    };
+  }
+
+  /**
+   * Vote in a poll (DGX-2081). `options` are the 0-based indices of the chosen
+   * answers (the complete selection; [] retracts the vote). Sends the real
+   * `messages.votePoll`; it returns no counts, the caller re-reads the new
+   * recuento with `pollResults`.
+   */
+  async votePoll(
+    chatId: string,
+    messageId: number,
+    options: number[]
+  ): Promise<{ voted: boolean; retracted: boolean }> {
+    if (!this.connected) throw new Error('Not connected to Telegram');
+    const peer = await this.client.resolvePeer(toMtcutePeer(chatId));
+    await this.actionMessage(this.client, toMtcutePeer(chatId), messageId);
+    // Raw call: messages.votePoll is added to mtcute by patches/@mtcute__core@0.29.7.patch,
+    // so it is not in the generated RpcMethod union yet — hence the cast.
+    await this.client.call({
+      _: 'messages.votePoll',
+      peer,
+      msgId: messageId,
+      options,
+    } as any);
+    return { voted: true, retracted: options.length === 0 };
+  }
+
+  /**
+   * Send a poll (DGX-2081). Options are sent in order with option bytes equal to
+   * their index, which is what `votePoll`/`pollResults` map back to the option
+   * text. `multiple` = Telegram's multiple-answer flag.
+   */
+  async sendPoll(
+    chatId: string,
+    question: string,
+    options: string[],
+    multiple: boolean,
+    topicId?: number
+  ): Promise<string | null> {
+    if (!this.connected) throw new Error('Not connected to Telegram');
+    const peer = await this.client.resolvePeer(toMtcutePeer(chatId));
+    const randomLong = () => BigInt.asIntN(64, BigInt('0x' + randomBytes(8).toString('hex')));
+    // Raw call: the poll is sent as inputMediaPoll with the bare TL shape
+    // (bigint ids, TextWithEntities question/answer), which the generated
+    // Long types would reject — hence the cast.
+    const text = (s: string) => ({ _: 'textWithEntities', text: s, entities: [] });
+    const sent = await this.client.call({
+      _: 'messages.sendMedia',
+      peer,
+      ...(topicId ? { replyTo: { _: 'inputReplyToMessage', replyToMsgId: topicId } } : {}),
+      media: {
+        _: 'inputMediaPoll',
+        poll: {
+          _: 'poll',
+          id: randomLong(),
+          hash: randomLong(),
+          question: text(question),
+          answers: options.map((t, i) => ({
+            _: 'pollAnswer',
+            text: text(t),
+            option: Uint8Array.from([i]),
+          })),
+          ...(multiple ? { multipleChoice: true } : {}),
+        },
+      },
+      message: '',
+      randomId: randomLong(),
+    } as any);
+    const id = (sent as { messages?: { id?: number }[] })?.messages?.[0]?.id;
+    return id ? String(id) : null;
   }
 
   private async actionMessage(
@@ -1338,9 +1553,13 @@ export class TelegramClientWrapper extends EventEmitter {
     forwardCount: number = 0
   ): Promise<any> {
     if (!this.connected) throw new Error('Not connected');
-    const missing = await this.client.addChatMembers(toMtcutePeer(chatId), members.map(toMtcutePeer), {
-      forwardCount,
-    });
+    const missing = await this.client.addChatMembers(
+      toMtcutePeer(chatId),
+      members.map(toMtcutePeer),
+      {
+        forwardCount,
+      }
+    );
     return { chatId, membersRequested: members.length, missing };
   }
 

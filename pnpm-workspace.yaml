@@ -97,6 +97,7 @@ allowBuilds:
 #   is decoded into creds.nctSalt and, with no tctoken, the message carries
 #   <cstoken> = HMAC-SHA256(salt, recipientLid), like WA Web and whatsmeow.
 patchedDependencies:
+  '@mtcute/core@0.29.7': patches/@mtcute__core@0.29.7.patch
   '@whiskeysockets/baileys@7.0.0-rc13': patches/@whiskeysockets__baileys@7.0.0-rc13.patch
 
 # Service Docker builds include only their own workspace packages, so the

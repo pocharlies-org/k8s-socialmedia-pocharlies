@@ -856,6 +856,53 @@ contracts:
       reacted?" tooltip). 200 {total, reactors: [{emoji, userId, displayName, mine}]}; 400 bad msgId. Registered
       with the sending gate (the route predates the registry). The path, the body fields and the 200 shape
       are contract: changing any is breaking — a new `.v2` entry beside this one.'
+  - id: http.telegram-connector.poll-results.v1
+    kind: http-route
+    value: /poll/results
+    role: provider
+    files:
+      - connectors/telegram/src/api/controller.ts
+    status: active
+    note:
+      'HMAC-signed route of the house Telegram connectors (telegram-connector, telegram-connector-professional).
+      GET /api/v1/poll/results?chatId=&msgId= (read, ungated), consumed by dgx-messages (GET /api/messages/{id}/poll
+      for telegram rows). Re-reads the live recuento with messages.getPollResults and falls back to the snapshot
+      the message carries; 200 {question, options: [{text, voters|null, chosen}], totalVoters|null, multiple,
+      closed} — voters/totalVoters null when no source has counts (anonymous poll not yet voted); 400 bad chatId/msgId,
+      422 not_a_poll, 502 connector_error. The path, the query and the 200 shape are contract: changing any is
+      breaking — a new `.v2` entry beside this one. (DGX-2081.)'
+  - id: http.telegram-connector.poll-vote.v1
+    kind: http-route
+    value: /poll/vote
+    role: provider
+    files:
+      - connectors/telegram/src/api/controller.ts
+    status: active
+    note:
+      'HMAC-signed route of the house Telegram connectors (telegram-connector, telegram-connector-professional).
+      POST /api/v1/poll/vote (cast or retract our vote), consumed by dgx-messages (POST /api/messages/{id}/poll/vote
+      for telegram rows). Body {chatId, messageId, options: [0-based indices] (the complete selection; [] retracts)};
+      200 {voted, retracted}; 400 bad chatId/messageId or non-unique/negative indices; 403 disabled_sending
+      {error, failureClass} before Telegram is touched (the gate of http.telegram-connector.messages-edit.v1);
+      502 connector_error. Sends the real messages.votePoll (added to mtcute by patches/@mtcute__core@0.29.7.patch).
+      The path, the body fields and the 200 shape are contract: changing any is breaking — a new `.v2` entry
+      beside this one. (DGX-2081.)'
+  - id: http.telegram-connector.poll-send.v1
+    kind: http-route
+    value: /poll
+    role: provider
+    files:
+      - connectors/telegram/src/api/controller.ts
+    status: active
+    note:
+      'HMAC-signed route of the house Telegram connectors (telegram-connector, telegram-connector-professional).
+      POST /api/v1/poll (create a poll), consumed by dgx-messages (POST /api/messages/conversations/{id}/poll for
+      telegram rows). Body {chatId, question, options: [string] (2-12 unique), multiple?, topicId?}; 200 {sent,
+      messageId}; 400 bad chatId/question or option list; 403 disabled_sending {error, failureClass} before Telegram
+      is touched (the gate of http.telegram-connector.messages-edit.v1); 502 connector_error. Sends inputMediaPoll
+      with each answer''s option bytes equal to its index, which poll-results/poll-vote map back to the option
+      text. The path, the body fields and the 200 shape are contract: changing any is breaking — a new `.v2`
+      entry beside this one. (DGX-2081.)'
   - id: http.telegram-connector.messages-media-send.v1
     kind: http-route
     value: /messages/media/send
