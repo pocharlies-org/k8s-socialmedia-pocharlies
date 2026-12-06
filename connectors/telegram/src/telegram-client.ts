@@ -489,10 +489,13 @@ export class TelegramClientWrapper extends EventEmitter {
       const raw = upd.data?.raw;
       const peerId = raw?.peerId;
       const bare =
-        peerId?._ === 'peerChannel' ? String(peerId.channelId)
-        : peerId?._ === 'peerChat' ? String(peerId.chatId)
-        : peerId?._ === 'peerUser' ? String(peerId.userId)
-        : null;
+        peerId?._ === 'peerChannel'
+          ? String(peerId.channelId)
+          : peerId?._ === 'peerChat'
+            ? String(peerId.chatId)
+            : peerId?._ === 'peerUser'
+              ? String(peerId.userId)
+              : null;
       if (!bare || !raw?.messageId) return;
       try {
         await dashboardNotify('/_connector/poll-update', {
@@ -644,7 +647,7 @@ export class TelegramClientWrapper extends EventEmitter {
             };
             poll = {
               question: p.question || '',
-              options: (p.answers || []).map((a) => a.text).filter((t) => typeof t === 'string'),
+              options: (p.answers || []).map(a => a.text).filter(t => typeof t === 'string'),
               multiple: !!p.isMultiple,
               pollId: p.id ? String(p.id) : undefined,
               closed: !!p.isClosed,
@@ -654,7 +657,7 @@ export class TelegramClientWrapper extends EventEmitter {
               ...(p.results
                 ? {
                     totalVoters: p.voters ?? 0,
-                    results: (p.answers || []).map((a) => ({
+                    results: (p.answers || []).map(a => ({
                       option: a.text,
                       voters: a.voters || 0,
                       chosen: !!a.chosen,
@@ -913,17 +916,23 @@ export class TelegramClientWrapper extends EventEmitter {
     if (!this.connected) throw new Error('Not connected to Telegram');
     const peer = await this.client.resolvePeer(toMtcutePeer(chatId));
     const message = await this.actionMessage(this.client, toMtcutePeer(chatId), messageId);
-    const poll = (message.media as { type?: string } | undefined)?.type === 'poll'
-      ? (message.media as unknown as {
-          id?: { toString(): string };
-          question: string;
-          answers: ReadonlyArray<{ text: string; data: Uint8Array; voters: number; chosen: boolean }>;
-          isMultiple: boolean;
-          isClosed: boolean;
-          results?: unknown;
-          voters?: number;
-        })
-      : null;
+    const poll =
+      (message.media as { type?: string } | undefined)?.type === 'poll'
+        ? (message.media as unknown as {
+            id?: { toString(): string };
+            question: string;
+            answers: ReadonlyArray<{
+              text: string;
+              data: Uint8Array;
+              voters: number;
+              chosen: boolean;
+            }>;
+            isMultiple: boolean;
+            isClosed: boolean;
+            results?: unknown;
+            voters?: number;
+          })
+        : null;
     if (!poll) throw new MessageMutationError('Message is not a poll', 422, 'not_a_poll');
     let live: Map<string, { voters?: number; chosen: boolean }> | null = null;
     let totalVoters: number | null = poll.results ? (poll.voters ?? 0) : null;
@@ -933,11 +942,14 @@ export class TelegramClientWrapper extends EventEmitter {
         peer,
         msgId: messageId,
         pollHash: (poll.id as unknown as Long) ?? 0,
-      })) as unknown as { results?: { option: Uint8Array; voters?: number; flags: number }[]; totalVoters?: number }[];
+      })) as unknown as {
+        results?: { option: Uint8Array; voters?: number; flags: number }[];
+        totalVoters?: number;
+      }[];
       const results = (Array.isArray(res) ? res[0] : res)?.results;
       if (results) {
         live = new Map(
-          results.map((r) => [
+          results.map(r => [
             Buffer.from(r.option).toString('base64'),
             { voters: r.voters, chosen: !!(r.flags & 1) },
           ])
@@ -946,9 +958,11 @@ export class TelegramClientWrapper extends EventEmitter {
       }
     } catch (e) {
       // A poll Telegram refuses to re-read (closed, old) still has its snapshot.
-      this.logger.warn(`getPollResults failed for ${chatId}/${messageId}: ${String(e).slice(0, 200)}`);
+      this.logger.warn(
+        `getPollResults failed for ${chatId}/${messageId}: ${String(e).slice(0, 200)}`
+      );
     }
-    const options = (poll.answers || []).map((a) => {
+    const options = (poll.answers || []).map(a => {
       const hit = live?.get(Buffer.from(a.data).toString('base64'));
       return {
         text: a.text,
@@ -956,7 +970,13 @@ export class TelegramClientWrapper extends EventEmitter {
         chosen: hit?.chosen ?? !!a.chosen,
       };
     });
-    return { question: poll.question, options, totalVoters, multiple: !!poll.isMultiple, closed: !!poll.isClosed };
+    return {
+      question: poll.question,
+      options,
+      totalVoters,
+      multiple: !!poll.isMultiple,
+      closed: !!poll.isClosed,
+    };
   }
 
   /**
@@ -1533,9 +1553,13 @@ export class TelegramClientWrapper extends EventEmitter {
     forwardCount: number = 0
   ): Promise<any> {
     if (!this.connected) throw new Error('Not connected');
-    const missing = await this.client.addChatMembers(toMtcutePeer(chatId), members.map(toMtcutePeer), {
-      forwardCount,
-    });
+    const missing = await this.client.addChatMembers(
+      toMtcutePeer(chatId),
+      members.map(toMtcutePeer),
+      {
+        forwardCount,
+      }
+    );
     return { chatId, membersRequested: members.length, missing };
   }
 

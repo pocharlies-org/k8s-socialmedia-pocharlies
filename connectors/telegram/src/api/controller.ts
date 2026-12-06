@@ -1080,7 +1080,9 @@ export function createRouter(
       } catch (e) {
         if (e instanceof MessageMutationError) mutationErrorResponse(res, e);
         else if (!respondRateLimit(res, e)) {
-          res.status(502).json({ error: 'Failed to read poll results', failureClass: 'connector_error' });
+          res
+            .status(502)
+            .json({ error: 'Failed to read poll results', failureClass: 'connector_error' });
         }
       }
     })();
@@ -1100,7 +1102,9 @@ export function createRouter(
           !TELEGRAM_PEER_RE.test(chatId) ||
           messageId === null ||
           !Array.isArray(raw) ||
-          options.some((o) => !Number.isInteger(o) || (o as number) < 0 || (o as number) > 2147483647) ||
+          options.some(
+            o => !Number.isInteger(o) || (o as number) < 0 || (o as number) > 2147483647
+          ) ||
           new Set(options).size !== options.length
         ) {
           res.status(400).json({
@@ -1113,7 +1117,9 @@ export function createRouter(
       } catch (e) {
         if (e instanceof MessageMutationError) mutationErrorResponse(res, e);
         else if (!respondRateLimit(res, e)) {
-          res.status(502).json({ error: 'Failed to vote in the poll', failureClass: 'connector_error' });
+          res
+            .status(502)
+            .json({ error: 'Failed to vote in the poll', failureClass: 'connector_error' });
         }
       }
     })();
@@ -1128,7 +1134,7 @@ export function createRouter(
         const chatId = String(body.chatId ?? '');
         const question = typeof body.question === 'string' ? body.question.trim() : '';
         const raw = body.options;
-        const options = Array.isArray(raw) ? raw.filter((o) => typeof o === 'string') : [];
+        const options = Array.isArray(raw) ? raw.filter(o => typeof o === 'string') : [];
         const topicId = parseTopicId(body.topicId) ?? undefined;
         if (
           !TELEGRAM_PEER_RE.test(chatId) ||
@@ -1146,7 +1152,7 @@ export function createRouter(
         const messageId = await client.sendPoll(
           chatId,
           question,
-          options as string[],
+          options,
           body.multiple === true,
           topicId
         );
@@ -1154,7 +1160,9 @@ export function createRouter(
       } catch (e) {
         if (e instanceof MessageMutationError) mutationErrorResponse(res, e);
         else if (!respondRateLimit(res, e)) {
-          res.status(502).json({ error: 'Failed to send the poll', failureClass: 'connector_error' });
+          res
+            .status(502)
+            .json({ error: 'Failed to send the poll', failureClass: 'connector_error' });
         }
       }
     })();

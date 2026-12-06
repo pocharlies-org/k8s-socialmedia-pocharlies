@@ -80,10 +80,10 @@ async function serve(fake = new FakeMtcute()) {
   const app = express();
   app.use(express.json());
   app.use('/api/v1', createRouter(wrapper, SECRET, { publishMessageEdited: () => true }));
-  const server: Server = await new Promise((resolve) => {
+  const server: Server = await new Promise(resolve => {
     const s = app.listen(0, () => resolve(s));
   });
-  open.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  open.push(() => new Promise<void>(resolve => server.close(() => resolve())));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`;
   return { base, fake };
 }
@@ -109,7 +109,9 @@ async function call(res: Response): Promise<{ status: number; body: any; text: s
 
 test('GET /poll/results returns the live recuento merged by option bytes', async () => {
   const { base } = await serve();
-  const r = await call(await fetch(`${base}/poll/results?chatId=${CHAT}&msgId=42`, signed({}, 'GET')));
+  const r = await call(
+    await fetch(`${base}/poll/results?chatId=${CHAT}&msgId=42`, signed({}, 'GET'))
+  );
   assert.equal(r.status, 200, r.text);
   assert.equal(r.body.question, '¿Fiesta?');
   assert.deepEqual(r.body.options, [
@@ -133,9 +135,14 @@ test('GET /poll/results falls back to the snapshot when getPollResults fails', a
     ],
   });
   const { base } = await serve(fake);
-  const r = await call(await fetch(`${base}/poll/results?chatId=${CHAT}&msgId=42`, signed({}, 'GET')));
+  const r = await call(
+    await fetch(`${base}/poll/results?chatId=${CHAT}&msgId=42`, signed({}, 'GET'))
+  );
   assert.equal(r.status, 200, r.text);
-  assert.deepEqual(r.body.options.map((o: { voters: number }) => o.voters), [2, 0]);
+  assert.deepEqual(
+    r.body.options.map((o: { voters: number }) => o.voters),
+    [2, 0]
+  );
   assert.equal(r.body.totalVoters, 2);
 });
 
@@ -143,9 +150,14 @@ test('GET /poll/results reports null counts when neither live nor snapshot has t
   const fake = new FakeMtcute();
   fake.getPollResultsError = new Error('POLL_RESULTS_INVALID');
   const { base } = await serve(fake);
-  const r = await call(await fetch(`${base}/poll/results?chatId=${CHAT}&msgId=42`, signed({}, 'GET')));
+  const r = await call(
+    await fetch(`${base}/poll/results?chatId=${CHAT}&msgId=42`, signed({}, 'GET'))
+  );
   assert.equal(r.status, 200, r.text);
-  assert.deepEqual(r.body.options.map((o: { voters: number | null }) => o.voters), [null, null]);
+  assert.deepEqual(
+    r.body.options.map((o: { voters: number | null }) => o.voters),
+    [null, null]
+  );
   assert.equal(r.body.totalVoters, null);
 });
 
@@ -163,25 +175,31 @@ test('GET /poll/results on a non-poll message is a 422 not_a_poll', async () => 
   const fake = new FakeMtcute();
   fake.media = { type: 'text' };
   const { base } = await serve(fake);
-  const r = await call(await fetch(`${base}/poll/results?chatId=${CHAT}&msgId=42`, signed({}, 'GET')));
+  const r = await call(
+    await fetch(`${base}/poll/results?chatId=${CHAT}&msgId=42`, signed({}, 'GET'))
+  );
   assert.equal(r.status, 422);
   assert.equal(r.body.failureClass, 'not_a_poll');
 });
 
 test('POST /poll/vote sends the chosen indices and reports a retraction for []', async () => {
   const { base, fake } = await serve();
-  const ok = await call(await fetch(`${base}/poll/vote`, signed({ chatId: CHAT, messageId: 42, options: [1] })));
+  const ok = await call(
+    await fetch(`${base}/poll/vote`, signed({ chatId: CHAT, messageId: 42, options: [1] }))
+  );
   assert.equal(ok.status, 200, ok.text);
   assert.deepEqual(ok.body, { voted: true, retracted: false });
-  const vote = fake.calls.find((c) => c._ === 'messages.votePoll');
+  const vote = fake.calls.find(c => c._ === 'messages.votePoll');
   assert.ok(vote);
   assert.deepEqual(vote!.options, [1]);
 
   fake.calls.length = 0;
-  const back = await call(await fetch(`${base}/poll/vote`, signed({ chatId: CHAT, messageId: 42, options: [] })));
+  const back = await call(
+    await fetch(`${base}/poll/vote`, signed({ chatId: CHAT, messageId: 42, options: [] }))
+  );
   assert.equal(back.status, 200);
   assert.equal(back.body.retracted, true);
-  assert.deepEqual(fake.calls.find((c) => c._ === 'messages.votePoll')!.options, []);
+  assert.deepEqual(fake.calls.find(c => c._ === 'messages.votePoll')!.options, []);
 });
 
 test('POST /poll/vote rejects malformed selections before any Telegram call', async () => {
@@ -204,17 +222,23 @@ test('POST /poll/vote rejects malformed selections before any Telegram call', as
 test('POST /poll sends an inputMediaPoll with option bytes equal to the index', async () => {
   const { base, fake } = await serve();
   const r = await call(
-    await fetch(`${base}/poll`, signed({ chatId: CHAT, question: ' ¿Fiesta? ', options: ['Sí', 'No'], multiple: true }))
+    await fetch(
+      `${base}/poll`,
+      signed({ chatId: CHAT, question: ' ¿Fiesta? ', options: ['Sí', 'No'], multiple: true })
+    )
   );
   assert.equal(r.status, 200, r.text);
   assert.deepEqual(r.body, { sent: true, messageId: '999' });
-  const send = fake.calls.find((c) => c._ === 'messages.sendMedia')!;
+  const send = fake.calls.find(c => c._ === 'messages.sendMedia')!;
   assert.equal((send.media as { _: string })._, 'inputMediaPoll');
   const poll = (send.media as { poll: Record<string, any> }).poll;
   assert.equal(poll.question.text, '¿Fiesta?');
   assert.equal(poll.multipleChoice, true);
   assert.deepEqual(
-    poll.answers.map((a: { text: { text: string }; option: Uint8Array }) => [a.text.text, [...a.option]]),
+    poll.answers.map((a: { text: { text: string }; option: Uint8Array }) => [
+      a.text.text,
+      [...a.option],
+    ]),
     [
       ['Sí', [0]],
       ['No', [1]],
@@ -241,10 +265,14 @@ test('POST /poll rejects a bad question or option list before any Telegram call'
 test('a disabled sending gate refuses vote and create with 403', async () => {
   process.env.EMERGENCY_DISABLE_SENDING = 'true';
   const { base, fake } = await serve();
-  const vote = await call(await fetch(`${base}/poll/vote`, signed({ chatId: CHAT, messageId: 42, options: [0] })));
+  const vote = await call(
+    await fetch(`${base}/poll/vote`, signed({ chatId: CHAT, messageId: 42, options: [0] }))
+  );
   assert.equal(vote.status, 403);
   assert.equal(vote.body.failureClass, 'disabled_sending');
-  const send = await call(await fetch(`${base}/poll`, signed({ chatId: CHAT, question: 'q', options: ['a', 'b'] })));
+  const send = await call(
+    await fetch(`${base}/poll`, signed({ chatId: CHAT, question: 'q', options: ['a', 'b'] }))
+  );
   assert.equal(send.status, 403);
   assert.equal(fake.calls.length, 0);
 });
