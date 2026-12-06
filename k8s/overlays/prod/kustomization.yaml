@@ -82,9 +82,14 @@ images:
   # STT_TURBO_URL — el audio se transcribe en stt-turbo (whisper large-v3-turbo) y no con el `small` local.
   # DGX-2023 02-12: v1.3.211 -> v1.3.230 (run 46869017317, deploy/prod@7364c53): transcribe por LiteLLM con
   # el alias `stt` y su key (STT_LITELLM_KEY), no contra la URL de stt-turbo.
+  # DGX-2080 06-12: v1.3.230 -> v1.3.241 (Release Production run 47647681013, deploy/prod@54ab844 = #619):
+  # cada worker (personal/professional) drena solo la cola de transcripción de su cuenta; el professional ya
+  # no coge audio personal (502 "Peer not found") ni lo marca failed. Mueve telegram-sync y
+  # telegram-sync-professional (mismo nombre de imagen); este bloque es el pinner efectivo, la línea de
+  # telegram-sync en patch-image.yaml va al mismo pin. Digest comprobado en Harbor (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync
-    newTag: v1.3.230
-    digest: sha256:65448d1c76d8f0bef6d31b78dfc32a486994438376a5797a0761784197f0cc5b
+    newTag: v1.3.241
+    digest: sha256:8b2612d9416d5a3ffd6adaefa5e67550c3c8725869a961643736ec6e9632b67a
   # SC-1214 C4 re-pin: v1.3.55 (run 36075936408, deploy/prod@7d6c030 — after
   # ee71b15, the SC-1143/P1 merge) carries the IG pairing flow + credential
   # resolution (resolveCredential) + the oauth callback route, still dark:
