@@ -39,7 +39,6 @@ import { SendAlreadyClaimedError } from './send-idempotency';
 import {
   default as makeWASocket,
   useMultiFileAuthState,
-  fetchLatestBaileysVersion,
   DisconnectReason,
   downloadMediaMessage,
   WASocket,
@@ -464,6 +463,7 @@ import { notifyDashboard as dashboardNotify } from '@mcp-socialmedia/shared';
 import { readArchiveSnapshot, readCurrentArchiveSnapshot } from './archive-snapshot';
 import { enrichArchiveGroupNames } from './archive-group-names';
 import { streamLivenessOk } from './liveness';
+import { ConnectionFailureMetric, resolveWaVersion, vmImport } from './wa-version-guard';
 
 // WhatsApp Web message status enum → human/dashboard strings.
 // proto.WebMessageInfo.Status: ERROR=0, PENDING=1, SERVER_ACK=2, DELIVERY_ACK=3, READ=4, PLAYED=5
@@ -1676,6 +1676,7 @@ export class BaileysClient extends EventEmitter {
   private credsSavedHook: (() => void) | null = null;
   private sessionInvalidatedHook: (() => Promise<void> | void) | null = null;
   private logger: pino.Logger;
+  private readonly connectionFailures: ConnectionFailureMetric;
 
   // State exposed via getStatus()/getCachedState()/isConnected()
   private ready = false;
@@ -1836,6 +1837,7 @@ export class BaileysClient extends EventEmitter {
         options: { colorize: true },
       },
     });
+    this.connectionFailures = new ConnectionFailureMetric(vmImport(line => this.logger.warn(line)));
     this.retryMessageCache = new TtlCache(this.retryMessageCacheTtlMs, this.retryMessageCacheMax);
     this.msgRetryCounterCache = new TtlCache(60 * 60 * 1000, 10000);
     this.userDevicesCache = new TtlCache(5 * 60 * 1000, 10000);
@@ -1885,11 +1887,7 @@ export class BaileysClient extends EventEmitter {
       const authDir = this.authDir();
       await fsp.mkdir(authDir, { recursive: true });
       const { state, saveCreds } = await useMultiFileAuthState(authDir);
-      const { version, isLatest } = await fetchLatestBaileysVersion().catch(() => ({
-        version: [2, 3000, 1015901307] as [number, number, number],
-        isLatest: false,
-      }));
-      this.logger.info(`Baileys WA version=${version.join('.')} latest=${isLatest}`);
+      const version = await resolveWaVersion(this.sessionPath, this.logger);
       const baileysLogger = pino({ level: 'warn' }) as any;
       // Baileys parks an app-state collection on a missing sync key and waits for the phone
       // to push the key — it never asks for it. Ask once per socket (app-state-key-request.ts);
@@ -2080,6 +2078,8 @@ export class BaileysClient extends EventEmitter {
         this.lastState = `CLOSED:${statusCode || 'unknown'}`;
         this.logger.warn(`WhatsApp socket closed: ${reason}`);
         this.emit('disconnected');
+        // SKIRM-815: a rejected WA version closes with exactly this; alert WhatsAppConnectionFailure.
+        if (this.ingest && reason === 'Connection Failure') void this.connectionFailures.failed();
 
         if (this.intentionalDisconnect) {
           return;
@@ -2692,6 +2692,7 @@ export class BaileysClient extends EventEmitter {
     this.connectedAt = this.connectedAt || new Date();
     this.initializeStartedAt = null;
     this.reconnectAttempts = 0;
+    void this.connectionFailures.connected();
     if (!wasReady) {
       this.logger.info(`WhatsApp marked connected via ${source}`);
       this.emit('connected');
