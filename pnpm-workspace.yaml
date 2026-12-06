@@ -42,12 +42,6 @@ overrides:
   # GHSA-wq5f-xc86-pv6w (librsvg) is fixed in 0.35.5. Reaches us as a peer of the image
   # pipeline; the 0.35.x API is unchanged.
   sharp: ^0.35.5
-  # CVE-2026-43897 is fixed in 4.0.1. baileys 7.0.0-rc13 (the newest release)
-  # still declares a `^3.0.0` peer range, but it only ever calls
-  # `getLinkPreview(text, options?)`, whose name and signature are unchanged in
-  # 4.x — so the peer range is stale metadata, not a real incompatibility.
-  # Drop this override once baileys widens the range.
-  link-preview-js: ^4.0.1
   # CVE-2026-90711 is fixed in 2.0.8. proxy-addr is transitive: express 4.22.2 and
   # 5.2.1 both declare `~2.0.7`, so 2.0.8 is inside the range the parents already
   # ask for. `pnpm update proxy-addr` will not move a transitive, so the resolver
@@ -90,16 +84,24 @@ allowBuilds:
   # Postinstall is just a funding notice.
   '@nestjs/core': false
 
-# Baileys rc13 privacy tokens (patches/…rc13.patch; drop it when a release ships both):
-# - profile picture iq: the <tctoken> goes INSIDE <picture> with its `t` timestamp
-#   (rc13 put it next to <picture>, without `t`), and untimestamped tokens are dropped.
-# - first 1:1 message: the NCT salt (app-state `nct_salt_sync`, HistorySync.nctSalt)
-#   is decoded into creds.nctSalt and, with no tctoken, the message carries
-#   <cstoken> = HMAC-SHA256(salt, recipientLid), like WA Web and whatsmeow.
+# Baileys 7.1.0 NCT salt / cstoken (drop both patches when a release ships it):
+# - protococktail (the WAProto bindings since 7.1.0) decodes HistorySync.nctSalt (19)
+#   and SyncActionValue.nctSaltSyncAction (80, app-state `nct_salt_sync`).
+# - baileys stores it in creds.nctSalt and, with no tctoken, a first 1:1 message
+#   carries <cstoken> = HMAC-SHA256(salt, recipientLid), like WA Web and whatsmeow.
 patchedDependencies:
   '@mtcute/core@0.29.7': patches/@mtcute__core@0.29.7.patch
-  '@whiskeysockets/baileys@7.0.0-rc13': patches/@whiskeysockets__baileys@7.0.0-rc13.patch
+  '@whiskeysockets/baileys@7.1.0': patches/@whiskeysockets__baileys@7.1.0.patch
+  protococktail@1.1029496320.1: patches/protococktail@1.1029496320.1.patch
 
 # Service Docker builds include only their own workspace packages, so the
 # patch is unused in images that do not pull Baileys.
 allowUnusedPatches: true
+
+# SC-7338: 7.1.0 (2026-12-05) is the release that pairs again after WA's 405 on rc13;
+# it and its new deps are younger than pnpm's minimumReleaseAge. Exact versions only.
+minimumReleaseAgeExclude:
+  - '@whiskeysockets/baileys-core@0.6.0'
+  - '@whiskeysockets/baileys@7.1.0'
+  - libsignal@7.0.0
+  - protococktail@1.1029496320.1

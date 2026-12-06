@@ -59,7 +59,7 @@ function voteUpdateContent(
   const key0 = hmacSign(Buffer.from(encKey), new Uint8Array(32), 'sha256');
   const key = hmacSign(sign, key0, 'sha256');
   const aad = Buffer.from(`${POLL_ID}\u0000${voterJid}`);
-  const iv = randomBytes(8);
+  const iv = randomBytes(12);
   const plaintext = proto.Message.PollVoteMessage.encode({
     selectedOptions: optionNames.map(name => new Uint8Array(sha256(Buffer.from(name)))),
   }).finish();
@@ -125,7 +125,7 @@ test('buildPollVoteContent output is readable by Baileys own decryptPollVote', (
     pollEncKey: ENC_KEY,
     optionNames: ['Dos'],
     meJid: ME,
-    iv: new Uint8Array(8).fill(7),
+    iv: new Uint8Array(12).fill(7),
     senderTimestampMs: 1727000000000,
   });
   assert.equal(getKeyAuthor(CREATION_KEY, ME), ME);

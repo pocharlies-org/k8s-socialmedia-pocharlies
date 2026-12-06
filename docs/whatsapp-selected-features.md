@@ -109,7 +109,7 @@ that permissive HTTP mocks cannot detect. Run it with
 
 ## Version-specific references
 
-Baileys installed and declared version: 7.0.0-rc13. Confirm signatures against
+Baileys installed and declared version: 7.1.0 (SC-7338). Confirm signatures against
 the installed declarations rather than assuming current documentation matches.
 Context7 lookup was unavailable due to monthly quota; official documentation
 was retrieved through LazyMCP Kindly:
@@ -123,15 +123,13 @@ Presence subscription does not require broadcasting this client as available.
 Keeping the client unavailable preserves mobile push notifications. History
 append events must not be mistaken for new live-message notifications.
 
-### Baileys rc13 profile-picture correction
+### Baileys profile-picture correction
 
-Runtime verification exposed intermittent profile-picture lookup timeouts.
-The installed rc13 release emits an incorrect picture/tctoken IQ structure.
-The merged upstream correction https://github.com/WhiskeySockets/Baileys/pull/2607
-is preserved in `patches/@whiskeysockets__baileys@7.0.0-rc13.patch` through pnpm
-patchedDependencies and the lockfile hash. All workspace Dockerfiles copy the
-patch before dependency installation. A test validates the actual installed
-package's timestamped token nested within the picture query.
+Runtime verification exposed intermittent profile-picture lookup timeouts:
+rc13 emitted an incorrect picture/tctoken IQ structure. The upstream correction
+https://github.com/WhiskeySockets/Baileys/pull/2607 ships in 7.1.0, so the local
+patch for it is gone. A test validates the installed package's timestamped token
+nested within the picture query.
 
 Photo lookup has an eight-second deadline. Downloads retain a ten-second
 deadline through the body and enforce a ten-megabyte streaming cap. Provider

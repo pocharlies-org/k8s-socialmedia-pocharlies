@@ -13,7 +13,6 @@ overrides:
   decode-uri-component: ^0.5.1
   multer: ^2.5.0
   sharp: ^0.35.5
-  link-preview-js: ^4.0.1
   proxy-addr: ^2.0.8
   body-parser@1: ^1.20.9
   body-parser@2: ^2.4.0
@@ -23,7 +22,8 @@ overrides:
 
 patchedDependencies:
   '@mtcute/core@0.29.7': d2afdaceb756ea1664be51c0d81374aa5c2f0701a0cb9bc7c26c33e56ab55801
-  '@whiskeysockets/baileys@7.0.0-rc13': 87c4a04a74943ac8184b7f910790388eaec5a6244b2bcbdbce88a5f68a47ef03
+  '@whiskeysockets/baileys@7.1.0': edbf5b8dc986621af631183f01b956cf9d2fc00b49ccded7a2fb32595301bd81
+  protococktail@1.1029496320.1: 2125f27b71108a8138af3e2fa5039f42b622f7c75ce3978f7011c80984850372
 
 importers:
 
@@ -261,14 +261,11 @@ importers:
         specifier: ^8.11.0
         version: 8.20.0
       '@whiskeysockets/baileys':
-        specifier: 7.0.0-rc13
-        version: 7.0.0-rc13(patch_hash=87c4a04a74943ac8184b7f910790388eaec5a6244b2bcbdbce88a5f68a47ef03)(link-preview-js@4.0.4)(sharp@0.35.5(@types/node@22.20.1))(supports-color@8.1.1)
+        specifier: 7.1.0
+        version: 7.1.0(patch_hash=edbf5b8dc986621af631183f01b956cf9d2fc00b49ccded7a2fb32595301bd81)(better-sqlite3@11.10.0)(link-preview-js@4.0.4)(sharp@0.35.5(@types/node@22.20.1))(supports-color@8.1.1)
       express:
         specifier: ^4.18.2
         version: 4.22.2(supports-color@8.1.1)
-      libsignal:
-        specifier: ^6.0.0
-        version: 6.0.0
       link-preview-js:
         specifier: ^4.0.1
         version: 4.0.4
@@ -1490,16 +1487,23 @@ packages:
   '@ungap/structured-clone@1.3.3':
     resolution: {integrity: sha512-60YRaenCQcVjYEKOcG824+DRGGIQ3VKErcBoAEDJZz5bKIs2ZG+X/H9Nk+Q6EVkwJk5QNApxbrc5QtBSwtrXAg==}
 
-  '@whiskeysockets/baileys@7.0.0-rc13':
-    resolution: {integrity: sha512-8JPc8gaaCRykkjW2jxLGQ7/RZGrc7awO7WU+QJocf58eSUI9jAdcuYLynzhAbyU4UWvJJsHImZ+5E/JaZj5ypA==}
+  '@whiskeysockets/baileys-core@0.6.0':
+    resolution: {integrity: sha512-vwbKQev3e6WhUSzpCvA8oe+t1+/BQ1apWtFFVQt31NJveorjv/Fi8e03bqhTFXxgivTeUb/rBunICxBmV4Z+OQ==}
+    engines: {node: '>=20.0.0'}
+
+  '@whiskeysockets/baileys@7.1.0':
+    resolution: {integrity: sha512-TB2WAtI/OlrwF0DQVLWVgWgOR+yGHRWu9LJvRmj75AZViUteDXS0UaaNMZu01VjMq6UFO75oAOtaeu8YpBD6gw==}
     engines: {node: '>=20.0.0'}
     peerDependencies:
       audio-decode: ^2.1.3
+      better-sqlite3: ^11.0.0 || ^12.11.1
       jimp: ^1.6.1
-      link-preview-js: ^4.0.1
+      link-preview-js: ^3.0.0 || ^4.0.4
       sharp: ^0.35.5
     peerDependenciesMeta:
       audio-decode:
+        optional: true
+      better-sqlite3:
         optional: true
       jimp:
         optional: true
@@ -1888,9 +1892,6 @@ packages:
   css-what@6.2.2:
     resolution: {integrity: sha512-u/O3vwbptzhMs3L1fQE82ZSLHQQfto5gyZzwteVIEyeaY5Fc7R4dapF/BvRoSYFeqfBk4m0V1Vafq5Pjv25wvA==}
     engines: {node: '>= 6'}
-
-  curve25519-js@0.0.4:
-    resolution: {integrity: sha512-axn2UMEnkhyDUPWOwVKBMVIzSQy2ejH2xRGy1wq81dqRwApXfIzfbE3hIX0ZRFBIihf/KDqK158DLwESu4AK1w==}
 
   dateformat@4.6.3:
     resolution: {integrity: sha512-2P0p0pFGzHS5EMnhdxQi7aJN+iMheud0UhG4dlE1DLAlvL8JHjJJTX/CSm4JXwV0Ka5nGk3zC5mcb5bUQUxxMA==}
@@ -2813,8 +2814,9 @@ packages:
     resolution: {integrity: sha512-+bT2uH4E5LGE7h/n3evcS/sQlJXCpIp6ym8OWJ5eV6+67Dsql/LaaT7qJBAt2rzfoa/5QBGBhxDix1dMt2kQKQ==}
     engines: {node: '>= 0.8.0'}
 
-  libsignal@6.0.0:
-    resolution: {integrity: sha512-d/5V3YFtDljbFMufz4ncyUYGYhJl+vzAe+c2EFFBQ6bz1h8Q3IOMEGXYMzlibU60I+e8GagMMpji18iez3P1hA==}
+  libsignal@7.0.0:
+    resolution: {integrity: sha512-AdRhIlLYwMGWog+p6bt1nbQ8eOVheyjSJXn8k0yOixq9sKHfBCg/FmMEqHe+5lvjM+IACYOtb3vJ57Fjnsb/lQ==}
+    engines: {node: '>=20.0.0'}
 
   lines-and-columns@1.2.4:
     resolution: {integrity: sha512-7ylylesZQ/PV29jhEDl3Ufjo6ZX7gCqJr5F7PKrqc93v7fzSymt1BpwEU8nAUXs8qzzvqhbjhK5QZg6Mt/HkBg==}
@@ -2962,8 +2964,8 @@ packages:
     resolution: {integrity: sha512-BsqOzYGVq49JcW2IzoSAxeKYRevb+dGGPPWleOR8Lrlk4igwxu1/9pwSXlByhCb7MVZDrNJFC0IBP5/O5nLYRw==}
     engines: {node: '>= 10.16.0'}
 
-  music-metadata@11.14.0:
-    resolution: {integrity: sha512-RyOSq98kuVfXB1emJ+NjBF0av8Ph3oBuqNy+Z5sFFfLhjYrkBQEB53V8u+U0RNTVwNo20WoPUwNkfKwZfrOqmQ==}
+  music-metadata@11.16.1:
+    resolution: {integrity: sha512-uR/mHK6eyfl8h3jVCobF5b38Mfg1IDJMiBxIVbmm5F+G1OXEFcUpQHveO84tJBAqvY93GCRY2R4kDyx7s06Rug==}
     engines: {node: '>=18'}
 
   napi-build-utils@2.0.0:
@@ -3304,6 +3306,10 @@ packages:
   protobufjs@7.6.5:
     resolution: {integrity: sha512-/FPD0nUc9jH6rfFjji9IBqOz4pcSE3CsT1m7Ep6Mdb0LxSUMj8hgl6GomOvZzpNpAqqGaXA0P3VSrZLFzIhQrw==}
     engines: {node: '>=12.0.0'}
+
+  protococktail@1.1029496320.1:
+    resolution: {integrity: sha512-qUEGvAVJ8YGNhfCiZGgYqHLg5va6vC6Bs77RIg2dWZOAC/V+PN36SA8O3T2JGYJZ8ZwACyJk7MvJPUjfIdR+5Q==}
+    engines: {node: '>=20.0.0'}
 
   proxy-addr@2.0.8:
     resolution: {integrity: sha512-5nnx0yGyVUcY6t9RnWcARWtwT9F1D8O9rt08htPvnd49W1IgZtmLkhu9WfMzQj1cFxjHIO6connUNVW5k7AVyQ==}
@@ -3942,9 +3948,6 @@ packages:
 
   webidl-conversions@3.0.1:
     resolution: {integrity: sha512-2JAn3z8AR6rjK8Sm8orRC0h/bcl/DqL7tRPdGZ4I1CjdF+EaMLmYxBHyXuKL849eucPFhvBoxMsflfOb8kxaeQ==}
-
-  whatsapp-rust-bridge@0.5.4:
-    resolution: {integrity: sha512-yYO1qSs0Fe7tGtnxOFHomocUD6IZtoAgmA4oDFyGIRZ67D3QZk3w7swA6XXFXNQngiyrg2k7tul6IrM3eUFh7A==}
 
   whatwg-url@5.0.0:
     resolution: {integrity: sha512-saE57nupxk6v3HY35+jzBwYa0rKSy0XR8JSxZPwgLr7ys0IBzhGviA1/TUGJLmSVqs8pb9AnvICXEuOHLprYTw==}
@@ -5145,21 +5148,26 @@ snapshots:
 
   '@ungap/structured-clone@1.3.3': {}
 
-  '@whiskeysockets/baileys@7.0.0-rc13(patch_hash=87c4a04a74943ac8184b7f910790388eaec5a6244b2bcbdbce88a5f68a47ef03)(link-preview-js@4.0.4)(sharp@0.35.5(@types/node@22.20.1))(supports-color@8.1.1)':
+  '@whiskeysockets/baileys-core@0.6.0': {}
+
+  '@whiskeysockets/baileys@7.1.0(patch_hash=edbf5b8dc986621af631183f01b956cf9d2fc00b49ccded7a2fb32595301bd81)(better-sqlite3@11.10.0)(link-preview-js@4.0.4)(sharp@0.35.5(@types/node@22.20.1))(supports-color@8.1.1)':
     dependencies:
       '@cacheable/node-cache': 1.7.6
       '@hapi/boom': 9.1.4
+      '@whiskeysockets/baileys-core': 0.6.0
       async-mutex: 0.5.0
-      libsignal: 6.0.0
+      libsignal: 7.0.0
+      long: 5.3.2
       lru-cache: 11.5.2
-      music-metadata: 11.14.0(supports-color@8.1.1)
+      music-metadata: 11.16.1(supports-color@8.1.1)
       p-queue: 9.3.3
       pino: 9.14.0
       protobufjs: 7.6.5
+      protococktail: 1.1029496320.1(patch_hash=2125f27b71108a8138af3e2fa5039f42b622f7c75ce3978f7011c80984850372)
       sharp: 0.35.5(@types/node@22.20.1)
-      whatsapp-rust-bridge: 0.5.4
       ws: 8.23.1
     optionalDependencies:
+      better-sqlite3: 11.10.0
       link-preview-js: 4.0.4
     transitivePeerDependencies:
       - bufferutil
@@ -5595,8 +5603,6 @@ snapshots:
       nth-check: 2.1.1
 
   css-what@6.2.2: {}
-
-  curve25519-js@0.0.4: {}
 
   dateformat@4.6.3: {}
 
@@ -6807,10 +6813,9 @@ snapshots:
       prelude-ls: 1.2.1
       type-check: 0.4.0
 
-  libsignal@6.0.0:
+  libsignal@7.0.0:
     dependencies:
-      curve25519-js: 0.0.4
-      protobufjs: 7.6.5
+      '@whiskeysockets/baileys-core': 0.6.0
 
   lines-and-columns@1.2.4: {}
 
@@ -6934,11 +6939,11 @@ snapshots:
       busboy: 1.6.0
       type-is: 1.6.18
 
-  music-metadata@11.14.0(supports-color@8.1.1):
+  music-metadata@11.16.1(supports-color@8.1.1):
     dependencies:
       '@borewit/text-codec': 0.2.2
       '@tokenizer/token': 0.3.0
-      content-type: 2.0.0
+      content-type: 2.1.0
       debug: 4.4.3(supports-color@8.1.1)
       file-type: 21.3.4(supports-color@8.1.1)
       media-typer: 2.0.0
@@ -7285,6 +7290,11 @@ snapshots:
       '@protobufjs/utf8': 1.1.2
       '@types/node': 22.20.1
       long: 5.3.2
+
+  protococktail@1.1029496320.1(patch_hash=2125f27b71108a8138af3e2fa5039f42b622f7c75ce3978f7011c80984850372):
+    dependencies:
+      long: 5.3.2
+      protobufjs: 7.6.5
 
   proxy-addr@2.0.8:
     dependencies:
@@ -7930,8 +7940,6 @@ snapshots:
   web-streams-polyfill@4.0.0-beta.3: {}
 
   webidl-conversions@3.0.1: {}
-
-  whatsapp-rust-bridge@0.5.4: {}
 
   whatwg-url@5.0.0:
     dependencies:

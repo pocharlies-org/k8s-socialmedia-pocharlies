@@ -116,7 +116,7 @@ cover the query shape; provider ingestion of a new clip remains live-unverified.
 
 ## Verified provider boundaries
 
-The installed connector dependency is Baileys 7.0.0-rc13. Its installed source,
+The installed connector dependency is Baileys 7.1.0 (audited on 7.0.0-rc13). Its installed source,
 not assumptions about the newest documentation, determines the contract.
 
 - Communities APIs exist for list, metadata, linked groups, creation, linking,
