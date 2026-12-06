@@ -19,6 +19,9 @@ permissions:
   # caller's permissions, so without this the run dies at startup
   # (startup_failure, 0s, no log).
   id-token: write
+  # Same rule for the pin 4f59c69 (INFRA-352): its `notify` job requests
+  # actions: read, so the caller must grant it or the run dies at startup again.
+  actions: read
 
 concurrency:
   group: release-prod-${{ github.repository }}
