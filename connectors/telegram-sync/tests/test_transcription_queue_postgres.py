@@ -43,6 +43,21 @@ async def _audio(conn, account, conv, tg_id, status='pending', attempts=0, age=0
     )
 
 
+def _with_db(check):
+    """One session-local Postgres connection (so the TEMP tables survive the check)."""
+    import asyncpg
+
+    async def run():
+        conn = await asyncpg.connect(DSN)
+        try:
+            await conn.execute(TABLES)
+            await check(conn, Pool(conn))
+        finally:
+            await conn.close()
+
+    asyncio.run(run())
+
+
 @needs_db
 def test_each_worker_only_drains_its_own_account():
     async def check(conn, pool):
@@ -62,16 +77,7 @@ def test_each_worker_only_drains_its_own_account():
         # An account with no rows gets nothing (never the other account's backlog).
         assert await db.get_pending_transcription(pool, 'absent') is None
 
-    async def run():
-        import asyncpg
-        conn = await asyncpg.connect(DSN)
-        try:
-            await conn.execute(TABLES)
-            await check(conn, Pool(conn))
-        finally:
-            await conn.close()
-
-    asyncio.run(run())
+    _with_db(check)
 
 
 @needs_db
@@ -82,13 +88,4 @@ def test_failed_and_exhausted_rows_are_not_requeued():
         await _audio(conn, 'personal', 'pers-conv', 3, status='done')
         assert await db.get_pending_transcription(pool, 'personal') is None
 
-    async def run():
-        import asyncpg
-        conn = await asyncpg.connect(DSN)
-        try:
-            await conn.execute(TABLES)
-            await check(conn, Pool(conn))
-        finally:
-            await conn.close()
-
-    asyncio.run(run())
+    _with_db(check)
