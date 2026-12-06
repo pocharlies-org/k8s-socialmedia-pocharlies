@@ -982,8 +982,8 @@ export class TelegramClientWrapper extends EventEmitter {
   /**
    * Vote in a poll (DGX-2081). `options` are the 0-based indices of the chosen
    * answers (the complete selection; [] retracts the vote). Sends the real
-   * `messages.votePoll` and returns the fresh counts so the caller can show the
-   * new recuento without a second round-trip.
+   * `messages.votePoll`; it returns no counts, the caller re-reads the new
+   * recuento with `pollResults`.
    */
   async votePoll(
     chatId: string,
