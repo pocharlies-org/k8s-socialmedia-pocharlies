@@ -243,8 +243,10 @@ spec:
         # (messages.votePoll) y el reenvío de updateMessagePoll a /_connector/poll-update del dashboard
         # (#620). Sin ellas la consola daba 422/501 y la encuesta del grupo INFINITUM salía a 0.
         # Digest comprobado en el log del run (verificación cosign del tag v1.3.240).
+        # DGX-2081 06-12: v1.3.240 -> v1.3.242 (Release Production run 47675900956, deploy/prod@4b9613f, GREEN):
+        # sendPoll calienta la caché del peer (PEER_ID_INVALID al crear encuestas) y los catch de /poll loguean el error real (#628).
         - name: telegram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.240@sha256:07dafd9337ea86d0761ca04cd2ca072513f42cb7b248387b9c3d8eee4a63b860
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.242@sha256:35271f2f3e70189d466f9960f38e310c25a2f6895b1294df74118d7ad91e431f
 ---
 # telegram-connector-professional was pinned ONLY by the `images:` block
 # (generated/connectors.yaml ships it `:latest`); explicit pin, same digest
@@ -265,8 +267,10 @@ spec:
         # se midieron los 502: LyG y los D de la consola son professional).
         # DGX-2081 06-12: avanza a v1.3.240 con la casa personal (mismo run 47624491999 y digest):
         # rutas de encuestas de Telegram (#620), necesario para el recuento y el voto en messages+.
+        # DGX-2081 06-12: v1.3.240 -> v1.3.242 (Release Production run 47675900956, deploy/prod@4b9613f, GREEN):
+        # sendPoll calienta la caché del peer (PEER_ID_INVALID al crear encuestas) y los catch de /poll loguean el error real (#628).
         - name: telegram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.240@sha256:07dafd9337ea86d0761ca04cd2ca072513f42cb7b248387b9c3d8eee4a63b860
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.242@sha256:35271f2f3e70189d466f9960f38e310c25a2f6895b1294df74118d7ad91e431f
 ---
 # SC-1197 encendido — the pairing pools ran v1.3.57 (run 36135670213,
 # deploy/prod@115c066, the tip carrying #70..#85: the pairing entrypoints
