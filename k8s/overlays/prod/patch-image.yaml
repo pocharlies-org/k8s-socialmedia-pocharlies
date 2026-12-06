@@ -235,8 +235,14 @@ spec:
         # con la lista de diálogos (cada respuesta trae sus users completos) y se reintenta una vez,
         # máximo una por peer. Etiqueta libre baja: el dispatch pidió image_tag explícito (DGX-1999).
         # Digest comprobado en Harbor (crane). telegram-pairing sigue en v1.3.57.
+        # DGX-2081 06-12: v1.3.50 -> v1.3.240 (Release Production run 47624491999, deploy/prod@a37ec44,
+        # GREEN): el conector expone por fin las rutas de encuestas de Telegram — GET
+        # /messages/poll/results (recuento en vivo con messages.getPollResults), POST /messages/poll/vote
+        # (messages.votePoll) y el reenvío de updateMessagePoll a /_connector/poll-update del dashboard
+        # (#620). Sin ellas la consola daba 422/501 y la encuesta del grupo INFINITUM salía a 0.
+        # Digest comprobado en el log del run (verificación cosign del tag v1.3.240).
         - name: telegram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.50@sha256:5730e6f67aaaff715a278116224a17281214a0fee7b807ae0c779a183bc68261
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.240@sha256:07dafd9337ea86d0761ca04cd2ca072513f42cb7b248387b9c3d8eee4a63b860
 ---
 # telegram-connector-professional was pinned ONLY by the `images:` block
 # (generated/connectors.yaml ships it `:latest`); explicit pin, same digest
@@ -255,8 +261,10 @@ spec:
         # viejo sería un 404 permanente y cero comandos en los chats professional.
         # DGX-2035 01-12: avanza a v1.3.50 con la casa personal (mismo run y digest; es la cuenta donde
         # se midieron los 502: LyG y los D de la consola son professional).
+        # DGX-2081 06-12: avanza a v1.3.240 con la casa personal (mismo run 47624491999 y digest):
+        # rutas de encuestas de Telegram (#620), necesario para el recuento y el voto en messages+.
         - name: telegram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.50@sha256:5730e6f67aaaff715a278116224a17281214a0fee7b807ae0c779a183bc68261
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.240@sha256:07dafd9337ea86d0761ca04cd2ca072513f42cb7b248387b9c3d8eee4a63b860
 ---
 # SC-1197 encendido — the pairing pools ran v1.3.57 (run 36135670213,
 # deploy/prod@115c066, the tip carrying #70..#85: the pairing entrypoints
