@@ -110,7 +110,7 @@ async def run(pool: asyncpg.Pool, connector: ConnectorClient):
 
     while True:
         try:
-            row = await db.get_pending_transcription(pool)
+            row = await db.get_pending_transcription(pool, connector.account)
             if row is None:
                 await asyncio.sleep(POLL_INTERVAL)
                 continue
