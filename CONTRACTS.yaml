@@ -2256,6 +2256,20 @@ contracts:
       alerta BrainWindowsLlmStalled de k8s-observability-pocharlies (manifests/rules.yaml). Marcador
       `// CONTRACT:` en WindowsWorker.pushStall. Renombrar la métrica o la etiqueta account es breaking:
       nueva entrada .v2.'
+  - id: metric.whatsapp-connector.connection-failure.v1
+    kind: schema
+    value: whatsapp_connection_failure_seconds
+    role: provider
+    files:
+      - connectors/whatsapp-web/src/wa-version-guard.ts
+    status: active
+    note: 'SKIRM-815. Cada conector de WhatsApp de la casa (ingest on; la pool de emparejamiento no)
+      importa en VictoriaMetrics (POST WA_METRICS_URL, por defecto vmsingle /api/v1/import/prometheus
+      con extra_label=job=whatsapp_connector) whatsapp_connection_failure_seconds{account} = segundos que
+      lleva cerrándose con Connection Failure (el rechazo de WhatsApp, p. ej. 405 por versión), en cada
+      cierre de ese tipo, y 0 al volver a conectar. Consumidor: la alerta WhatsAppConnectionFailure de
+      k8s/base/whatsapp-connector-alerts.yaml (> 600 s). Renombrar la métrica o la etiqueta account es
+      breaking: nueva entrada .v2.'
   - id: amqp.synapse.brain-window-upserted.v1
     kind: routing-key
     value: brain_window.{tenant}.upserted
