@@ -22,6 +22,7 @@ overrides:
   ws@8: ^8.23.0
 
 patchedDependencies:
+  '@mtcute/core@0.29.7': d2afdaceb756ea1664be51c0d81374aa5c2f0701a0cb9bc7c26c33e56ab55801
   '@whiskeysockets/baileys@7.0.0-rc13': 87c4a04a74943ac8184b7f910790388eaec5a6244b2bcbdbce88a5f68a47ef03
 
 importers:
@@ -4757,7 +4758,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@mtcute/core@0.29.7':
+  '@mtcute/core@0.29.7(patch_hash=d2afdaceb756ea1664be51c0d81374aa5c2f0701a0cb9bc7c26c33e56ab55801)':
     dependencies:
       '@fuman/io': 0.0.19
       '@fuman/net': 0.0.19
@@ -4775,13 +4776,13 @@ snapshots:
 
   '@mtcute/html-parser@0.29.7':
     dependencies:
-      '@mtcute/core': 0.29.7
+      '@mtcute/core': 0.29.7(patch_hash=d2afdaceb756ea1664be51c0d81374aa5c2f0701a0cb9bc7c26c33e56ab55801)
       htmlparser2: 10.1.0
       long: 5.3.2
 
   '@mtcute/markdown-parser@0.29.7':
     dependencies:
-      '@mtcute/core': 0.29.7
+      '@mtcute/core': 0.29.7(patch_hash=d2afdaceb756ea1664be51c0d81374aa5c2f0701a0cb9bc7c26c33e56ab55801)
       long: 5.3.2
 
   '@mtcute/node@0.29.7(ws@8.23.1)':
@@ -4789,7 +4790,7 @@ snapshots:
       '@fuman/net': 0.0.19
       '@fuman/node': 0.0.19(ws@8.23.1)
       '@fuman/utils': 0.0.19
-      '@mtcute/core': 0.29.7
+      '@mtcute/core': 0.29.7(patch_hash=d2afdaceb756ea1664be51c0d81374aa5c2f0701a0cb9bc7c26c33e56ab55801)
       '@mtcute/html-parser': 0.29.7
       '@mtcute/markdown-parser': 0.29.7
       '@mtcute/wasm': 0.29.0
