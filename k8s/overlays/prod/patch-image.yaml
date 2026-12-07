@@ -320,7 +320,7 @@ spec:
     spec:
       containers:
         - name: mcp-server
-          image: harbor.e-dani.com/homelab/whatsappmcp-mcp-server:v1.3.230@sha256:eacdbf54e216f7efeaa4f1e906651538f3cf9dd1250bab32f64cba63298d8cad # DGX-2028 #573: el hilo DM se nombra por el par también en el eco del móvil (peerUsername)
+          image: harbor.e-dani.com/homelab/whatsappmcp-mcp-server:v1.3.244@sha256:fdae1b51f6db7703dcfa5fdfd00955cef940d22c953dbf4ceed6488a3fc45293 # SKIRM-832 #633: mcp-sse estampa sub=/ip=/ua= en el log de sesiones y recoge huérfanas a 120 s
 ---
 apiVersion: apps/v1
 kind: Deployment

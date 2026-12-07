@@ -321,9 +321,12 @@ images:
   # fotos del par nunca se resolvían. Tope por defecto a 20 (Meta 500 con 50 + fields).
   # DGX-2023 02-12: v1.3.229 -> v1.3.230 (run 46869017317, deploy/prod@7364c53): las notas de voz
   # (whatsapp-voice-transcribe y su backfill) transcriben por LiteLLM con el alias `stt` y VOICE_LITELLM_KEY.
+  # SKIRM-832 07-12: v1.3.230 -> v1.3.244 (Release Production run 47790358014, deploy/prod@ecb36e73 = #633):
+  # mcp-sse estampa sub=/ip=/ua= en las líneas de sesión y recoge sesiones huérfanas a los 120 s.
+  # Digest del log del run (sigstore), comprobado con crane.
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.230
-    digest: sha256:eacdbf54e216f7efeaa4f1e906651538f3cf9dd1250bab32f64cba63298d8cad
+    newTag: v1.3.244
+    digest: sha256:fdae1b51f6db7703dcfa5fdfd00955cef940d22c953dbf4ceed6488a3fc45293
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).
