@@ -7,7 +7,7 @@
     "connectorUrl": "http://whatsapp-connector.whatsapp-mcp.svc.cluster.local:3001",
     "deploy": {
       "name": "whatsapp-connector",
-      "sessionPvc": "whatsapp-session-data",
+      "migrateFromPvc": "whatsapp-session-data",
       "connectorAccountEnv": false,
       "connectorMemoryLimit": "1536Mi",
       "lanIngress": "whatsapp-lan",
@@ -55,7 +55,8 @@
           "name": "WA_RECONNECT_STALE_MESSAGES_MINUTES",
           "value": "120"
         }
-      ]
+      ],
+      "migrateFromPvc": "whatsapp-session-data-professional"
     },
     "brainInstance": "skirmshop"
   },
@@ -81,7 +82,8 @@
           "name": "WA_RECONNECT_STALE_MESSAGES_MINUTES",
           "value": "120"
         }
-      ]
+      ],
+      "migrateFromPvc": "whatsapp-session-data-leila"
     },
     "brainInstance": "leila"
   },

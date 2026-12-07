@@ -155,11 +155,15 @@ def whatsapp_defaults(account_id):
     lan_host = f"whatsapp-{account_id}.lan.e-dani.com"
     return {
         "name": f"whatsapp-connector-{account_id}",
-        "sessionPvc": f"whatsapp-session-data-{account_id}",
+        "sessionPvc": f"whatsapp-session-local-{account_id}",
         "sessionPvcSize": "1Gi",
-        "storageClassName": "longhorn",
-        # Baileys: WhatsApp flags datacenter IPs → residential `ubuntu` node;
-        # the session PVC is Longhorn RWO (no CSI on the arm64 GPU nodes).
+        # Baileys: WhatsApp flags datacenter IPs → residential `ubuntu` node,
+        # and the session lives on that node's disk (INFRA-1702): Longhorn has
+        # scheduling off on the x86, so its only replica sat in OVH and a 16 s
+        # Tailscale stall faulted the volume and Longhorn deleted the pod.
+        "storageClassName": "local-path-retain",
+        # Old Longhorn PVC whose session is copied once into sessionPvc.
+        "migrateFromPvc": None,
         "nodeSelector": {
             "topology": "lan",
             "kubernetes.io/hostname": "ubuntu",
@@ -224,7 +228,11 @@ def render_whatsapp(account):
     pvc = {
         "apiVersion": "v1",
         "kind": "PersistentVolumeClaim",
-        "metadata": _meta(d["sessionPvc"]),
+        "metadata": {
+            **_meta(d["sessionPvc"]),
+            # The paired session: deleting the PVC forces a new QR scan.
+            "annotations": {"argocd.argoproj.io/sync-options": "Prune=false,Delete=false"},
+        },
         "spec": {
             "accessModes": ["ReadWriteOnce"],
             "resources": {"requests": {"storage": d["sessionPvcSize"]}},
@@ -273,6 +281,33 @@ def render_whatsapp(account):
             ],
         },
     )
+    if d["migrateFromPvc"]:
+        # One-shot copy of the paired session (no new QR). Recreate strategy:
+        # the old pod is gone before this runs. The marker is written last,
+        # so a copy cut halfway is wiped and redone on the next start.
+        pod = deployment["spec"]["template"]["spec"]
+        pod["initContainers"] = [
+            {
+                "name": "migrate-session",
+                "image": WA_IMAGE,
+                "command": [
+                    "sh",
+                    "-c",
+                    "set -e; [ -f /new/.migrated ] && exit 0; find /new -mindepth 1 -delete;"
+                    " cp -a /old/. /new/; rm -rf /new/lost+found; touch /new/.migrated",
+                ],
+                "volumeMounts": [
+                    {"name": "legacy-session", "mountPath": "/old", "readOnly": True},
+                    {"name": d["sessionPvc"], "mountPath": "/new"},
+                ],
+            }
+        ]
+        pod["volumes"].append(
+            {
+                "name": "legacy-session",
+                "persistentVolumeClaim": {"claimName": d["migrateFromPvc"], "readOnly": True},
+            }
+        )
     host = d["lanHost"]
     backend = [{"name": name, "port": 3001}]
     lan = {
