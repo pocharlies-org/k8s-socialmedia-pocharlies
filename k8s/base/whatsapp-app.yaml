@@ -20,9 +20,6 @@ data:
        "secretEnv": "CONNECTOR_SHARED_SECRET"},
       {"channel": "whatsapp", "accountId": "professional", "label": "WhatsApp professional", "enabled": true,
        "connectorUrl": "http://whatsapp-connector-professional.whatsapp-mcp.svc.cluster.local:3001",
-       "secretEnv": "CONNECTOR_SHARED_SECRET"},
-      {"channel": "whatsapp", "accountId": "leila", "label": "WhatsApp Leila", "enabled": true,
-       "connectorUrl": "http://whatsapp-connector-leila.whatsapp-mcp.svc.cluster.local:3001",
        "secretEnv": "CONNECTOR_SHARED_SECRET"}
     ]
 ---

@@ -83,7 +83,8 @@
         }
       ]
     },
-    "brainInstance": "leila"
+    "brainInstance": "leila",
+    "enabled": false
   },
   {
     "channel": "telegram",

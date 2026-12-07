@@ -243,6 +243,12 @@ export function defaultRegistry(env: NodeJS.ProcessEnv = process.env): SocialAcc
       accountId: 'leila',
       connectorUrl: env.WHATSAPP_LEILA_URL || 'http://whatsapp-connector-leila:3001',
       brainInstance: 'leila',
+      // 07-12 (item 348): Dani ya no usa el número de Leila. El conector
+      // whatsapp-connector-leila se retira (nunca llegó a emparejarse). La cuenta
+      // queda apagada, como telegram:leila (SC-4749), para no perder el namespace
+      // `leila:` ni su historial. Debe batir con k8s/base/social-accounts.json
+      // (account-registry.spec.ts).
+      enabled: false,
     },
     {
       channel: 'telegram',
