@@ -5,11 +5,8 @@
 #
 # STILL on ubuntu's residential IP (NOT moved):
 #  - whatsapp-connector{,-professional}: Baileys/WhatsApp
-#    Web — WhatsApp flags datacenter IPs. They also carry Longhorn RWO session PVCs,
-#    and the Longhorn CSI DaemonSet does NOT tolerate dedicated=llm:NoSchedule → no CSI driver
-#    on the arm64 GPU nodes → those PVCs can't attach there. Moving these needs (a) a
-#    dedicated=llm toleration on the Longhorn CSI/engine DaemonSets and (b) a WIP-free arm64
-#    image rebuild (the whatsapp-web source has active uncommitted work as of 2026-06-04).
+#    Web — WhatsApp flags datacenter IPs. Their session PVCs are `local-path-retain` on ubuntu's
+#    own disk (INFRA-1702), so the connector cannot leave this node without moving the session.
 #
 # telegram-connector{,-professional,-leila}: on sauvage since INFRA-1103 (03-11), rendered by
 #  scripts/render-connectors.py (connectorNodeSelector / connectorTolerations), not patched here.
