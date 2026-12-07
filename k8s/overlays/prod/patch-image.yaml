@@ -117,8 +117,12 @@ spec:
         # (504 provider_timeout en vez de 502 a los 20 s). Release Production run 47097814831 (v1.3.232).
         # DGX-2081 06-12: sha-b06c65920799 -> v1.3.234 (Release Production run 47627923880, commit a37ec44,
         # incluye #620: el conector Telegram lee, vota y crea encuestas). Solo personal; professional/leila/pairing intactos.
+        # SKIRM-815 06-12: v1.3.234 -> v1.3.243 (Release Production run 47702967182, deploy/prod@93c5fa6 = #631):
+        # guarda del 404 de Baileys — el conector conecta con la última versión buena si Baileys no la trae y
+        # alerta a los 10 min de Connection Failure. Solo personal (norma de la casa: un conector por PR);
+        # professional/leila/pairing intactos. Digest comprobado en Harbor (crane digest).
         - name: whatsapp-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.234@sha256:9550c2e3401463ff42a4c1a35e1f4d8cab96320ce99f998c111845066e365d0b
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.243@sha256:1d2e57b758658977e8fdd3dec828c49991cd72eda533ad95f2abe38b056713ea
 ---
 # SKIRM-103 10-10: whatsapp-connector-professional advances v1.3.103 -> v1.3.109 (run 38008072969,
 # deploy/prod@3cdf251: F4a-F4d and the signed /api/public/* and /api/v1/history/* doors).

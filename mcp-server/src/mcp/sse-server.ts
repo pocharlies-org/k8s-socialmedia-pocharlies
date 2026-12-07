@@ -25,6 +25,7 @@ import {
 } from './current-chat-proposals';
 import { actorFromHeaders, runWithRequestActor } from '@mcp-socialmedia/shared';
 import { loadMcpRuntimeConfig, redisOptionsFor } from './runtime-config';
+import { isReclaimable } from './streamable-sweep';
 
 const config = loadMcpRuntimeConfig('sse');
 const SSE_PORT = parseInt(process.env.MCP_SSE_PORT || '3010', 10);
@@ -47,6 +48,11 @@ const TCP_KEEPALIVE_MS = parseInt(process.env.SSE_TCP_KEEPALIVE_MS || '60000', 1
 const STREAMABLE_IDLE_MS = parseInt(process.env.SSE_STREAMABLE_IDLE_MS || `${10 * 60 * 1000}`, 10);
 const STREAMABLE_SWEEP_MS = parseInt(process.env.SSE_STREAMABLE_SWEEP_MS || '60000', 10);
 const STREAMABLE_MAX_SESSIONS = parseInt(process.env.SSE_STREAMABLE_MAX_SESSIONS || '100', 10);
+// SKIRM-832: grace for a session whose last notification stream died before it
+// is reclaimed. A client that re-GETs within the grace keeps its session id;
+// one that re-initializes (the reconnect loop) leaves the old one to be swept
+// in ~2 sweep cycles instead of parking it for the full idle window.
+const STREAMABLE_ORPHAN_MS = parseInt(process.env.SSE_STREAMABLE_ORPHAN_MS || '120000', 10);
 
 interface SessionRecord {
   transport: SSEServerTransport;
@@ -174,6 +180,15 @@ async function main() {
     // Count of currently-open server->client GET notification streams. A session
     // with an open stream (>0) is never idle-swept: the client is still here.
     openStreams: number;
+    // SKIRM-832: who owns this session — the gateway-stamped sub (or '-' for
+    // direct/LAN bearer calls), client ip and UA. Logged on the session lines
+    // so a reconnect loop can be attributed to a client, not just a sid.
+    sub: string;
+    ip: string;
+    ua: string;
+    // Set when openStreams drops to 0; cleared by any new activity (see
+    // streamable-sweep.ts).
+    orphanedAt?: number;
     maxAgeTimer: NodeJS.Timeout;
   }
   const streamableSessions = new Map<string, StreamableSession>();
@@ -185,7 +200,7 @@ async function main() {
     clearTimeout(session.maxAgeTimer);
     const ageSec = Math.round((Date.now() - session.createdAt) / 1000);
     console.log(
-      `[MCP] Streamable session ${sid} ${reason} age=${ageSec}s (${streamableSessions.size} active)`
+      `[MCP] Streamable session ${sid} ${reason} sub=${session.sub} age=${ageSec}s (${streamableSessions.size} active)`
     );
     void session.transport.close().catch(() => {});
   };
@@ -200,8 +215,8 @@ async function main() {
   const sweepStreamable = () => {
     const now = Date.now();
     for (const [sid, s] of streamableSessions) {
-      if (s.openStreams <= 0 && now - s.lastActivity > STREAMABLE_IDLE_MS) {
-        closeStreamable(sid, 'idle-sweep');
+      if (isReclaimable(s, now, { idleMs: STREAMABLE_IDLE_MS, orphanMs: STREAMABLE_ORPHAN_MS })) {
+        closeStreamable(sid, s.orphanedAt !== undefined ? 'orphan-sweep' : 'idle-sweep');
       }
     }
     if (streamableSessions.size > STREAMABLE_MAX_SESSIONS) {
@@ -362,6 +377,7 @@ async function main() {
         const existing = sid ? streamableSessions.get(sid) : undefined;
         if (existing) {
           existing.lastActivity = Date.now();
+          existing.orphanedAt = undefined; // any POST proves the client is back
           // SC-552: per-request actor (x-user-sub / x-user-name injected by
           // the AgentGateway on /social). The AsyncLocalStorage wraps the SDK
           // call, so the tool-call handler it awaits sees the actor; no header
@@ -387,15 +403,22 @@ async function main() {
               () => closeStreamable(newSid, 'max-age'),
               SESSION_MAX_AGE_MS
             );
+            const actor = actorFromHeaders(req.headers);
+            const who = {
+              sub: actor.sub || '-',
+              ip: req.socket.remoteAddress || 'unknown',
+              ua: String(req.headers['user-agent'] || '').slice(0, 80),
+            };
             streamableSessions.set(newSid, {
               transport,
               createdAt: Date.now(),
               lastActivity: Date.now(),
               openStreams: 0,
               maxAgeTimer,
+              ...who,
             });
             console.log(
-              `[MCP] New streamable session ${newSid} (${streamableSessions.size} active)`
+              `[MCP] New streamable session ${newSid} sub=${who.sub} ip=${who.ip} ua="${who.ua}" (${streamableSessions.size} active)`
             );
           },
         });
@@ -443,15 +466,17 @@ async function main() {
         const openedAt = Date.now();
         session.openStreams += 1;
         session.lastActivity = openedAt;
+        session.orphanedAt = undefined; // the client re-GETed: it is here
         console.log(
-          `[MCP] GET stream open ${sid} (keepalive on, ${session.openStreams} stream(s))`
+          `[MCP] GET stream open ${sid} sub=${session.sub} (keepalive on, ${session.openStreams} stream(s))`
         );
         res.on('close', () => {
           stopBeat();
           session.openStreams = Math.max(0, session.openStreams - 1);
           session.lastActivity = Date.now();
+          if (session.openStreams === 0) session.orphanedAt = Date.now();
           const ageSec = Math.round((Date.now() - openedAt) / 1000);
-          console.log(`[MCP] GET stream closed ${sid} age=${ageSec}s`);
+          console.log(`[MCP] GET stream closed ${sid} sub=${session.sub} age=${ageSec}s`);
         });
         await session.transport.handleRequest(req, res);
         return;
@@ -573,7 +598,7 @@ async function main() {
       `[SSE] heartbeat=${HEARTBEAT_INTERVAL_MS}ms tcp-keepalive=${TCP_KEEPALIVE_MS}ms max-age=${SESSION_MAX_AGE_MS}ms`
     );
     console.log(
-      `[MCP] streamable idle-sweep=${STREAMABLE_IDLE_MS}ms interval=${STREAMABLE_SWEEP_MS}ms cap=${STREAMABLE_MAX_SESSIONS}`
+      `[MCP] streamable idle-sweep=${STREAMABLE_IDLE_MS}ms orphan-sweep=${STREAMABLE_ORPHAN_MS}ms interval=${STREAMABLE_SWEEP_MS}ms cap=${STREAMABLE_MAX_SESSIONS}`
     );
   });
 
