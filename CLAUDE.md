@@ -15,13 +15,13 @@ Servidor MCP multi-plataforma (WhatsApp + Telegram + Instagram) que expone tools
 
 ## Multi-account (personal / professional / leila)
 
-El MCP enruta cada call a una de tres cuentas de WhatsApp (y dos de Telegram):
+El MCP enruta cada call a una de dos cuentas de WhatsApp activas (y dos de Telegram):
 
 | Account | Telegram | WhatsApp |
 |---|---|---|
 | `personal` (**default**) | `telegram-connector` — sesión `paxanguero` | `whatsapp-connector` — Baileys (número personal) |
 | `professional` | `telegram-connector-professional` — sesión `sauvageadminbot` (skirmshop) | `whatsapp-connector-professional` — Baileys (número de negocio) |
-| `leila` | — (sin conector Telegram; `accountId: 'leila'` + `channel: 'telegram'` = "not configured") | `whatsapp-connector-leila` — Baileys (número de Leila), **desplegada pero SIN emparejar** |
+| `leila` | — (sin conector Telegram; `accountId: 'leila'` + `channel: 'telegram'` = "not configured") | — (retirada 07-12, item 348; ver abajo) |
 
 - **Las cuentas de WhatsApp activas son Baileys (WhatsApp Web)** — `personal` y `professional`, cada una un Deployment con su número, sesión y PVC propia (`leila` retirada 07-12, item 348: nunca emparejó, se apaga su conector). NO se usa Cloud API (eliminado: el usuario no quiere pagar a Meta y quiere contestar a mano desde el móvil; Baileys es un dispositivo vinculado).
 - Para indicarle al MCP qué cuenta usar pasa `accountId: 'personal' | 'professional'` en la tool call (`leila` retirada 07-12: ya no es selector válido, `normalizeAccount('leila')` lanza). El parámetro canónico se llama `accountId`; el `account` interno de los handlers se deriva de él.
@@ -139,7 +139,7 @@ Tres piezas, todas por GitOps (rama `feat/infra-112-p6-integration` → PR → `
   Se ingresa con el marcador que ya existía: `source=baileys_history_sync`
   (`connectors/whatsapp-web/src/baileys-client.ts`) — nunca un marcador nuevo.
   Los env se declaran en el registro de cuentas `k8s/base/social-accounts.json` (bloque `deploy.env`
-  de las tres cuentas WhatsApp) y viajan a los pods vía `k8s/base/generated/connectors.yaml`
+  de las cuentas WhatsApp activas) y viajan a los pods vía `k8s/base/generated/connectors.yaml`
   (renderizado por `scripts/render-connectors.py`; CI falla si está obsoleto con `--check`).
   `WA_HISTORY_SYNC_ON_LOGIN` global sigue SIN activarse: todo histórico queda acotado por estos env.
   Test: `src/reconnect-backfill.test.ts` (topes, orden por actividad, corte de 20 h que llega a "ahora"
