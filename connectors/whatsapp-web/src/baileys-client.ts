@@ -2066,6 +2066,13 @@ export class BaileysClient extends EventEmitter {
         void this.backfillReconnectWindow().catch(e =>
           this.logger.warn(`reconnect backfill failed: ${e?.message || e}`)
         );
+        // DGX-2119: a community's announcement group is reported with the
+        // community, not among the account's chats, and only admins write to
+        // it, so a silent one never reaches ingestMessage and the dashboard
+        // has no conversation to open. Register it from the community itself.
+        void this.registerCommunityAnnouncementConversations().catch(e =>
+          this.logger.warn(`community announcement registration failed: ${e?.message || e}`)
+        );
         return;
       }
 
@@ -7288,6 +7295,28 @@ export class BaileysClient extends EventEmitter {
     return Object.values(all).filter(
       (meta): meta is GroupMetadata => !!meta && typeof meta.id === 'string'
     );
+  }
+
+  /**
+   * DGX-2119: a community's announcement group is a chat only its admins
+   * write to, and WhatsApp reports it with the community rather than among the
+   * account's chats: until someone posts there nothing reaches ingestMessage
+   * and the dashboard has no conversation to open. Register every joined
+   * announcement group at connect; a later post updates it as any other chat.
+   * Idempotent — an existing conversation (with its messages) stands.
+   */
+  private async registerCommunityAnnouncementConversations(): Promise<void> {
+    if (!this.isConnected()) return;
+    const participating = await this.participatingGroups();
+    const announcements = participating.filter(
+      meta => meta.isCommunityAnnounce && !!meta.linkedParent
+    );
+    for (const meta of announcements) {
+      await recordInboundGroup('upsert', meta);
+    }
+    if (announcements.length) {
+      this.logger.info(`community announcement conversations registered: ${announcements.length}`);
+    }
   }
 
   /**
