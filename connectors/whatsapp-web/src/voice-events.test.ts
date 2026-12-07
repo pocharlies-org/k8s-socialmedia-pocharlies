@@ -18,8 +18,10 @@ import {
   buildEventosBody,
   signEventosBody,
   publishVoicePending,
+  publishVoicePendingBestEffort,
   voiceEventsConfigFromEnv,
   VoiceEventsConfig,
+  VoiceEventsLogger,
   VoicePendingEvent,
 } from './voice-events';
 
@@ -89,6 +91,60 @@ test('publishVoicePending: network error never throws, returns false when exhaus
     }) as unknown as typeof fetch,
   };
   assert.equal(await publishVoicePending(cfg, EV), false);
+});
+
+/** Logger that records what the ingest path would have told the operator. */
+function recordingLogger(): { logger: VoiceEventsLogger; lines: string[] } {
+  const lines: string[] = [];
+  return {
+    lines,
+    logger: {
+      info: (m: string) => lines.push('info: ' + m),
+      warn: (m: string) => lines.push('warn: ' + m),
+    },
+  };
+}
+
+// DGX-2106: a stored audio whose event never left the connector must be visible.
+test('publishVoicePending: a sent event leaves a log line with the message id', async () => {
+  const { cfg } = cfgWith([{ status: 202 }]);
+  const { logger, lines } = recordingLogger();
+  assert.equal(await publishVoicePending(cfg, EV, logger), true);
+  assert.ok(
+    lines.some(l => l.startsWith('info:') && l.includes(EV.messageId)),
+    `expected a published line for ${EV.messageId}, got ${JSON.stringify(lines)}`
+  );
+});
+
+test('publishVoicePendingBestEffort: an unconfigured publisher says why it published nothing', () => {
+  const { logger, lines } = recordingLogger();
+  publishVoicePendingBestEffort(null, EV, logger);
+  assert.ok(
+    lines.some(
+      l => l.startsWith('warn:') && l.includes(EV.messageId) && l.includes('NOT published')
+    ),
+    `expected a warn for ${EV.messageId}, got ${JSON.stringify(lines)}`
+  );
+});
+
+test('publishVoicePendingBestEffort: a crash while building the event is logged, never swallowed', async () => {
+  const { cfg } = cfgWith([{ status: 202 }]);
+  const { logger, lines } = recordingLogger();
+  // A circular payload makes buildEventosBody throw before the retry loop.
+  const circular = {
+    messageId: 'm-circular',
+    account: 'personal',
+    waMessageId: 'X',
+  } as VoicePendingEvent & {
+    self?: unknown;
+  };
+  circular.self = circular;
+  publishVoicePendingBestEffort(cfg, circular, logger);
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.ok(
+    lines.some(l => l.startsWith('warn:') && l.includes('m-circular')),
+    `expected a warn for m-circular, got ${JSON.stringify(lines)}`
+  );
 });
 
 test('voiceEventsConfigFromEnv: unconfigured ⇒ null', () => {
