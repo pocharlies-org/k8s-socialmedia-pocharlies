@@ -46,11 +46,16 @@ class RenderConnectorsTest(unittest.TestCase):
             [
                 ("Deployment", "whatsapp-connector-acme"),
                 ("IngressRoute", "whatsapp-acme-lan"),
-                ("PersistentVolumeClaim", "whatsapp-session-data-acme"),
+                ("PersistentVolumeClaim", "whatsapp-session-local-acme"),
                 ("Service", "whatsapp-connector-acme"),
             ],
         )
+        # INFRA-1702: the session lives on the connector's node, nothing to copy.
+        pvc = next(d for d in yaml.safe_load_all(manifest) if d and d["kind"] == "PersistentVolumeClaim")
+        self.assertEqual(pvc["spec"]["storageClassName"], "local-path-retain")
+        self.assertEqual(pvc["metadata"]["annotations"]["argocd.argoproj.io/sync-options"], "Prune=false,Delete=false")
         dep = next(d for d in yaml.safe_load_all(manifest) if d and d["kind"] == "Deployment")
+        self.assertNotIn("initContainers", dep["spec"]["template"]["spec"])
         env = {e["name"]: e.get("value") for e in dep["spec"]["template"]["spec"]["containers"][0]["env"]}
         self.assertEqual(env["CONNECTOR_ACCOUNT"], "acme")
         self.assertEqual(env["WA_QR_PUBLIC_URL"], "https://whatsapp-acme.lan.e-dani.com/qr/page")
@@ -62,6 +67,25 @@ class RenderConnectorsTest(unittest.TestCase):
         self.assertEqual(mws[f"{host} && PathPrefix(`/api/public`)"], ["connector-public-api-deny"])
         self.assertEqual(mws[f"{host} && PathPrefix(`/qr`)"], ["sso-chain"])
         self.assertEqual(mws[host], ["sso-chain"])
+
+    def test_migrate_from_pvc_copies_the_old_session_once(self):
+        account = {
+            "channel": "whatsapp",
+            "accountId": "acme",
+            "connectorUrl": "http://whatsapp-connector-acme.whatsapp-mcp.svc.cluster.local:3001",
+            "deploy": {"migrateFromPvc": "whatsapp-session-data-acme"},
+        }
+        manifest, _ = rc.render([account])
+        pod = next(d for d in yaml.safe_load_all(manifest) if d and d["kind"] == "Deployment")["spec"]["template"]["spec"]
+        claims = {v["name"]: v["persistentVolumeClaim"] for v in pod["volumes"]}
+        self.assertEqual(claims["legacy-session"], {"claimName": "whatsapp-session-data-acme", "readOnly": True})
+        (init,) = pod["initContainers"]
+        mounts = {m["mountPath"]: m["name"] for m in init["volumeMounts"]}
+        self.assertEqual(mounts, {"/old": "legacy-session", "/new": "whatsapp-session-local-acme"})
+        script = init["command"][-1]
+        # The marker is the last step: a copy cut halfway is redone, never left half-done.
+        self.assertTrue(script.startswith("set -e; [ -f /new/.migrated ] && exit 0;"))
+        self.assertTrue(script.endswith("touch /new/.migrated"))
 
     def test_every_whatsapp_lan_host_is_behind_sso_chain(self):
         manifest, _ = rc.render(copy.deepcopy(REGISTRY))
