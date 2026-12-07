@@ -1743,7 +1743,8 @@ export class BaileysClient extends EventEmitter {
   );
   // DGX-1640: after an AUDIO/PTT row lands pending, publish eventos.whatsapp.voice.pending
   // to Synapse so the resident worker transcribes it (replaces the 5-min CronJob). Env-gated:
-  // null (no SYNAPSE_EVENTOS_URL / secret) = silent no-op, the historical behavior.
+  // null (no SYNAPSE_EVENTOS_URL / secret) = no traffic, with a warning per
+  // voice note (DGX-2106: a stored audio with no queued event is visible).
   private readonly voiceEvents = voiceEventsConfigFromEnv();
   private mediaPersistenceLocks = new Map<string, Promise<void>>();
 
@@ -3169,14 +3170,14 @@ export class BaileysClient extends EventEmitter {
         this.emit('reaction', waMessage);
       }
     }
-    // DGX-1640: voice note landed pending → tell Synapse (durable outbox) so the
-    // resident worker transcribes it. Fire-and-forget; never blocks ingest. Only
-    // for live ingest (options.publishEvent !== false), matching the row's
-    // pending marking in db-writer.
-    if (
-      options.publishEvent !== false &&
-      (waMessage.messageType === 'AUDIO' || waMessage.messageType === 'PTT')
-    ) {
+    // DGX-1640/DGX-2106: voice note landed pending → tell Synapse (durable
+    // outbox) so the resident worker transcribes it. Fire-and-forget; never
+    // blocks ingest. Gated on `isLiveMedia` (the bytes are stored), not on
+    // `publishEvent`: db-writer marks EVERY AUDIO/PTT row pending, including
+    // those replayed by a reconnect backfill (publishEvent=false), and those
+    // used to sit "en cola" forever because nobody published their event. An
+    // already-stored row returns no msgId above, so a replay does not republish.
+    if (isLiveMedia && (waMessage.messageType === 'AUDIO' || waMessage.messageType === 'PTT')) {
       publishVoicePendingBestEffort(
         this.voiceEvents,
         {

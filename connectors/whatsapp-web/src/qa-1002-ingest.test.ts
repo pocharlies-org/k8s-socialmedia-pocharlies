@@ -277,6 +277,53 @@ test('media request hash: fileName only when set (old keys replay the same send)
 // Ingest
 // ---------------------------------------------------------------------------
 
+// DGX-2106: db-writer marks every AUDIO/PTT row pending, but the voice event
+// used to be gated on live ingest, so an audio replayed by the reconnect
+// backfill (media stored, row pending) never reached `voice-transcribe` and
+// sat "en cola" forever in the console.
+test('a history-replayed voice note publishes eventos.whatsapp.voice.pending', async () => {
+  const { restore } = stubPool(route);
+  const saved = {
+    url: process.env.SYNAPSE_EVENTOS_URL,
+    secret: process.env.WHATSAPP_WEBHOOK_SECRET,
+  };
+  process.env.SYNAPSE_EVENTOS_URL = 'http://gateway.test/eventos';
+  process.env.WHATSAPP_WEBHOOK_SECRET = 's3cr3t';
+  const originalFetch = globalThis.fetch;
+  const posted: string[] = [];
+  globalThis.fetch = (async (_url: unknown, init: unknown) => {
+    posted.push(String((init as { body?: unknown })?.body));
+    return { ok: true, status: 202, text: async () => '' };
+  }) as unknown as typeof fetch;
+  try {
+    const { handlers } = makeClient();
+    await handlers['messages.upsert']({
+      type: 'append',
+      messages: [
+        waMessage({
+          key: { remoteJid: '2222@lid', id: 'AUD1', fromMe: false },
+          message: { audioMessage: { ptt: true, seconds: 102, mimetype: 'audio/ogg' } },
+        }),
+      ],
+    });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const event = posted.find(body => body.includes('eventos.whatsapp.voice.pending'));
+    assert.ok(event, `no voice event published: ${JSON.stringify(posted)}`);
+    assert.match(event, /"messageId":"77"/);
+    assert.match(event, /"waMessageId":"AUD1"/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+    for (const [key, value] of [
+      ['SYNAPSE_EVENTOS_URL', saved.url],
+      ['WHATSAPP_WEBHOOK_SECRET', saved.secret],
+    ] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 test('our own media send (append upsert) is stored like live media; history and old appends are not', async () => {
   const { calls, restore } = stubPool(route);
   try {
