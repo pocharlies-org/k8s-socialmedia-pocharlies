@@ -136,14 +136,23 @@ Tres piezas, todas por GitOps (rama `feat/infra-112-p6-integration` → PR → `
   `WA_RECONNECT_BACKFILL_MAX_MINUTES` (prod: `15`; 0/negativo = sin tope de tiempo) y, para la sesión
   muda, `WA_RECONNECT_STALE_MESSAGES_MINUTES` (prod: `120`; conectado sin ningún `messages.upsert` en
   directo durante ese tiempo → reconexión forzada, que relanza el catch-up; 0/negativo = OFF).
+  **Gate de downtime (DGX-2122)**: `WA_RECONNECT_BACKFILL_MIN_DOWNTIME_MINUTES` (prod: `15`; techo
+  defensivo 120; 0/negativo = sin gate) — un `open` solo pide catch-up si el socket llevaba caído
+  ese tiempo: WhatsApp reentrega los microcortes de segundos al reenganchar, y pedir 2000 mensajes
+  en cada uno es lo que el móvil ve como «sincronizándose» permanente (medido en el pod personal:
+  caídas de ~7 s con backfill completo cada una). El primer `open` del proceso (sin
+  `lastDisconnectedAt`) pide siempre; la reconexión del watchdog por sesión muda fuerza el catch-up
+  aunque el socket caiga segundos (`forceBackfillOnNextOpen`), porque el agujero real es la ventana
+  de silencio. El gate decide CUÁNDO, nunca CUÁNTO: el presupuesto de Dani intacto.
   Se ingresa con el marcador que ya existía: `source=baileys_history_sync`
   (`connectors/whatsapp-web/src/baileys-client.ts`) — nunca un marcador nuevo.
   Los env se declaran en el registro de cuentas `k8s/base/social-accounts.json` (bloque `deploy.env`
   de las tres cuentas WhatsApp) y viajan a los pods vía `k8s/base/generated/connectors.yaml`
   (renderizado por `scripts/render-connectors.py`; CI falla si está obsoleto con `--check`).
   `WA_HISTORY_SYNC_ON_LOGIN` global sigue SIN activarse: todo histórico queda acotado por estos env.
-  Test: `src/reconnect-backfill.test.ts` (topes, orden por actividad, corte de 20 h que llega a "ahora"
-  y sesión muda que fuerza reconexión).
+  Test: `src/reconnect-backfill.test.ts` (topes, orden por actividad, corte de 20 h que llega a "ahora",
+  sesión muda que fuerza reconexión y el gate de downtime: blip de 30 s no pide nada, corte de 20 min
+  sí, `0` apaga el gate y la reconexión muda del watchdog conserva su catch-up).
 - **Retén NATS acotado (whatsapp-web + instagram)**: si el publish contra NATS falla, los publishers
   (`connectors/whatsapp-web/src/events/publisher.ts`, `connectors/instagram/src/publisher.ts`) ya NO
   descartan el evento: lo guardan en una cola con tope de entradas y antigüedad y lo republica al
