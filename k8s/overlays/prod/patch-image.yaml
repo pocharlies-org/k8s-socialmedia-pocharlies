@@ -122,8 +122,9 @@ spec:
         # alerta a los 10 min de Connection Failure. Solo personal (norma de la casa: un conector por PR);
         # professional/leila/pairing intactos. Digest comprobado en Harbor (crane digest).
         # DGX-2106 07-12: v1.3.243 -> v1.3.245 (Release Production run 47872189368, deploy/prod@8be07f26): los audios replayed por el backfill de reconexion publican ahora su evento voice.pending (PR #638). Digest comprobado en el log del run.
+        # DGX-2119: v1.3.245 a v1.3.246 (run 47946720540, merge 6d4a5cf)
         - name: whatsapp-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.245@sha256:9d952c4af11849954a427eb220fce11888b426751cafc70d4465b7936b7db63b
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.246@sha256:f68d3084b26bbbe32facd6703881225d56ec1c4bd60fdccf5eb8c7fdff2f7297
 ---
 # SKIRM-103 10-10: whatsapp-connector-professional advances v1.3.103 -> v1.3.109 (run 38008072969,
 # deploy/prod@3cdf251: F4a-F4d and the signed /api/public/* and /api/v1/history/* doors).
@@ -149,8 +150,9 @@ spec:
         # casa personal. Guarda del 404 de Baileys (ORD19625 perdió avisos). Solo professional (norma
         # de la casa: un conector por PR); leila y pairing no se tocan. Digest en Harbor (crane digest).
         # DGX-2106 07-12: v1.3.243 -> v1.3.245 (Release Production run 47872189368, deploy/prod@8be07f26): los audios replayed por el backfill de reconexion publican ahora su evento voice.pending (PR #638). Digest comprobado en el log del run.
+        # DGX-2119: v1.3.245 a v1.3.246 (run 47946720540, merge 6d4a5cf)
         - name: whatsapp-connector-professional
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.245@sha256:9d952c4af11849954a427eb220fce11888b426751cafc70d4465b7936b7db63b
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.246@sha256:f68d3084b26bbbe32facd6703881225d56ec1c4bd60fdccf5eb8c7fdff2f7297
 ---
 # SC-1144 fase 2: la cuenta leila corre la MISMA imagen que las otras dos Baileys.
 # SKIRM-103 10-10: whatsapp-connector-leila advances v1.3.103 -> v1.3.109 (run 38008072969,
