@@ -458,7 +458,10 @@ import {
   presignExpirySeconds,
 } from './media-storage';
 import { buildAudioAttachmentsBeforeEmit, StoredMediaInfo } from './audio-attachments';
-import { notifyDashboard as dashboardNotify } from '@mcp-socialmedia/shared';
+import {
+  notifyDashboard as dashboardNotify,
+  sanitizeBaileysAuthDir,
+} from '@mcp-socialmedia/shared';
 
 import { readArchiveSnapshot, readCurrentArchiveSnapshot } from './archive-snapshot';
 import { enrichArchiveGroupNames } from './archive-group-names';
@@ -1901,6 +1904,12 @@ export class BaileysClient extends EventEmitter {
 
       const authDir = this.authDir();
       await fsp.mkdir(authDir, { recursive: true });
+      // DGX-2128: a truncated auth file (relic of the pre-atomic writes on the
+      // long-lived PVC) makes useMultiFileAuthState throw AuthFileCorruptError
+      // on every access to that identity. Drop the unrecoverable ones first so
+      // the session loads clean and Baileys rebuilds them; creds.json is left
+      // untouched so a corrupt pairing state stays a loud failure.
+      await sanitizeBaileysAuthDir(authDir, msg => this.logger.warn(msg));
       const { state, saveCreds } = await useMultiFileAuthState(authDir);
       const version = await resolveWaVersion(this.sessionPath, this.logger);
       const baileysLogger = pino({ level: 'warn' }) as any;
