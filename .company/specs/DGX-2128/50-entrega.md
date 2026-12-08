@@ -19,7 +19,7 @@ Tres piezas, todas en código (ninguna toca la sesión viva del pod):
 
 ## PR
 
-https://github.com/pocharlies-org/k8s-socialmedia-pocharlies/pull/<n> — rama `pocharlies/DGX-2128-auth-atomic`, base `deploy/prod`, head <sha>. NO fusionada desde esta mesa.
+https://github.com/pocharlies-org/k8s-socialmedia-pocharlies/pull/647 — rama `pocharlies/DGX-2128-auth-atomic`, base `deploy/prod`, head `b3c4079`. `mergeable: MERGEABLE`. NO fusionada desde esta mesa.
 
 ## Evidencia por criterio
 
@@ -48,13 +48,18 @@ https://github.com/pocharlies-org/k8s-socialmedia-pocharlies/pull/<n> — rama `
 - El diff no contiene `kubectl exec`/borrado/escritura sobre el PVC, ni scripts de reparación en el pod: `git diff origin/deploy/prod..HEAD --name-only` → solo `shared/src/session-store/adapters/baileys-auth.ts`, `connectors/whatsapp-web/src/baileys-client.ts`, `mcp-server/src/infrastructure/session-store/adapters.spec.ts`. La reparación del fichero corrupto real ocurre por código: en el próximo arranque tras el despliegue, `sanitize` lo descarta y Baileys lo reconstruye.
 
 ### C5 — PR contra deploy/prod, checks y evidencia; no se fusiona desde esta mesa
-- Base `deploy/prod`, título con `DGX-2128`, evidencia por criterio en este fichero. La PR queda OPEN; la fusión (que aquí es desplegar) no se hace desde esta mesa.
+- Base `deploy/prod`, título con `DGX-2128`, evidencia por criterio en este fichero. La PR #647 queda OPEN; la fusión (que aquí es desplegar) no se hace desde esta mesa.
+- Checks al abrir (head `b3c4079`): `mergeable: MERGEABLE`; `connectors-generated`, `duplicados`, `telegram-sync-tests`, `whatsapp-app`, `s3-tests` en `IN_PROGRESS`; los de `PR review` (juez/PR-Agent) `SKIPPED`/advisory. Sin fallos.
 
 ## Salida literal de company-aprobar estado
 
 ```
-<pendiente: se rellena tras abrir la PR y correr CI>
+pocharlies-org/k8s-socialmedia-pocharlies#647: NO se puede fusionar
+  modo: pendiente (el juez aún no ha dicho nada de este head; no se le espera)
+  - checks sin terminar: CI / connectors-generated, duplicados / duplicados / duplicados, CI / telegram-sync-tests, CI / whatsapp-app, CI / s3-tests
 ```
+
+Lectura: el único motivo de "NO se puede fusionar" es que los checks de CI aún están en curso (ninguno fallado). El juez está `pendiente` y es consultivo (no se le espera).
 
 ## Riesgo residual (lo no medido en esta mesa)
 
