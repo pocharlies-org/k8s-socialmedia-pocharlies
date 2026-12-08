@@ -125,8 +125,8 @@ export async function sanitizeBaileysAuthDir(
   for (const name of names) {
     if (!name.endsWith('.json') || name === 'creds.json') continue;
     const filePath = join(authDir, name);
-    if (await classifyJson(filePath) !== 'corrupt') continue;
-    if (await classifyJson(`${filePath}.bak`) === 'ok') continue; // baileys recovers from backup
+    if ((await classifyJson(filePath)) !== 'corrupt') continue;
+    if ((await classifyJson(`${filePath}.bak`)) === 'ok') continue; // baileys recovers from backup
     await Promise.all([
       fsp.rm(filePath, { force: true }),
       fsp.rm(`${filePath}.tmp`, { force: true }),
