@@ -458,7 +458,10 @@ import {
   presignExpirySeconds,
 } from './media-storage';
 import { buildAudioAttachmentsBeforeEmit, StoredMediaInfo } from './audio-attachments';
-import { notifyDashboard as dashboardNotify, sanitizeBaileysAuthDir } from '@mcp-socialmedia/shared';
+import {
+  notifyDashboard as dashboardNotify,
+  sanitizeBaileysAuthDir,
+} from '@mcp-socialmedia/shared';
 
 import { readArchiveSnapshot, readCurrentArchiveSnapshot } from './archive-snapshot';
 import { enrichArchiveGroupNames } from './archive-group-names';
