@@ -129,6 +129,9 @@ test('E2E: socket drops, a message arrives during the outage, the reconnect back
     assert.equal(priv(client).ready, false, 'close clears ready');
     assert.match(String(priv(client).lastState), /^CLOSED:/, 'lastState is CLOSED:<code>');
     assert.ok(priv(client).reconnectTimer != null, 'scheduleReconnect armed a retry');
+    // DGX-2122: the downtime gate only catches up after a real cut; this case
+    // models one 20 minutes long (the test's reconnect itself takes seconds).
+    priv(client).lastDisconnectedAt = new Date(Date.now() - 20 * 60_000);
 
     // Phase 6: the reconnect happens FOR REAL through the timer. Only
     // connect() is stubbed: it installs a brand-new sock B and runs the real
@@ -226,8 +229,11 @@ test('E2E: a reconnect flap inside the 60s cooldown asks for history once, never
       'cooldown: the burst is a no-op'
     );
 
-    // Cooldown expires: the same window is asked again.
+    // Cooldown expires: the same window is asked again. DGX-2122: the flap
+    // left the socket down only seconds, and this case is about the cooldown,
+    // so the cut is modelled long enough to pass the downtime gate.
     priv(client).lastReconnectBackfillAt = Date.now() - 61_000;
+    priv(client).lastDisconnectedAt = new Date(Date.now() - 20 * 60_000);
     const again = await client.backfillReconnectWindow();
     assert.equal(again.requested, 50);
     assert.equal(fetchCalls.length, 2, 'past the cooldown the window is asked again');

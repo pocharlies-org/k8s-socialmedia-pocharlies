@@ -1615,6 +1615,13 @@ export class StatusSendUncertainError extends Error {
  *   per run. Hard defensive ceiling 20000. `0` or negative = feature OFF.
  * - WA_RECONNECT_BACKFILL_MAX_MINUTES (default 15): wall-clock ceiling for one
  *   run. Hard defensive ceiling 120. `0` or negative = no time cap.
+ * - WA_RECONNECT_BACKFILL_MIN_DOWNTIME_MINUTES (default 15, DGX-2122): how long
+ *   the socket must have been DOWN before an `open` asks for catch-up at all —
+ *   the downtime decides WHEN, never how much (the ceilings above stay Dani's).
+ *   A seconds-long blip is re-delivered by WhatsApp on resume; asking for 2000
+ *   messages over 40 chats after every one is what the phone shows as a
+ *   permanent "sincronizándose". Hard defensive ceiling 120. `0` or negative =
+ *   no gate (catch up on every open, the pre-DGX-2122 behaviour).
  *
  * Batch per chat is 50 — the maximum the Postgres-side history machinery
  * (backfillHistory / messaging-history.set) handles per request; the phone
@@ -1622,15 +1629,18 @@ export class StatusSendUncertainError extends Error {
  */
 export function reconnectBackfillLimitsFromEnv(
   env: NodeJS.ProcessEnv = process.env
-): { maxMessages: number; maxRunMs: number; batchSize: number } | null {
+): { maxMessages: number; maxRunMs: number; minDowntimeMs: number; batchSize: number } | null {
   const rawMax = parseInt(env.WA_RECONNECT_BACKFILL_MAX_MESSAGES ?? '', 10);
   const rawMinutes = parseInt(env.WA_RECONNECT_BACKFILL_MAX_MINUTES ?? '', 10);
+  const rawMinDowntime = parseInt(env.WA_RECONNECT_BACKFILL_MIN_DOWNTIME_MINUTES ?? '', 10);
   const max = Number.isNaN(rawMax) ? 2000 : rawMax;
   if (max <= 0) return null;
   const minutes = Number.isNaN(rawMinutes) ? 15 : rawMinutes;
+  const minDowntime = Number.isNaN(rawMinDowntime) ? 15 : rawMinDowntime;
   return {
     maxMessages: Math.min(max, 20000),
     maxRunMs: minutes > 0 ? Math.min(minutes, 120) * 60_000 : 0,
+    minDowntimeMs: minDowntime > 0 ? Math.min(minDowntime, 120) * 60_000 : 0,
     batchSize: 50,
   };
 }
@@ -1718,6 +1728,10 @@ export class BaileysClient extends EventEmitter {
   private readonly reconnectBackfillLimits = reconnectBackfillLimitsFromEnv();
   private lastReconnectBackfillAt = 0;
   private reconnectBackfillInFlight = false;
+  // DGX-2122: the silent-session watchdog closes a stream that was dead for
+  // hours, but the socket itself is only down seconds — the downtime gate
+  // cannot see that hole, so the watchdog declares it here for the next open.
+  private forceBackfillOnNextOpen = false;
   // The phone answers an on-demand history request with `messaging-history.set`;
   // this holds the loop's waiter so batch N+1 only goes out after batch N landed.
   private pendingHistoryBatch: ((batch: Map<string, number>) => void) | null = null;
@@ -2742,6 +2756,9 @@ export class BaileysClient extends EventEmitter {
             (now - this.lastLiveMessageAt) / 60_000
           )}m — forcing reconnect`
         );
+        // DGX-2122: the hole is the stale window, not the seconds the forced
+        // close lasts — the downtime gate would otherwise skip this catch-up.
+        this.forceBackfillOnNextOpen = true;
         await this.reconnectNow('no live messages');
       }
       return;
@@ -9275,6 +9292,13 @@ export class BaileysClient extends EventEmitter {
    *
    * Chain-reconnect safety: a 60s cooldown between runs plus an in-flight
    * flag, so flapping sockets ask for history once, not once per `open`.
+   *
+   * DGX-2122 downtime gate: an `open` only asks for catch-up once the socket
+   * has been down WA_RECONNECT_BACKFILL_MIN_DOWNTIME_MINUTES (WhatsApp
+   * re-delivers a seconds-long blip on resume; a full 2000-message request on
+   * every blip is what the phone shows as "sincronizándose"). The watchdog's
+   * silent-session reconnect sets forceBackfillOnNextOpen: there the stream
+   * was dead for hours even though the socket closed seconds ago.
    */
   async backfillReconnectWindow(): Promise<{ requested: number; chats: number }> {
     // historySyncOnLogin ON means Baileys already syncs history on login —
@@ -9284,6 +9308,19 @@ export class BaileysClient extends EventEmitter {
     if (this.reconnectBackfillInFlight) return { requested: 0, chats: 0 };
     const now = Date.now();
     if (now - this.lastReconnectBackfillAt < 60_000) return { requested: 0, chats: 0 };
+    // DGX-2122: downtime gate — WHEN to catch up, never how much (the budget
+    // above stays Dani's). null lastDisconnectedAt = first open of the process:
+    // the pod was down for the whole time since the last socket, unknown ⇒ ask.
+    const downMs = this.lastDisconnectedAt ? now - this.lastDisconnectedAt.getTime() : Infinity;
+    if (!this.forceBackfillOnNextOpen && downMs < this.reconnectBackfillLimits.minDowntimeMs) {
+      this.logger.info(
+        `reconnect backfill skipped: socket down ${Math.round(downMs / 1000)}s < ${Math.round(
+          this.reconnectBackfillLimits.minDowntimeMs / 60_000
+        )}m`
+      );
+      return { requested: 0, chats: 0 };
+    }
+    this.forceBackfillOnNextOpen = false;
     this.reconnectBackfillInFlight = true;
     this.lastReconnectBackfillAt = now;
 
