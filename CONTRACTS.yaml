@@ -1191,7 +1191,10 @@ contracts:
       {error, failureClass} before Telegram is touched when ENABLE_SENDING is set to anything but "true"
       or EMERGENCY_DISABLE_SENDING=true (unset ENABLE_SENDING = on), the gate of http.telegram-connector.messages-edit.v1.
       Registered with the sending gate (the route predates the registry). The path, the body fields and
-      the 200 shape are contract: changing any is breaking — a new `.v2` entry beside this one.'
+      the 200 shape are contract: changing any is breaking — a new `.v2` entry beside this one. Each topic
+      carries an additive `iconEmoji` (string|null): the standard-emoji character of the custom-emoji icon
+      of the topic (Telegram `icon_emoji_id` resolved via getCustomEmojis), null when the topic has no icon
+      or the id cannot be resolved; consumers fall back to a generic marker. Additive — not a breaking change.'
   - id: http.telegram-connector.chats-forum-settings.v1
     kind: http-route
     value: /chats/:id/forum-settings
