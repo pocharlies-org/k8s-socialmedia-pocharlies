@@ -148,23 +148,6 @@ spec:
       - name: whatsapp-session-local-personal
         persistentVolumeClaim:
           claimName: whatsapp-session-local-personal
-      - name: legacy-session
-        persistentVolumeClaim:
-          claimName: whatsapp-session-data
-          readOnly: true
-      initContainers:
-      - name: migrate-session
-        image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.115@sha256:d6663b64593568f0d6ec35c0e6bad023747d7028e7596134abf51686963b422e
-        command:
-        - sh
-        - -c
-        - set -e; [ -f /new/.migrated ] && exit 0; find /new -mindepth 1 -delete; cp -a /old/. /new/; rm -rf /new/lost+found; touch /new/.migrated
-        volumeMounts:
-        - name: legacy-session
-          mountPath: /old
-          readOnly: true
-        - name: whatsapp-session-local-personal
-          mountPath: /new
 ---
 apiVersion: v1
 kind: Service
@@ -375,23 +358,6 @@ spec:
       - name: whatsapp-session-local-professional
         persistentVolumeClaim:
           claimName: whatsapp-session-local-professional
-      - name: legacy-session
-        persistentVolumeClaim:
-          claimName: whatsapp-session-data-professional
-          readOnly: true
-      initContainers:
-      - name: migrate-session
-        image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.115@sha256:d6663b64593568f0d6ec35c0e6bad023747d7028e7596134abf51686963b422e
-        command:
-        - sh
-        - -c
-        - set -e; [ -f /new/.migrated ] && exit 0; find /new -mindepth 1 -delete; cp -a /old/. /new/; rm -rf /new/lost+found; touch /new/.migrated
-        volumeMounts:
-        - name: legacy-session
-          mountPath: /old
-          readOnly: true
-        - name: whatsapp-session-local-professional
-          mountPath: /new
 ---
 apiVersion: v1
 kind: Service
