@@ -348,7 +348,6 @@ spec:
             - { name: NATS_URL, value: "nats://whatsapp-mcp-nats.whatsapp-mcp.svc.cluster.local:4222" }
             - { name: DATABASE_URL, value: "postgresql://$(DB_USER):$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp" }
             - { name: WHATSAPP_PROFESSIONAL_URL, value: "http://whatsapp-connector-professional.whatsapp-mcp.svc.cluster.local:3001" }
-            - { name: WHATSAPP_LEILA_URL, value: "http://whatsapp-connector-leila.whatsapp-mcp.svc.cluster.local:3001" }
             - { name: S3_ENDPOINT, value: "https://s3.sbg.io.cloud.ovh.net" }
             - { name: S3_BUCKET, value: "skirmshop-drive" }
             - { name: S3_REGION, value: "sbg" }
@@ -441,7 +440,6 @@ spec:
             - { name: REDIS_URL, value: "redis://socialmedia:$(SHARED_VALKEY_SOCIALMEDIA_PASSWORD)@shared-valkey-master.databases.svc.cluster.local:6379/0" }
             - { name: CONNECTOR_URL, value: "http://whatsapp-connector.whatsapp-mcp.svc.cluster.local:3001" }
             - { name: WHATSAPP_PROFESSIONAL_URL, value: "http://whatsapp-connector-professional.whatsapp-mcp.svc.cluster.local:3001" }
-            - { name: WHATSAPP_LEILA_URL, value: "http://whatsapp-connector-leila.whatsapp-mcp.svc.cluster.local:3001" }
             # SC-1144 (SC-705 P1): vinculos sub->cuentas (k8s/base/social-identity-bindings.yaml
             # -> ConfigMap social-identity-bindings, montado en /identity). ON desde el
             # flip de P1 (10-plan v3.2, APROBADO por el architect): cada llamante de

@@ -90,7 +90,7 @@ class RenderConnectorsTest(unittest.TestCase):
     def test_every_whatsapp_lan_host_is_behind_sso_chain(self):
         manifest, _ = rc.render(copy.deepcopy(REGISTRY))
         lans = [d for d in yaml.safe_load_all(manifest) if d and d["kind"] == "IngressRoute"]
-        self.assertGreaterEqual(len(lans), 3)  # personal, professional, leila
+        self.assertGreaterEqual(len(lans), 2)  # personal, professional (leila retirada 07-12)
         for lan in lans:
             hosts = {r["match"].split(" && ")[0] for r in lan["spec"]["routes"]}
             self.assertEqual(len(hosts), 1, lan["metadata"]["name"])

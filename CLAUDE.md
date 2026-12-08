@@ -15,20 +15,20 @@ Servidor MCP multi-plataforma (WhatsApp + Telegram + Instagram) que expone tools
 
 ## Multi-account (personal / professional / leila)
 
-El MCP enruta cada call a una de tres cuentas de WhatsApp (y dos de Telegram):
+El MCP enruta cada call a una de dos cuentas de WhatsApp activas (y dos de Telegram):
 
 | Account | Telegram | WhatsApp |
 |---|---|---|
 | `personal` (**default**) | `telegram-connector` — sesión `paxanguero` | `whatsapp-connector` — Baileys (número personal) |
 | `professional` | `telegram-connector-professional` — sesión `sauvageadminbot` (skirmshop) | `whatsapp-connector-professional` — Baileys (número de negocio) |
-| `leila` | — (sin conector Telegram; `accountId: 'leila'` + `channel: 'telegram'` = "not configured") | `whatsapp-connector-leila` — Baileys (número de Leila), **desplegada pero SIN emparejar** |
+| `leila` | — (sin conector Telegram; `accountId: 'leila'` + `channel: 'telegram'` = "not configured") | — (retirada 07-12, item 348; ver abajo) |
 
-- **Las tres cuentas de WhatsApp son Baileys (WhatsApp Web)** — cada una un Deployment con su número, sesión y PVC propia. NO se usa Cloud API (eliminado: el usuario no quiere pagar a Meta y quiere contestar a mano desde el móvil; Baileys es un dispositivo vinculado).
-- Para indicarle al MCP qué cuenta usar pasa `accountId: 'personal' | 'professional' | 'leila'` en la tool call (el parámetro canónico se llama `accountId`; el `account` interno de los handlers se deriva de él).
+- **Las cuentas de WhatsApp activas son Baileys (WhatsApp Web)** — `personal` y `professional`, cada una un Deployment con su número, sesión y PVC propia (`leila` retirada 07-12, item 348: nunca emparejó, se apaga su conector). NO se usa Cloud API (eliminado: el usuario no quiere pagar a Meta y quiere contestar a mano desde el móvil; Baileys es un dispositivo vinculado).
+- Para indicarle al MCP qué cuenta usar pasa `accountId: 'personal' | 'professional'` en la tool call (`leila` retirada 07-12: ya no es selector válido, `normalizeAccount('leila')` lanza). El parámetro canónico se llama `accountId`; el `account` interno de los handlers se deriva de él.
 - Default global: `personal`. Si el chat es claramente de skirmshop/business → pasar `professional`.
 - Para agentes/sesiones de Claude/Codex/OpenClaw que NO sean específicamente "hogar"/"familia", la guía es: **siempre `account: 'professional'`** salvo que el chat destino sea familiar/personal.
 - Vincular el número professional: escanear el QR en `https://whatsapp-pro.e-dani.com/qr/page`.
-- Vincular el número de Leila (pendiente del operador — SC-1144 criterio 2): QR **solo por LAN** en `https://whatsapp-leila.lan.e-dani.com/qr/page` (botón de renovar activo vía `ALLOW_WEB_RENEW`, igual que professional). NUNCA exponerla al edge: la página pública del personal (`whatsapp.e-dani.com`) es legado y no se replica.
+- **Leila retirada (07-12, item 348)**: Dani ya no usa ese número. El conector `whatsapp-connector-leila` se retira (nunca llegó a emparejarse; SC-1144 criterio 2 sin efecto). La cuenta queda declarada con `enabled: false` (como telegram:leila, SC-4749): `leila` sale de los namespaces activos pero su prefijo `leila:` histórico sigue decodificándose.
 
 DB scoping (migración 002): los ids de la cuenta `personal` no llevan prefijo (compat con ~449k filas existentes); los de `professional` van prefijados `professional:` y los de `leila` `leila:`. La columna `account` está indexada para filtros rápidos.
 
@@ -147,7 +147,7 @@ Tres piezas, todas por GitOps (rama `feat/infra-112-p6-integration` → PR → `
   Se ingresa con el marcador que ya existía: `source=baileys_history_sync`
   (`connectors/whatsapp-web/src/baileys-client.ts`) — nunca un marcador nuevo.
   Los env se declaran en el registro de cuentas `k8s/base/social-accounts.json` (bloque `deploy.env`
-  de las tres cuentas WhatsApp) y viajan a los pods vía `k8s/base/generated/connectors.yaml`
+  de las cuentas WhatsApp activas) y viajan a los pods vía `k8s/base/generated/connectors.yaml`
   (renderizado por `scripts/render-connectors.py`; CI falla si está obsoleto con `--check`).
   `WA_HISTORY_SYNC_ON_LOGIN` global sigue SIN activarse: todo histórico queda acotado por estos env.
   Test: `src/reconnect-backfill.test.ts` (topes, orden por actividad, corte de 20 h que llega a "ahora",
@@ -203,7 +203,7 @@ Tras el refactor del 2026-05-07 (commit `6791fae`), todo bajo carpetas dedicadas
 |----------|--------|--------|-------|
 | WhatsApp Web personal | 3001 | ✅ | Baileys, número personal; sesión en PVC `whatsapp-session-local-personal` (`local-path-retain` en `ubuntu`, INFRA-1702) |
 | WhatsApp Web professional | 3001 | ✅ | Baileys, número de negocio; deploy `whatsapp-connector-professional`, PVC `whatsapp-session-local-professional` |
-| WhatsApp Web leila | 3001 | 🟡 desplegada, sin emparejar | Baileys, número de Leila (SC-1144 fase 2); deploy `whatsapp-connector-leila`, PVC `whatsapp-session-local-leila` (arranca vacío → pedirá QR por LAN en `whatsapp-leila.lan.e-dani.com/qr/page`) |
+| WhatsApp Web leila | — | ⛔ retirada 07-12 (item 348) | Dani ya no usa el número; deploy/PVC/IngressRoute `whatsapp-connector-leila` fuera (nunca emparejó). Cuenta declarada `enabled: false` (SC-1144 fase 2) |
 | Telegram | 3002 | ✅ | gramjs (send + realtime); personal + professional |
 | Telegram-sync | 3080 | ✅ | telethon, ingestion → Postgres |
 | Instagram | 3003 | ✅ 2 cuentas | skirmshop (~7.135), barbelpapis (~14.949) |

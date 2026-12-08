@@ -97,7 +97,8 @@
       ],
       "migrateFromPvc": "whatsapp-session-data-leila"
     },
-    "brainInstance": "leila"
+    "brainInstance": "leila",
+    "enabled": false
   },
   {
     "channel": "telegram",

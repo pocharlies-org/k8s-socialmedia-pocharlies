@@ -153,7 +153,7 @@ Total de casos Jest: **pendiente de medir**.
   Telegram lleva `DATABASE_URL` desde B2 (`render-connectors.py`); sin clave no abre la base. Sin purga todavía (pocas filas: solo respuestas
   de Postia); el seguimiento para extraer el núcleo común de `send-idempotency` a `shared` es del tech-lead (B2.9).
 - Nombres heredados: directorio `mcp-socialmedia`, repo `whatsappmcp`, imágenes `whatsappmcp-*`: no renombrar (rompe pins y contratos).
-- Hosts `*.lan.e-dani.com` de los conectores de WhatsApp (`whatsapp`, `whatsapp-pro`, `whatsapp-leila`; IngressRoutes generadas por `render-connectors.py`): `/api/public` va a `connector-public-api-deny`; `/qr` **y el resto del host** (`/api/v1/*`, `/status`) van tras `sso-chain` (ns `keycloak`, SKIRM-110; antes solo `/qr`, y `GET /api/v1/auth/qr` de leila respondía 200 sin credencial en la LAN). Los clientes de máquina no usan esos hosts: llaman al Service interno (`<conector>.whatsapp-mcp.svc.cluster.local:3001`, con el HMAC); un cliente nuevo que apunte a un host `.lan` recibe la redirección a Keycloak.
+- Hosts `*.lan.e-dani.com` de los conectores de WhatsApp (`whatsapp`, `whatsapp-pro`; IngressRoutes generadas por `render-connectors.py`): `/api/public` va a `connector-public-api-deny`; `/qr` **y el resto del host** (`/api/v1/*`, `/status`) van tras `sso-chain` (ns `keycloak`, SKIRM-110; antes solo `/qr`, y `GET /api/v1/auth/qr` de leila respondía 200 sin credencial en la LAN). Los clientes de máquina no usan esos hosts: llaman al Service interno (`<conector>.whatsapp-mcp.svc.cluster.local:3001`, con el HMAC); un cliente nuevo que apunte a un host `.lan` recibe la redirección a Keycloak.
 - WhatsApp Web personal usa sesión persistente: perderla exige re-emparejar (`http.whatsapp-pairing…`).
 - `auto-reply-worker` personal está deshabilitado (tombstone): las respuestas de WhatsApp Business las lleva Synapse.
 - `leila` no tiene banco en Hindsight (solo `personal`): su búsqueda semántica contesta la de texto con `fallbackReason`; su `brainInstance` (INFRA-554) solo decide el tenant de Synapse de sus ventanas.
@@ -181,10 +181,10 @@ Total de casos Jest: **pendiente de medir**.
   el Deployment `mcp-server` es el ingestor y no firma). Ausente o vacía, el proceso no arranca. El valor por defecto del repositorio (`dev-secret-change-in-production`) registra un error,
   una vez por proceso, y arranca; con `CONNECTOR_SECRET_STRICT=true` en el Deployment, lo rechaza y el proceso no arranca. Así un pin de la imagen nunca depende del orden en que se cambia la
   clave, y el estricto se activa donde y cuando la clave propia ya está puesta.
-  **Cómo se activa**: por Deployment, igual en `mcp-sse` y en los tres conectores de WhatsApp, en `k8s/overlays/prod` (parche del Deployment, junto al pin de su imagen en
-  `patch-image.yaml`), **nunca en `base/`**: una variable nueva en la plantilla del pod reinicia los tres conectores fuera de la ventana (SKIRM-88). Orden: (1) la clave propia en el Secret,
+  **Cómo se activa**: por Deployment, igual en `mcp-sse` y en los dos conectores de WhatsApp, en `k8s/overlays/prod` (parche del Deployment, junto al pin de su imagen en
+  `patch-image.yaml`), **nunca en `base/`**: una variable nueva en la plantilla del pod reinicia los dos conectores fuera de la ventana (SKIRM-88). Orden: (1) la clave propia en el Secret,
   (2) comprobar por sha256, sin imprimirla, que ya no es el valor por defecto, (3) `mcp-sse`: pin de la imagen de `mcp-server` y el interruptor en el mismo commit, (4) un conector cada vez
-  (leila, professional, personal) con su pin y su interruptor en el mismo commit, con `restartCount` estable y la sesión sin re-emparejar. El interruptor se retira cuando el estricto pase a
+  (professional, personal) con su pin y su interruptor en el mismo commit, con `restartCount` estable y la sesión sin re-emparejar. El interruptor se retira cuando el estricto pase a
   ser el valor por defecto (SC-2149). Prueba de cierre: un GET firmado con el valor por defecto a `/api/public/chats` responde 401 en cada conector.
 - `/api/public/*` del conector de Telegram (SKIRM-111): `dialogs`, `messages/:chatId` y `send/:chatId` exigen la firma HMAC del conector (`createPublicRouter` en
   `connectors/telegram/src/api/public-routes.ts`, con el `authMiddleware` de `/api/v1`; no hay ruta de Traefik hacia Telegram, llegan los pods del namespace, el dashboard y el host). Un GET firma `{}`;
@@ -213,7 +213,7 @@ Total de casos Jest: **pendiente de medir**.
 - Un borrado que llega antes de su post (SKIRM-106): para un post de canal o un estado, `handleInboundMutation` anota en memoria (`noteRevokeBeforePost` en `statuses.ts`) el revoke que no encontró fila, con clave `<chat>|<id de WhatsApp>` tal como llega (antes de componer el id y sin prefijo de cuenta, así ni el orden de llegada ni el id compuesto dan la tumba a otro canal), y `ingestMessage` la consume (`takeRevokeBeforePost`) justo después de guardar el post y lo marca borrado como cualquier revoke (el contenido se queda y sale `message-update DELETED`). Como mucho 2000 anotaciones (sale la más antigua) y 24 h de vida. **Límite**: no sobrevive a un reinicio y cubre la carrera dentro de un proceso (lote de reconexión, historia); una tumba durable sería una migración 022 aparte. Dos líneas `info` para medirla: «found no post: remembered» y «arrived before its post: applied».
 - **Serving por sub (SC-705/SC-1144, WhatsApp por usuario).** Un usuario humano no comparte el proceso del
   conector de casa: cada sesión emparejada se sirve desde SU Deployment nombrado
-  (`whatsapp-connector-<accountId>`, p. ej. `whatsapp-connector-leila` en ns `whatsapp-mcp`),
+  (`whatsapp-connector-<accountId>` en ns `whatsapp-mcp`; el único que hubo, el de `leila`, se retiró el 07-12, item 348),
   generado desde `k8s/base/social-accounts.json` con `python3 scripts/render-connectors.py` (única vía a
   `k8s/base/generated/connectors.yaml`; nunca a mano — CI `--check`). La sesión del almacén cifrado
   (`shared/src/session-store/`, tabla `user_channel_credentials` en la DB `whatsappmcp`) se selecciona por
