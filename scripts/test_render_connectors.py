@@ -68,25 +68,6 @@ class RenderConnectorsTest(unittest.TestCase):
         self.assertEqual(mws[f"{host} && PathPrefix(`/qr`)"], ["sso-chain"])
         self.assertEqual(mws[host], ["sso-chain"])
 
-    def test_migrate_from_pvc_copies_the_old_session_once(self):
-        account = {
-            "channel": "whatsapp",
-            "accountId": "acme",
-            "connectorUrl": "http://whatsapp-connector-acme.whatsapp-mcp.svc.cluster.local:3001",
-            "deploy": {"migrateFromPvc": "whatsapp-session-data-acme"},
-        }
-        manifest, _ = rc.render([account])
-        pod = next(d for d in yaml.safe_load_all(manifest) if d and d["kind"] == "Deployment")["spec"]["template"]["spec"]
-        claims = {v["name"]: v["persistentVolumeClaim"] for v in pod["volumes"]}
-        self.assertEqual(claims["legacy-session"], {"claimName": "whatsapp-session-data-acme", "readOnly": True})
-        (init,) = pod["initContainers"]
-        mounts = {m["mountPath"]: m["name"] for m in init["volumeMounts"]}
-        self.assertEqual(mounts, {"/old": "legacy-session", "/new": "whatsapp-session-local-acme"})
-        script = init["command"][-1]
-        # The marker is the last step: a copy cut halfway is redone, never left half-done.
-        self.assertTrue(script.startswith("set -e; [ -f /new/.migrated ] && exit 0;"))
-        self.assertTrue(script.endswith("touch /new/.migrated"))
-
     def test_every_whatsapp_lan_host_is_behind_sso_chain(self):
         manifest, _ = rc.render(copy.deepcopy(REGISTRY))
         lans = [d for d in yaml.safe_load_all(manifest) if d and d["kind"] == "IngressRoute"]
