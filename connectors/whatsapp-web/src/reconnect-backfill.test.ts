@@ -375,81 +375,73 @@ test('messaging-history.set during the armed window ingests with source=baileys_
 // F. Downtime gate (DGX-2122): WHEN to catch up, never how much
 // ---------------------------------------------------------------------------
 
-test("DGX-2122: a seconds-long blip asks for nothing; a real cut asks with Dani's budget", async () => {
+/** DGX-2122: one anchored chat, the gate at `minDowntime`, no socket and no DB. */
+function gateHarness(minDowntime: string, extra: Record<string, string> = {}) {
   const restoreEnv = useBackfillEnv({
     CONNECTOR_ACCOUNT: 'professional',
     WA_RECONNECT_BACKFILL_MAX_MESSAGES: '200',
-    WA_RECONNECT_BACKFILL_MIN_DOWNTIME_MINUTES: '15',
+    WA_RECONNECT_BACKFILL_MIN_DOWNTIME_MINUTES: minDowntime,
     WA_RECONNECT_BACKFILL_BATCH_TIMEOUT_MS: '5',
+    ...extra,
   });
   resetDurableStoreStateForTests();
   const fetchCalls: FetchCall[] = [];
   const { restore } = stubPool(sql => (isAnchorSelect(sql) ? anchorRow(1, 30) : []));
+  const { client, handlers } = makeClientWithSock(fetchCalls);
+  return { client, handlers, fetchCalls, restore, restoreEnv };
+}
+
+test("DGX-2122: a seconds-long blip asks for nothing; a real cut asks with Dani's budget", async () => {
+  const h = gateHarness('15');
   try {
-    const { client, handlers } = makeClientWithSock(fetchCalls);
     // The socket was down 30 s: WhatsApp re-delivers those on resume, and a
     // full request is what the phone shows as "sincronizándose".
-    priv(client).lastDisconnectedAt = new Date(Date.now() - 30_000);
-    await fireOpenAwaitBackfill(client, handlers);
-    assert.equal(fetchCalls.length, 0, 'a blip never asks for the budget');
+    priv(h.client).lastDisconnectedAt = new Date(Date.now() - 30_000);
+    await fireOpenAwaitBackfill(h.client, h.handlers);
+    assert.equal(h.fetchCalls.length, 0, 'a blip never asks for the budget');
 
     // Down 20 min: the hole is real — same budget, same loop as before.
-    priv(client).lastDisconnectedAt = new Date(Date.now() - 20 * 60_000);
-    await fireOpenAwaitBackfill(client, handlers);
-    assert.equal(fetchCalls.length, 1, 'a cut past the gate asks for catch-up');
-    assert.equal(fetchCalls[0].count, 50, 'batch of 50 from the chat anchor');
+    priv(h.client).lastDisconnectedAt = new Date(Date.now() - 20 * 60_000);
+    await fireOpenAwaitBackfill(h.client, h.handlers);
+    assert.equal(h.fetchCalls.length, 1, 'a cut past the gate asks for catch-up');
+    assert.equal(h.fetchCalls[0].count, 50, 'batch of 50 from the chat anchor');
   } finally {
-    restore();
-    restoreEnv();
+    h.restore();
+    h.restoreEnv();
   }
 });
 
 test('DGX-2122: MIN_DOWNTIME 0 disables the gate — a blip asks like before the gate', async () => {
-  const restoreEnv = useBackfillEnv({
-    CONNECTOR_ACCOUNT: 'professional',
-    WA_RECONNECT_BACKFILL_MAX_MESSAGES: '200',
-    WA_RECONNECT_BACKFILL_MIN_DOWNTIME_MINUTES: '0',
-    WA_RECONNECT_BACKFILL_BATCH_TIMEOUT_MS: '5',
-  });
-  resetDurableStoreStateForTests();
-  const fetchCalls: FetchCall[] = [];
-  const { restore } = stubPool(sql => (isAnchorSelect(sql) ? anchorRow(1, 30) : []));
+  const h = gateHarness('0');
   try {
-    const { client, handlers } = makeClientWithSock(fetchCalls);
-    priv(client).lastDisconnectedAt = new Date(Date.now() - 30_000);
-    await fireOpenAwaitBackfill(client, handlers);
-    assert.equal(fetchCalls.length, 1, 'gate off: the blip asks as it did pre-DGX-2122');
+    priv(h.client).lastDisconnectedAt = new Date(Date.now() - 30_000);
+    await fireOpenAwaitBackfill(h.client, h.handlers);
+    assert.equal(h.fetchCalls.length, 1, 'gate off: the blip asks as it did pre-DGX-2122');
   } finally {
-    restore();
-    restoreEnv();
+    h.restore();
+    h.restoreEnv();
   }
 });
 
 test('DGX-2122: the silent-session watchdog keeps its catch-up despite the seconds-long forced blip', async () => {
-  const restoreEnv = useBackfillEnv({
-    CONNECTOR_ACCOUNT: 'professional',
-    WA_RECONNECT_BACKFILL_MAX_MESSAGES: '200',
-    WA_RECONNECT_BACKFILL_MIN_DOWNTIME_MINUTES: '15',
-    WA_RECONNECT_STALE_MESSAGES_MINUTES: '120',
-    WA_RECONNECT_BACKFILL_BATCH_TIMEOUT_MS: '5',
-  });
-  resetDurableStoreStateForTests();
-  const fetchCalls: FetchCall[] = [];
-  const { restore } = stubPool(sql => (isAnchorSelect(sql) ? anchorRow(1, 30) : []));
+  const h = gateHarness('15', { WA_RECONNECT_STALE_MESSAGES_MINUTES: '120' });
   try {
-    const { client, handlers } = makeClientWithSock(fetchCalls);
     // The 01-12 incident: CONNECTED for 3 h with nothing arriving. The
     // watchdog forces a reconnect whose close→open lasts only seconds —
     // without the forced flag the downtime gate would swallow this catch-up.
-    priv(client).reconnectNow = async () => {
-      priv(client).lastDisconnectedAt = new Date();
+    priv(h.client).reconnectNow = async () => {
+      priv(h.client).lastDisconnectedAt = new Date();
     };
-    priv(client).lastLiveMessageAt = Date.now() - 3 * 60 * 60 * 1000;
-    await priv(client).runWatchdog();
-    await fireOpenAwaitBackfill(client, handlers);
-    assert.equal(fetchCalls.length, 1, 'the watchdog declares the hole; the gate does not eat it');
+    priv(h.client).lastLiveMessageAt = Date.now() - 3 * 60 * 60 * 1000;
+    await priv(h.client).runWatchdog();
+    await fireOpenAwaitBackfill(h.client, h.handlers);
+    assert.equal(
+      h.fetchCalls.length,
+      1,
+      'the watchdog declares the hole; the gate does not eat it'
+    );
   } finally {
-    restore();
-    restoreEnv();
+    h.restore();
+    h.restoreEnv();
   }
 });
