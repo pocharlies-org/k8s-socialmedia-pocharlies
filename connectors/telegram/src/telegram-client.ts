@@ -1352,6 +1352,26 @@ export class TelegramClientWrapper extends EventEmitter {
   async getForumTopics(chatId: string, limit: number = 100, query: string = ''): Promise<any[]> {
     if (!this.connected) throw new Error('Not connected');
     const topics = await this.client.getForumTopics(toMtcutePeer(chatId), { limit, query });
+    // El icono de un tópico es un custom emoji (iconEmojiId); no hay carácter
+    // plano en el RawForumTopic. Se resuelve el id a su emoji estándar de una
+    // vez para todos (getCustomEmojis) para no abrir una petición por tópico.
+    // shortcut: se pinta el emoji representativo del custom emoji, no su
+    //            gráfico animado; un id sin resolver (borrado/no disponible)
+    //            queda null y la consola muestra el marcador genérico.
+    const emojiById = new Map<string, string>();
+    const ids = topics
+      .map(t => t.iconCustomEmoji)
+      .filter((x): x is NonNullable<typeof x> => x != null);
+    if (ids.length) {
+      try {
+        const stickers = await this.client.getCustomEmojis(ids);
+        stickers.forEach((st, i) => {
+          if (st?.emoji) emojiById.set(ids[i].toString(), st.emoji);
+        });
+      } catch {
+        // sin resolución: los tópicos salen igual, solo sin icono
+      }
+    }
     return topics.map(topic => {
       let lastMessage: any = null;
       try {
@@ -1377,6 +1397,7 @@ export class TelegramClientWrapper extends EventEmitter {
         unreadReactionsCount: topic.unreadReactionsCount,
         lastRead: topic.lastRead,
         lastMessage,
+        iconEmoji: topic.iconCustomEmoji ? emojiById.get(topic.iconCustomEmoji.toString()) ?? null : null,
       };
     });
   }
