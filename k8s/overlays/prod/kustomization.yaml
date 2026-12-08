@@ -325,8 +325,8 @@ images:
   # recoge a los 120 s la sesión cuya última corriente murió (antes 10 min: 37 sesiones con 6
   # conexiones) y las líneas de sesión llevan sub/ip/ua para nombrar quién reconecta.
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.244
-    digest: sha256:fdae1b51f6db7703dcfa5fdfd00955cef940d22c953dbf4ceed6488a3fc45293
+    newTag: v1.3.249
+    digest: sha256:a266ca940f7d464cb393e51127cead13de4ccb02dab8905ee0b547ccef482ac3
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).
