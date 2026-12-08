@@ -96,7 +96,14 @@ export async function publishVoicePending(
         body,
         signal: AbortSignal.timeout(10_000),
       });
-      if (res.ok) return true;
+      if (res.ok) {
+        // DGX-2106: the success leg leaves a trace too; without it "media stored,
+        // nothing in the queue" cannot be told from "event published and consumed".
+        logger?.info(
+          `voice-pending event published for ${ev.messageId} (${ev.account}, ${ev.waMessageId})`
+        );
+        return true;
+      }
       retryable = res.status === 429 || res.status >= 500;
       if (!retryable) {
         logger?.warn(
@@ -135,8 +142,18 @@ export function publishVoicePendingBestEffort(
   ev: VoicePendingEvent,
   logger?: VoiceEventsLogger
 ): void {
-  if (!cfg) return;
-  void publishVoicePending(cfg, ev, logger).catch(() => {
+  if (!cfg) {
+    // DGX-2106: an unconfigured publisher used to be a silent no-op, so an audio
+    // stored with no event queued looked exactly like a healthy ingest.
+    logger?.warn(
+      `voice-pending event NOT published for ${ev.messageId}: ` +
+        'SYNAPSE_EVENTOS_URL/WHATSAPP_WEBHOOK_SECRET unset in the connector'
+    );
+    return;
+  }
+  void publishVoicePending(cfg, ev, logger).catch((err: unknown) => {
     /* publishVoicePending never throws; belt & braces for a bad fetchImpl */
+    const detail = err instanceof Error ? err.message : String(err);
+    logger?.warn(`voice-pending event publish crashed for ${ev.messageId}: ${detail}`);
   });
 }
