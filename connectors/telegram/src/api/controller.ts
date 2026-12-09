@@ -623,6 +623,23 @@ export function createRouter(
   }
 
   /**
+   * Guard común de las cuatro rutas de tópico: conexión + :topicId del path.
+   * Devuelve el id, o null si ya se ha respondido (503 / 400).
+   */
+  function topicGuard(req: Request, res: Response): number | null {
+    if (!client.isClientConnected()) {
+      res.status(503).json({ error: 'Not connected to Telegram' });
+      return null;
+    }
+    const topicId = parseTopicId(req.params.topicId);
+    if (topicId === null) {
+      res.status(400).json({ error: 'Invalid topicId' });
+      return null;
+    }
+    return topicId;
+  }
+
+  /**
    * POST /chats/:id/topics - Create a forum topic
    */
   router.post('/chats/:id/topics', requireSending, (req: Request, res: Response): void => {
@@ -662,16 +679,8 @@ export function createRouter(
     (req: Request, res: Response): void => {
       void (async () => {
         try {
-          if (!client.isClientConnected()) {
-            res.status(503).json({ error: 'Not connected to Telegram' });
-            return;
-          }
-
-          const topicId = parseTopicId(req.params.topicId);
-          if (topicId === null) {
-            res.status(400).json({ error: 'Invalid topicId' });
-            return;
-          }
+          const topicId = topicGuard(req, res);
+          if (topicId === null) return;
 
           const { title, closed, hidden, clearIcon, iconEmojiId } = req.body;
           if (
@@ -722,16 +731,8 @@ export function createRouter(
     (req: Request, res: Response): void => {
       void (async () => {
         try {
-          if (!client.isClientConnected()) {
-            res.status(503).json({ error: 'Not connected to Telegram' });
-            return;
-          }
-
-          const topicId = parseTopicId(req.params.topicId);
-          if (topicId === null) {
-            res.status(400).json({ error: 'Invalid topicId' });
-            return;
-          }
+          const topicId = topicGuard(req, res);
+          if (topicId === null) return;
           if (typeof req.body.closed !== 'boolean') {
             res.status(400).json({ error: 'closed must be a boolean' });
             return;
@@ -760,16 +761,8 @@ export function createRouter(
     (req: Request, res: Response): void => {
       void (async () => {
         try {
-          if (!client.isClientConnected()) {
-            res.status(503).json({ error: 'Not connected to Telegram' });
-            return;
-          }
-
-          const topicId = parseTopicId(req.params.topicId);
-          if (topicId === null) {
-            res.status(400).json({ error: 'Invalid topicId' });
-            return;
-          }
+          const topicId = topicGuard(req, res);
+          if (topicId === null) return;
           if (typeof req.body.pinned !== 'boolean') {
             res.status(400).json({ error: 'pinned must be a boolean' });
             return;
@@ -799,16 +792,8 @@ export function createRouter(
     (req: Request, res: Response): void => {
       void (async () => {
         try {
-          if (!client.isClientConnected()) {
-            res.status(503).json({ error: 'Not connected to Telegram' });
-            return;
-          }
-
-          const topicId = parseTopicId(req.params.topicId);
-          if (topicId === null) {
-            res.status(400).json({ error: 'Invalid topicId' });
-            return;
-          }
+          const topicId = topicGuard(req, res);
+          if (topicId === null) return;
 
           const result = await client.deleteForumTopic(req.params.id, topicId);
           res.json(result);

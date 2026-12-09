@@ -78,3 +78,28 @@ export async function getFirmado(
   });
   return { status: res.status, body: (await res.json()) as Record<string, unknown> };
 }
+
+/**
+ * Signed call of any method against a served connector — una copia, no una por
+ * spec (moderation-routes y sending-gate tenían la suya). GET firma `{}` y no
+ * manda body; sin `body` se firma `{}` y tampoco se manda.
+ */
+export async function callFirmado(
+  base: string,
+  method: string,
+  path: string,
+  secret: string,
+  body?: unknown
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const ts = Math.floor(Date.now() / 1000);
+  const res = await fetch(`${base}${path}`, {
+    method,
+    headers: {
+      'content-type': 'application/json',
+      'x-connector-timestamp': String(ts),
+      'x-connector-signature': generateHMACSignature(body ?? {}, ts, secret),
+    },
+    ...(method === 'GET' || body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+}

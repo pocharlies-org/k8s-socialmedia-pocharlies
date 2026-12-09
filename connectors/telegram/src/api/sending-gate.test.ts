@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import express from 'express';
-import { generateHMACSignature } from '@mcp-socialmedia/shared';
 import { createRouter } from './controller';
+import { callFirmado } from '../test-harness';
 import { createPublicRouter } from './public-routes';
 import type { TelegramClientWrapper } from '../telegram-client';
 
@@ -67,20 +67,8 @@ async function serve() {
   return { base, calls };
 }
 
-async function call(base: string, method: string, path: string, body?: unknown) {
-  const ts = Math.floor(Date.now() / 1000);
-  const signedBody = body ?? {};
-  const res = await fetch(`${base}${path}`, {
-    method,
-    headers: {
-      'content-type': 'application/json',
-      'x-connector-timestamp': String(ts),
-      'x-connector-signature': generateHMACSignature(signedBody, ts, SECRET),
-    },
-    ...(method === 'GET' || body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-  return { status: res.status, body: (await res.json()) as Record<string, unknown> };
-}
+const call = (base: string, method: string, path: string, body?: unknown) =>
+  callFirmado(base, method, path, SECRET, body);
 
 const OUTWARD: Array<[string, string, unknown?]> = [
   ['POST', `/api/v1/messages/${CHAT}`, { text: 'hola' }],
