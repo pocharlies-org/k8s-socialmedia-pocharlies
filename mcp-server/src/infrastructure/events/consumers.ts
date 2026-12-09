@@ -114,8 +114,8 @@ export class EventConsumers {
       this.subscriptions.push(chatSub);
 
       // Instagram — wildcard `instagram.>` covers all of:
-      // instagram.{account}.{type}.received  →  e.g. instagram.skirmshop.dm.received
       // instagram.{account}.{type}.received  →  e.g. instagram.barbelpapis.comment.received
+      // instagram.{account}.{type}.sent      →  e.g. instagram.skirmshop.dm.sent (our own sends, DGX-1978)
       if (this.instagramService) {
         const igSub = this.nc.subscribe('instagram.>', {
           callback: async (err, msg) => {

@@ -16,14 +16,29 @@ patches:
   # SC-1197 encendido: SOCIAL_PAIRING_API=on + replicas 1 + CREDENTIAL_STORE_ENABLED
   # en social-api y los dos pools. Rollback = revert de este fichero y su linea.
   - path: patch-social-pairing-on.yaml
+  # DGX-1235: correo-bridge a 1 réplica, con entrada y salida (ENABLE_OUTBOUND "true").
+  - path: patch-correo-bridge-on.yaml
+  # INFRA-125 (INFRA-746 B): moderacion del bot Sauvage a on en prod (veredicto
+  # SÍ de security, Request INFRA-1518). Rollback = revert de este fichero y su linea.
+  - path: patch-sauvage-moderacion-on.yaml
+  # SC-4836: leen CONNECTOR_SHARED_SECRET por env; Reloader los reinicia cuando su Secret cambia
+  # (31-10 una rotación no llegó a los pods hasta un rollout restart manual).
+  - target:
+      kind: Deployment
+      name: ^(telegram-sync|telegram-sync-professional|whatsapp-pairing)$
+    patch: |-
+      - op: add
+        path: /metadata/annotations/reloader.stakater.com~1auto
+        value: "true"
 images:
   # The original Socialmedia v2 cutover remains pinned for unchanged services.
   # SC-1197 encendido: mcp-server advances v1.3.55 -> v1.3.57 (run
   # 36135670213, deploy/prod@115c066 — the tip that carries #70..#85: the P1a
   # baileys pairing pool, the P1b/P2/P4b social-api routes and the SC-1243
   # status fix). This block rewrites EVERY consumer of the image name, so the
-  # advance also moves the house mcp-server, mcp-sse, the brain-ingest CronJob
-  # and the PreSync migrate Job — the repo's established pin pattern (PRs
+  # advance also moves the house mcp-server, mcp-sse, the brain CronJobs
+  # (brain-windows since INFRA-364) and the PreSync migrate Job — the repo's
+  # established pin pattern (PRs
   # 73/76/78 did exactly this). All of them set DATABASE_URL, which the code
   # requires since SC-1239 C2 (#84), and migrate.ts's `_migrations` ledger
   # skips what 007/008 already applied.
@@ -37,19 +52,351 @@ images:
   # patch-image.yaml, now the authority for those two names.
   # telegram-sync is SESSION-LESS (ingests via the connector NATS+HTTP API,
   # holds no Telethon session) and has no legacy DGX webhook path.
+  # SKIRM-101 08-10: v1.3.82 -> v1.3.105 (run 37739696589, deploy/prod@129b8ea: #229 —
+  # recuperacion de medios de Telegram con tope de 8 intentos por mensaje; sin migraciones
+  # SQL). Digest checked against Harbor (crane). Moves telegram-sync and
+  # telegram-sync-professional (same image name); the connector side is in patch-image.yaml.
+  # SKIRM-111 10-10: v1.3.105 -> v1.3.110 (run 38021085868, deploy/prod@8c9ee62): #251,
+  # telegram-sync firma POST /api/public/send (y la lectura) con la firma HMAC del conector. El
+  # conector de Telegram (v1.3.105) aun no exige la firma: un consumidor que firma no rompe nada.
+  # Digest comprobado en Harbor (crane).
+  # SC-4836 07-11: v1.3.110 -> v1.3.142 (run 42328277914, deploy/prod@c8ad657): #468, un 401/403
+  # del conector (firma rechazada) ya no gasta intentos de medios. Arrastra los cambios de
+  # telegram-sync de #74 (21-10) que no estaban desplegados (decisión de Dani). Digest de Harbor.
+  # DGX-1591 17-11: v1.3.142 -> v1.3.153 (run 43985381231, deploy/prod@caf78d5): #498 fija
+  # av<19 (PyAV 19 quitó el metadata_errors que faster-whisper pasa a av.open y el worker
+  # transcriber moría en cada audio) y arrastra el worker de voz por evento de DGX-1640.
+  # Digest de Harbor (crane).
+  # SC-5827 17-11: v1.3.153 -> v1.3.154 (run 44078201664, deploy/prod@42c8541): #505, telegram-sync sin el
+  # proxy /brain-chat (y sin el NameError de httpx que dejaba). Digest comprobado en Harbor (crane digest).
+  # INFRA-1501 P3 21-11: v1.3.154 -> v1.3.201 (Release Production run 44902574357, deploy/prod@f6efc89:
+  # los Dockerfiles aligerados de INFRA-540/P2; el +16,2% de comprimido es crecimiento de app, ruling
+  # del tech-lead en 10-plan.md de INFRA-540 — se pinea igual). Digest comprobado en Harbor (crane digest).
+  # DGX-1834 27-11: v1.3.201 -> candidate-45956524062-1 (build CI del commit e8e1945, PR #528): telegram-sync
+  # escribe metadata.poll (question/options/selectableCount) para que /messages renderice la encuesta de Telegram
+  # con sus opciones. Este bloque `images:` es el pinner efectivo de telegram-sync (gana sobre patch-image.yaml,
+  # que reescribe por nombre y aquí solo fija el tag). Digest comprobado en Harbor (crane digest).
+  # DGX-1921 27-11: candidate-45956524062-1 -> v1.3.207 (Release Production run 46076242990):
+  # telegram-sync mantiene telegram_bot_commands (migración 047) de los bots de cada chat.
+  # DGX-1966 29-11: v1.3.207 -> v1.3.211 (run 46310236381, deploy/prod@381ed41): modo servicio
+  # STT_TURBO_URL — el audio se transcribe en stt-turbo (whisper large-v3-turbo) y no con el `small` local.
+  # DGX-2023 02-12: v1.3.211 -> v1.3.230 (run 46869017317, deploy/prod@7364c53): transcribe por LiteLLM con
+  # el alias `stt` y su key (STT_LITELLM_KEY), no contra la URL de stt-turbo.
+  # DGX-2080 06-12: v1.3.230 -> v1.3.241 (Release Production run 47647681013, deploy/prod@54ab844 = #619):
+  # cada worker (personal/professional) drena solo la cola de transcripción de su cuenta; el professional ya
+  # no coge audio personal (502 "Peer not found") ni lo marca failed. Mueve telegram-sync y
+  # telegram-sync-professional (mismo nombre de imagen); este bloque es el pinner efectivo, la línea de
+  # telegram-sync en patch-image.yaml va al mismo pin. Digest comprobado en Harbor (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync
-    newTag: socialmedia-v2-c88dce16
-    digest: sha256:ff202003ff611ab57339d7233f1a41069a7c4ef805cdf1fda895240e11e0fa74
+    newTag: v1.3.241
+    digest: sha256:8b2612d9416d5a3ffd6adaefa5e67550c3c8725869a961643736ec6e9632b67a
   # SC-1214 C4 re-pin: v1.3.55 (run 36075936408, deploy/prod@7d6c030 — after
   # ee71b15, the SC-1143/P1 merge) carries the IG pairing flow + credential
   # resolution (resolveCredential) + the oauth callback route, still dark:
   # CREDENTIAL_STORE_ENABLED stays false until the pre-check (C6) PR.
+  # SC-1256: v1.3.55 -> v1.3.74 (run 36725155383, deploy/prod@7f0dd82 — merge #123):
+  # /health por sub del conector IG (puerta por actor de social_list_accounts) y,
+  # de paso, SC-1258 #96 (tolerar 0 cuentas de env con CREDENTIAL_STORE_ENABLED).
+  # SC-4613 04-11: v1.3.106 -> instagram-33e39d5 (release-instagram run 41927395010,
+  # deploy/prod@33e39d5): #436 quita el paging de la Graph API, que llevaba access_token
+  # en claro a los transcripts. Desde 897435e el conector trae ademas #249 (SKIRM-112:
+  # /api/v1 exige firma HMAC; los consumidores ya la firmaban) y #74. Digest de la
+  # evidencia del release (sigstore-keyless).
+  # SC-4718 05-11: instagram-6cbf62c (release-instagram run 42117236233, deploy/prod@6cbf62c):
+  # #452 espera contenedor FINISHED antes de media_publish (fallaba 9007 al publicar).
+  # INFRA-1196 06-11: instagram-6cbf62c -> instagram-20e28922 (release-instagram run 42150403796,
+  # deploy/prod@20e28922): #456 añade POST /api/v1/:account/media/:mediaId/caption (edita el
+  # caption de una publicacion IG por la Graph API). Digest de la evidencia del release (sigstore-keyless).
+  # INFRA-1196 06-11 (fix): instagram-20e28922 -> instagram-bc36371 (release-instagram run 42167699842,
+  # deploy/prod@bc36371): #459 — el POST /{ig-media-id} de la Graph exige comment_enabled (400 code 100 si
+  # falta); updateMediaCaption ya lo manda. Digest de la evidencia del release (sigstore-keyless).
+  # INFRA-1196 06-11 (fix transporte): instagram-bc36371 -> instagram-e3735ef (release-instagram run 42175755043,
+  # deploy/prod@e3735ef): #461 — el edit de caption es de la Business API (graph.facebook.com + EAA); con
+  # primaryApi=instagram-login la IG Login API lo devolvía success:true como no-op. updateMediaCaption usa fbRequest.
+  # INFRA-1501 P3 21-11: instagram-e3735ef -> v1.3.201 (Release Production run 44902574357: Dockerfiles
+  # INFRA-540/P2; el tronco del release incluye #461 y todo lo posterior a e3735ef). Digest en Harbor (crane).
+  # INFRA-1634 28-11: instagram-f28a3b59 -> instagram-661a81d (release-instagram run
+  # 46107006329, deploy/prod@661a81d = #543: la fila del store con fbAccessToken sirve
+  # Facebook Login primary, para que el MCP vea los hilos de la bandeja de business).
+  # Digest en Harbor (crane digest).
+  # DGX-1978 29-11: instagram-661a81d -> v1.3.211 (Release Production run 46310236381,
+  # deploy/prod@381ed41 = #549: la ruta de envío publica el OUTBOUND en
+  # instagram.{cuenta}.dm.sent — Meta no manda webhook de lo propio — para que los
+  # envíos por MCP queden guardados en /messages). Digest en Harbor (crane digest).
+  # DGX-2008 30-11: v1.3.211 -> v1.3.216 (Release Production run 46404563771,
+  # deploy/prod@f517e81 = #565 + #564: el timestamp del webhook IG ya viene en ms;
+  # `webhookTimestampToIso` normaliza s/ms por magnitud en las dos rutas de DM —
+  # antes las filas caían en año 58883 y salían arriba del todo en /messages).
+  # DGX-2020 30-11: v1.3.216 -> v1.3.217 (Release Production run 46493750577,
+  # deploy/prod@d8e07fa = #570): el DM publicado sale enriquecido con el @usuario del
+  # par (lookup por /conversations?fields=participants, única superficie bajo
+  # Instagram-Login; antes el hilo se llamaba con el IGSID numérico), y una cuenta
+  # store-only con fbAccessToken registra su id de IG al arrancar — sin él el
+  # recipient.id del webhook caía al primer account (los DM de @barbelpapis se
+  # guardaban bajo skirmshop). Digest en Harbor (crane digest).
+  # DGX-2028 01-12: v1.3.217 -> v1.3.219 (run 46564026318, deploy/prod@8979a82 = #573):
+  # el eco de un DM contestado desde el móvil (sender.id = id propio) se publica con
+  # peerUsername resuelto del recipient.id — antes el hilo se nombraba con un número.
+  # DGX-2028 ruteo 01-12: v1.3.219 -> v1.3.220 (run 46575224434, deploy/prod@2963bb0 = #575):
+  # con el system token compartido cada cuenta conserva su ruteo (INSTAGRAM_<N>_INSTAGRAM_USER_ID
+  # fijado en base/manifest.yaml); un id descubierto ya reclamado no se pisa. Digest (crane digest).
+  # DGX-2032 01-12: v1.3.221 -> v1.3.223 (run 46627468443, deploy/prod@f6d5cd6 = #583):
+  # previews legibles para todos los tipos de adjunto y profile_picture_url del par en
+  # el evento NATS (senderAvatarUrl/peerAvatarUrl). Digest (crane digest).
+  # DGX-2032 01-12: v1.3.223 -> v1.3.228 (run 46732458801, deploy/prod@b1ffeb2 = #600):
+  # getConversations baja de 50 a 20 — Meta devolvía 500 («reduce the amount of data»)
+  # con los campos de perfil y el backfill de fotos no encontraba ningún hilo.
   - name: harbor.e-dani.com/homelab/whatsappmcp-instagram-connector
-    newTag: v1.3.55
-    digest: sha256:bf90ef1679fb212969577b2d16efb17bd25c68f24778fb65efa30bb5ee42d90f
+    newTag: v1.3.228
+    digest: sha256:bc594b2c996d9a71bacbfde831b5dca3de9f597d29108371ca3336813b97a72f
+  # fase 3: v1.3.64 (run 36568095620) trajo las migraciones 009/010 (#95/#108);
+  # v1.3.65 (run 36603533264, deploy/prod@c8cce97) añade PR-3 #110 (social_delete_message
+  # por POST /messages/delete); v1.3.66 (run 36612247560, deploy/prod@c36993e) añade la
+  # tool social_edit_message (#112); v1.3.67 (run 36623083265, deploy/prod@e015709) añade
+  # la migración 011 (reacciones, #115) y editar en Telegram en el MCP (#114);
+  # v1.3.68 (run 36642557180, deploy/prod@625b95d) añade la migración 012 (fijar/silenciar, #118).
+  # v1.3.70 (run 36682303779, deploy/prod@57c825c) añade la migración 013 (votos de
+  # encuestas y respuestas a eventos, #125) e imágenes sin pnpm (INFRA-285, #122).
+  # v1.3.73 (run 36705379093, deploy/prod@fadad16) añade la migración 014 (temporizador de
+  # mensajes temporales, #128). v1.3.71/v1.3.72 quemados por runs fallidos.
+  # v1.3.74 (run 36725155383, deploy/prod@7f0dd82) añade SC-1256 (#123): social_list_accounts
+  # por actor, omite Instagram sin credencial (no_credential). Sin migraciones nuevas.
+  # v1.3.76 (run 36751988471, deploy/prod@2df6408) añade las 15 tools MCP de la fase 3 (#138)
+  # y el Baileys parcheado (#139). Sin migraciones nuevas.
+  # v1.3.78 (run 36792706654, deploy/prod@74ab0cb): migraciones 015 (backfills de reacciones
+  # e is_deleted) y 017 (aviso de ediciones/borrados), tools social_block_contact /
+  # social_list_blocked (#153) y los jobs de voz (INFRA-364, #154).
+  # v1.3.79 (run 36796583315, deploy/prod@06ea1ea): migracion 016 (brain_windows y
+  # messages.updated_at), jobs brain-windows (#157, CronJob suspendido) y el eco ASR de
+  # Telegram desenvuelto (#159). Mismo bump para telegram-sync (#159).
+  # v1.3.80 (run 36846209634, deploy/prod@19d2716): arregla el INSERT del ledger
+  # brain_windows y el corte de sesiones enormes del backfill de ventanas (#164).
+  # v1.3.82 (deploy/prod@ea5b8c4): textos bien formados (sin sustitutos UTF-16 sueltos)
+  # antes del brain y del LLM (#168); incluye lo de v1.3.81 (#166).
+  # v1.3.83 (run 36906114195, deploy/prod@84c9b76) añade la tool social_invite_to_group (#171);
+  # mismo código que v1.3.82 en lo demás.
+  # v1.3.85 (run 36920007935, deploy/prod@69d1fe8): #173 (privacidad, temporizador, escribiendo,
+  # stickers/GIFs, borrar para mí) y #175 (destacados/fijados, migración 018). 62 tools.
+  # v1.3.87 (run 36940363123, deploy/prod@b1fdd25): #178 (búsqueda en Instagram + mediaType), #177
+  # (comunidades y canales), #182 (estados y publicaciones de canales, migración 019; publicar
+  # estado tras WA_STATUS_PUBLISH_ENABLED) y #180 (perfil propio, una sola vez/HD). 73 tools.
+  # v1.3.88 (run 36948590108, deploy/prod@7c8d9a6): sobre v1.3.87 solo cambia #184 (INFRA-364):
+  # la fase LLM de brain-windows corre de verdad en paralelo (BRAIN_WINDOWS_LLM_CONCURRENCY) y
+  # normaliza las respuestas casi válidas del LLM. 73 tools, como v1.3.87.
+  # v1.3.90 (run 36950205073, deploy/prod@4662be0): sobre v1.3.88 anade #187 (resumenes,
+  # borradores y digest con enable_thinking:false: social_summarize devolvia "Failed to generate
+  # summary"). Incluye #184 de v1.3.88. Solo mcp-server.
+  # v1.3.91 (run 36959150256, deploy/prod@f43b1c6): #190 corrige #187: el razonamiento se apaga
+  # con reasoning_effort "none" (el enable_thinking suelto no lo honra LiteLLM). Solo mcp-server.
+  # v1.3.92 (run 36962281564, deploy/prod@4a2065e): sobre v1.3.91 solo cambia #191 — el
+  # incremental de brain-windows solo borra ventanas del rango que reconstruye y nunca más de
+  # 50 por chat y pasada (incidente INFRA-364 del 02-10: ~26k ventanas borradas).
+  # v1.3.94 (run 37039896599, deploy/prod@4fc6081): #195, arreglos de la auditoria QA 02-10 —
+  # migracion 020 (quita los enlaces de la propia cuenta en chats 1:1, con lapida en
+  # conversation_participants_removed; el chat 0@ se llama "WhatsApp"), indice GIN
+  # idx_messages_content_fts creado CONCURRENTLY por mcp-sse al arrancar,
+  # social_get_conversation con respaldo del indice y el name del adjunto como fileName.
+  # Incluye #196 (brain-windows). 73 tools, contrato sin cambios.
+  # v1.3.95 (run 37052617556, deploy/prod@6696025): sobre v1.3.94 solo cambia #198 — el cron
+  # brain-windows importa en vmsingle brain_windows_refused_deletes{account} y el fin de pasada
+  # (alertas BrainWindowsMassDeleteRefused y BrainWindowsPassStale, k8s-observability#69).
+  # v1.3.102 (run 37632009415, deploy/prod@f9d181f): sobre v1.3.98 trae #206 (INFRA-635, busqueda
+  # semantica desde el brain con aislamiento por cuenta; una instancia caida sale en
+  # meta.partialErrors y no tumba las demas; sin BRAIN_MESSAGING_SEARCH_KEY, INFRA-637, cae a
+  # texto con fallbackReason), #219 (SDK MCP 1.31.0 y sharp 0.35.5) y #209 (descripcion de la
+  # tool de audio). 73 tools, contrato sin cambios.
+  # v1.3.104 (run 37711962973, deploy/prod@5ed41bc): sobre v1.3.102 trae #230 (SKIRM-107):
+  # accountKey lanza "Cross-account identifier" si el id ya viene namespaced a otra cuenta
+  # (tambien bajo personal), e inEveryNamespace/brainScopes buscan un id namespaced solo en la
+  # cuenta que lleva. INFRA-637 (#226) no toca la imagen. Sin migraciones nuevas. 73 tools,
+  # contrato sin cambios.
+  # SKIRM-118 08-10: v1.3.104 -> v1.3.107 (run 37775775514, deploy/prod@8cf1f6c): #239,
+  # social_send_message manda los audio/ogg de Telegram como nota de voz (voiceNote). Trae
+  # tambien #234 (SKIRM-103: requireConnectorSecret en el arranque, providerGet firmado; sin
+  # CONNECTOR_SECRET_STRICT no cambia el comportamiento con la clave actual). Sin migraciones
+  # nuevas. Mueve mcp-server, mcp-sse, social-api, brain-windows y el Job de migracion.
+  # SKIRM-106 10-10: v1.3.107 -> v1.3.109 (run 38008072969, deploy/prod@3cdf251): migracion 021
+  # (canales de WhatsApp que sigue la cuenta; aditiva e idempotente, la aplica el Job PreSync) y
+  # SKIRM-130 (#248, handlebars actualizado por los CVE de la puerta Trivy). v1.3.108 quemado
+  # por esa puerta. Digest comprobado en Harbor (crane). Los conectores de WhatsApp no se
+  # pinan aqui: siguen con los digests de patch-image.yaml.
+  # SKIRM-112 10-10: v1.3.109 -> v1.3.110 (run 38021085868, deploy/prod@8c9ee62): #249, mcp-server
+  # (instagramCall) y el job de backfill de Instagram firman las llamadas a /api/v1 del conector.
+  # El conector de Instagram (v1.3.106) aun no exige la firma: un consumidor que firma no rompe
+  # nada. Digest comprobado en Harbor (crane). Mueve mcp-server, mcp-sse, social-api, los
+  # CronJobs de brain-windows y voz, y el Job de migracion.
+  # INFRA-926 17-10: v1.3.110 -> v1.3.111 (run 39055381833, deploy/prod@c4a0e32): tool MCP de lectura
+  # social_get_reactions (recuento de reacciones de Telegram). Digest comprobado en Harbor (crane).
+  # SKIRM-257 / DGX-1235 23-10: v1.3.115 -> v1.3.130 (run 39927963792, deploy/prod@SKIRM-257). Trae el runner de
+  # migraciones de #74 y las 022-040: la 037 nueva (SKIRM-257) añade messages.deleted_at, que la 038 necesita contra el
+  # esquema de prod, y la 040 es telegram_send_attempts (idempotencia de envio de B2). Sandbox sobre el esquema y el ledger
+  # reales: 021-040 sin errores. Digest comprobado en Harbor (crane). Mueve mcp-server, mcp-sse, social-api, CronJobs y el Job.
+  # SKIRM-261 23-10: v1.3.130 -> v1.3.131 (run 39954080557, deploy/prod@4a97da6): la 041 realinea el participante mal
+  # archivado antes de la 039 (duplicate key en prod). Sandbox con DATOS reales: 021-040 sin errores. Digest con crane.
+  # SC-3681 30-10: v1.3.131 -> v1.3.133 (run 40988750820, deploy/prod@a1b2544): social_manage_group
+  # action=setPhoto (#406) y override decode-uri-component 0.5.1 (CVE-2026-118664, #407). Digest con la API de Harbor.
+  # INFRA-745: avance EXIGIBLE en el PR de release de P1 al build que lleve la migracion 042
+  # (savage_verdicts/savage_actions). Es este bloque —no patch-image.yaml— el que mueve el Job PreSync
+  # whatsapp-mcp-migrate; sin el avance el CronJob sauvage-verificacion-diaria muere con «relation
+  # savage_verdicts does not exist» y C6 no puede pasar (nota del architect, punto 1 de no bloqueantes).
+  # INFRA-125 04-11: v1.3.133 -> v1.3.135 (release.yml run 41458469268, deploy/prod@8f276da, GREEN):
+  # trae la migracion 042 (savage_verdicts/savage_actions), la exigida arriba. Mueve mcp-server, mcp-sse,
+  # social-api, los CronJobs de brain-windows y voz, y el Job PreSync whatsapp-mcp-migrate (que aplica la
+  # 042 con su ledger _migrations antes del CronJob). Digest comprobado en Harbor (docker manifest
+  # inspect + crane).
+  # SC-4304 S8: v1.3.138 -> v1.3.139 (run 42047355404, deploy/prod@d770720, GREEN): trae el lector de Hindsight
+  # (#442, inerte con SEMANTIC_PROVIDER=brain) y el script de backfill (#443). Mueve mcp-server, mcp-sse, los
+  # CronJobs brain-* (misma imagen) y el Job de backfill, como todo pin de esta imagen.
+  # INFRA-1196 06-11: v1.3.139 -> v1.3.141 (run 42158985544, deploy/prod@7870a48): #456 añade la tool
+  # social_update_content (edita el caption de una publicacion IG por media id via Graph API). Mueve
+  # mcp-server, mcp-sse y los CronJobs brain-* (misma imagen). Digest de la evidencia del release.
+  # INFRA-125 (INFRA-745 C1): v1.3.141 -> v1.3.150 (run del release que lleva la migracion 044
+  # savage_pasadas, fusionada en deploy/prod por la PR 492; mismo tag y misma migracion que ya
+  # pinneó el bot en 47ed375). Sin este avance el Job PreSync whatsapp-mcp-migrate sigue en
+  # v1.3.141, la 044 no se aplica y savage_pasadas no existe (C1 de INFRA-745). Mueve mcp-server,
+  # mcp-sse, social-api, los CronJobs brain-* y voz, el backfill y el Job de migracion (bloque
+  # images: reescribe por nombre). Digest comprobado en Harbor (crane digest ...:v1.3.150 =
+  # sha256:acb11e3f..., distinto del v1.3.150 del bot, que es otra imagen).
+  # DGX-1640 16-11: v1.3.150 -> v1.3.152 (run 43951872456, deploy/prod@349ecfa, GREEN): #501, el worker
+  # residente voice-transcribe-worker.ts (consume eventos.whatsapp.voice.pending de Synapse en vez del
+  # CronJob de 5 min) y el buildVoiceDeps compartido en voice-transcribe-lib. El Deployment nuevo usa
+  # esta imagen (bloque images: reescribe por nombre), por eso avanza con ella. El resto de consumidores
+  # (mcp-server, mcp-sse, social-api, CronJobs brain-*, backfill, Job de migracion) no importa jobs/: el
+  # cambio solo aade el worker y refactors de voice-transcribe*, sin tocar su runtime ni migraciones.
+  # Digest comprobado en Harbor (crane digest ...:v1.3.152).
+  # DGX-1640 17-11: v1.3.152 -> v1.3.153 (run 43985381231, deploy/prod@caf78d5, GREEN): #503, el worker
+  # hace una pasada al arrancar (recoverStuckProcessing + claim pending) para no dejar filas colgadas
+  # si se pierde el evento o el worker muere a mitad de STT (C7). Mismo bloque images: reescribe por
+  # nombre; el resto de consumidores no importa jobs/. Digest comprobado en Harbor (crane digest ...:v1.3.153).
+  # SC-5827 17-11: v1.3.153 -> v1.3.154 (run 44078201664, deploy/prod@42c8541): #505, brain-windows y mcp-sse
+  # sin el Brain (brain-windows sigue alimentando Hindsight por synapse). Digest comprobado en Harbor.
+  # SC-5926 17-11: v1.3.154 -> v1.3.155 (run 44142403954, deploy/prod@7210716): #509, brain-windows como
+  # worker residente despertado por el NOTIFY de la migración 045 (la aplica el Job PreSync con esta
+  # imagen). Viaja en el mismo PR que cambia el CronJob brain-windows por su Deployment: con la imagen
+  # vieja el Deployment haría pasadas en bucle, y con la nueva el CronJob nunca terminaría. El resto de
+  # consumidores no cambia de código (solo jobs/brain-windows*). Revisión y digest comprobados con crane.
+  # INFRA-1501 P3 21-11: v1.3.155 -> v1.3.201 (Release Production run 44902574357, deploy/prod@f6efc89:
+  # Dockerfiles aligerados INFRA-540/P2; el +9,0% de comprimido es crecimiento de app, ruling del
+  # tech-lead en 10-plan.md de INFRA-540). Mueve por nombre mcp-server, mcp-sse, social-api,
+  # brain-windows, voice-transcribe y el backfill (norma de la casa: bloque images: reescribe por nombre).
+  # Digest comprobado en Harbor (crane digest).
+  # DGX-1921 27-11: v1.3.201 -> v1.3.207 (run 46076242990): lleva la migración 047
+  # (telegram_bot_commands) que aplica el Job PreSync whatsapp-mcp-migrate.
+  # DGX-1980 29-11: v1.3.207 -> v1.3.210 (run 46304518086, deploy/prod@d0a2615): lleva las migraciones
+  # 048 (ya en el ledger) y 049 (triggers pg_notify de la consola) que aplica el Job PreSync whatsapp-mcp-migrate.
+  # DGX-1978 29-11: v1.3.210 -> v1.3.211 (run 46310236381, deploy/prod@381ed41, que contiene #549):
+  # la ingesta IG escribe direction OUTBOUND de los envíos publicados por el conector, sin pisar el
+  # nombre del hilo. Conserva las migraciones 048/049 de DGX-1980. Digest en Harbor (crane digest).
+  # DGX-2020 30-11: v1.3.211 -> v1.3.217 (run 46493750577, deploy/prod@d8e07fa = #570,
+  # trae también #565/#569): social_list_messages de instagram lee el índice (tabla
+  # messages) por defecto — antes fallaba con el #100 de Graph; el upsert de
+  # conversations no pisa un @username real con un IGSID numérico. Mueve también
+  # mcp-sse, social-api, brain-windows y el Job de migración (sin migraciones nuevas
+  # entre 211 y 217). Digest en Harbor (crane digest).
+  # DGX-2028 01-12: v1.3.217 -> v1.3.219 (run 46564026318, deploy/prod@8979a82 = #573):
+  # la ingesta IG nombra el hilo DM con peerUsername (eco del móvil) antes que con el
+  # senderId numérico. Sin migraciones nuevas. Digest en Harbor (crane digest).
+  # DGX-1999 01-12: v1.3.219 -> v1.3.222 (run 46619142819, deploy/prod@e0efa43 = #580/#581):
+  # social_manage_notifications puede por fin escribir (eximido del gate channel/accountId).
+  # El dispatch y el digest ya corrían con 219; sin migraciones nuevas. Digest en Harbor (crane digest).
+  # DGX-2032 01-12: v1.3.222 -> v1.3.223 (run 46627468443, deploy/prod@f6d5cd6 = #583):
+  # copia la foto del par a objeto-storage y escribe conversations.avatar_url; migración
+  # 051 re-keyea los 6 hilos barbelpapis ruteados como skirmshop y reescribe los previews
+  # '[tipo]' crudos. Digest en Harbor (crane digest).
+  # DGX-2034 01-12: v1.3.223 -> v1.3.224 (run 46637482691, deploy/prod@8758b2f = #585):
+  # migración 052, que recompone los last_message_at pintados por la ingesta (la lista de
+  # DGX Messages marcaba «hace 7 min» en chats de julio). Digest en Harbor (crane digest).
+  # DGX-1999 01-12: v1.3.224 -> v1.3.225 (run 46656146748, deploy/prod@3988744 = #587):
+  # el dispatch normaliza el chatId al forma de la BD (accountKey / tg_ / ig_) y el título
+  # sale por external_id; sin la normalización ningún banner instant coincidía con la política.
+  # Sin migraciones nuevas. Digest en Harbor (crane digest).
+  # DGX-2032 01-12: v1.3.225 -> v1.3.227 (run 46709578641, deploy/prod@18fc6d0 = #595):
+  # migración 053 (fusión del gemelo skirmshop cuyo destino barbelpapis ya existe). El
+  # v1.3.226 de otra sesión se quedó el tag antes de este build y no la llevaba. Digest (crane).
+  # DGX-2032 01-12: v1.3.227 -> v1.3.228 (run 46732458801, deploy/prod@b1ffeb2 = #600):
+  # el INSERT de conversations llevaba 8 columnas y 7 placeholders ($7 de avatar_url
+  # faltante) — toda ingesta IG reventaba desde v1.3.227. Digest (crane digest).
+  # DGX-2032 01-12: v1.3.228 -> v1.3.229 (run 46753044707, deploy/prod@0d7f650 = #603):
+  # el backfill pedía /conversations sin fields — Graph no devuelve participants y las
+  # fotos del par nunca se resolvían. Tope por defecto a 20 (Meta 500 con 50 + fields).
+  # DGX-2023 02-12: v1.3.229 -> v1.3.230 (run 46869017317, deploy/prod@7364c53): las notas de voz
+  # (whatsapp-voice-transcribe y su backfill) transcriben por LiteLLM con el alias `stt` y VOICE_LITELLM_KEY.
+  # SKIRM-832 07-12: v1.3.230 -> v1.3.244 (run 47790358014, deploy/prod@ecb36e7 = #633): mcp-sse
+  # recoge a los 120 s la sesión cuya última corriente murió (antes 10 min: 37 sesiones con 6
+  # conexiones) y las líneas de sesión llevan sub/ip/ua para nombrar quién reconecta.
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.60
-    digest: sha256:c4a70216ad80cd4a5ddd026bd5acfb5fd9e952580645c13b3cab72dcdb8fd081
+    newTag: v1.3.249
+    digest: sha256:a266ca940f7d464cb393e51127cead13de4ccb02dab8905ee0b547ccef482ac3
+  # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
+  # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
+  # Digest comprobado en Harbor (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-synapse-bridge
-    newTag: socialmedia-v2-c88dce16
-    digest: sha256:21d7cf9b021dce06af53b779056f9bd5c599722251726e483cdb50917b02263e
+    newTag: v1.3.201
+    digest: sha256:54bf225ab071afedea73599d3d6706a690a44721e4a1cd6c54022d0334a3e40c
+  # SC-2760: app de WhatsApp del fork de Jordi. El base la deja en :latest (no
+  # existe en Harbor: el pod estaba en ImagePullBackOff); este pin la fija. v1.3.126
+  # (run 39508533271) lleva el enrutado de media por bucket (skirmshop-drive vs legacy).
+  # DGX-1235: correo-bridge por tag@digest antes de escalarlo (condición de security). ENABLE_OUTBOUND
+  # sigue "false". DGX-1533: v1.3.129 -> v1.3.146 (Release Production run 42753526304, deploy/prod@32d469d):
+  # despierta a la secretaria de Hermes (whatsapp-skirmshop) por cada WhatsApp 1:1 entrante; el egreso
+  # netpol a hermes:8644 va en el mismo manifiesto. DGX-1550: v1.3.146 -> v1.3.147 (Release Production run
+  # 43034225088, deploy/prod@065f5dd): un wake por rafaga de cliente (ventana WAKE_DEBOUNCE_MIN, 5 min).
+  # DGX-1552: v1.3.147 -> v1.3.148 (Release Production run 43057259496, deploy/prod@d64f0cb): el filtro
+  # tracking-opt-in deja de depender de TRACKING_OPT_IN_BASE_URL (estaba apagado en prod) y cubre las cuatro
+  # superficies del parser de labels (ES/EN, sin referencia, pedido suelto, opt-out): el CTA del boton de
+  # seguimiento ya no despierta a la secretaria ni abre sesion de caso. Pin a mano: el job manifests del
+  # release reboto contra la fusion intermedia de #484 y luego contra la etiqueta inmutable sha-d64f0cb2ea00.
+  # SC-5382 (pieza 5 de SC-5370): v1.3.148 -> v1.3.151 (Release Production run 43467803484,
+  # deploy/prod@cfc0fa78, que contiene #491): el wake de la secretaria se publica en POST /eventos del
+  # gateway de Synapse (routing key eventos.hermes.wake, con DLQ y re-drive) en vez de llamar al webhook
+  # de Hermes, cuyo descarte a 30 s perda el aviso. En este mismo commit caen HERMES_WAKE_URL/SECRET, el
+  # ExternalSecret correo-bridge-hermes-wake y el egreso a hermes:8644: la v1.3.148 aborta sin esa URL,
+  # asi que imagen y manifiesto tienen que aterrizar juntos. Dos intentos antes: v1.3.150 ya estaba en
+  # Harbor desde otro commit (colision de tag inmutable) y el reintento sobre el mismo commit murio en
+  # cosign por el 409 de Rekor (digest ya firmado).
+  # INFRA-1501 P3 21-11: v1.3.151 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2; −16,1% de
+  # comprimido. Deployment inerte (replicas 0): el pin no despierta nada. Digest en Harbor (crane digest).
+  - name: harbor.e-dani.com/homelab/whatsappmcp-correo-bridge
+    newTag: v1.3.201
+    digest: sha256:33f7dbf4a2be3a17e2c196b4e71d6ddd7804c713e7a052c2561c7c396f659a83
+  # SC-2760 24-10: v1.3.126 -> v1.3.131 (run 39954080557, deploy/prod@4a97da6): el join del listado (#384),
+  # los ETag/304 (#371), los ticks (#354), el rail (#375), el <select> del audio (#376), el service worker
+  # cache-first (#385) y la lista de chats virtualizada (#387).
+  # SC-2760 27-10: v1.3.131 -> v1.3.132 (run 40439506470, deploy/prod@ec9e645): todo lo fusionado despues de
+  # 4a97da6 — gzip (#386), archivo instantaneo (#389), export por servidor (#391), seleccion rapida (#392),
+  # busqueda de chats (#394), exportacion con aviso de tope (#377), el contador «↓» con fecha sticky (#379),
+  # el refresco dirigido por SSE (#398) y que «↓» no cuente el mensaje propio (#399). La release pudo salir
+  # porque #400 y #401 pasaron la puerta Trivy (body-parser 1.20.9/2.4.0, multer 2.5.0, zod 4.6.7), que la
+  # tenia bloqueada desde el 26-10 (#133). Solo se avanza esta imagen: mcp-server y los conectores siguen
+  # con sus digests de v1.3.131, que no cambian de bytes.
+  # Digest comprobado en Harbor (docker manifest inspect) y contra la evidencia firmada del run.
+  # INFRA-1501 P3 21-11: v1.3.132 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2 (apps/whatsapp
+  # multi-stage, USER numérico DL3066); el tronco del release incluye todo lo fusionado tras ec9e645.
+  # Plano de comprimido (+0,03%). Digest comprobado en Harbor (crane digest).
+  - name: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-app
+    newTag: v1.3.201
+    digest: sha256:b33e6a25bde09712771eff9e8834357e64a50d8ecd667b7ab723b7accf24680e
+  # INFRA-745 (INFRA-125 A): bot diario de verificacion facial del grupo Sauvage (CronJob
+  # sauvage-verificacion-diaria). El base lo deja en :latest (no existe en Harbor); este bloque es
+  # el sitio de su pin — patch-image.yaml solo parchea kind: Deployment y no haria match con el
+  # CronJob (nota del architect, punto 2). Nacio con tag y SIN digest (la imagen no existia hasta el
+  # despacho); release.yml run 41458469268 (deploy/prod@8f276da, GREEN) publico v1.3.135 y este PR de
+  # pines le fija el digest junto al avance de whatsappmcp-mcp-server (norma de la casa: tag@digest,
+  # nunca tag suelto). Digest comprobado en Harbor (docker manifest inspect + crane). Runbook:
+  # docs/sauvage-verificacion.md.
+  # INFRA-125 (INFRA-746 B): v1.3.135 -> v1.3.137 (run 41810030536, deploy/prod@dd75cfc, GREEN).
+  # El bot Sauvage ejecuta la cadena dm->ban->readmision de la parte B; sale con
+  # SAUVAGE_MODERATION=off (la activacion es del operador). Digest comprobado en Harbor (crane).
+  # INFRA-125 (INFRA-745 C1): v1.3.149 -> v1.3.150 (tabla savage_pasadas, migracion 044, y guardado
+  # de sesion por pasada; fix C1). Digest comprobado en Harbor (crane).
+  # INFRA-1501 P3 21-11: v1.3.156 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2. CronJob diario;
+  # el pin se aplica en la próxima pasada. Digest comprobado en Harbor (crane digest).
+  # INFRA-1653 30-11: v1.3.202 -> v1.3.212 (run 46326270507, deploy/prod@8087ad8, GREEN): los no
+  # expulsables (admin / cuenta del bot) se registran como omitido motivo=no_expulsable y dejan de
+  # poner la pasada diaria en fallo. Digest comprobado en Harbor (crane digest).
+  # INFRA-1655 30-11: v1.3.212 -> v1.3.213 (run 46341840300, deploy/prod@eba97ef, GREEN): la pasada
+  # y la re-auditoría descargan las N fotos de perfil (GET /peers/:id/photos) y dan `cara` si
+  # cualquiera de ellas la tiene; raw_text marca la foto que decidió. Digest en Harbor (crane digest).
+  - name: harbor.e-dani.com/homelab/whatsappmcp-sauvage-verificacion
+    newTag: v1.3.213
+    digest: sha256:de5898ca404d970c201a1b219a19e27b9440b762df94d8d239bded1730750304
