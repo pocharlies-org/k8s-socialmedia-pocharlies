@@ -123,8 +123,9 @@ spec:
         # professional/leila/pairing intactos. Digest comprobado en Harbor (crane digest).
         # DGX-2106 07-12: v1.3.243 -> v1.3.245 (Release Production run 47872189368, deploy/prod@8be07f26): los audios replayed por el backfill de reconexion publican ahora su evento voice.pending (PR #638). Digest comprobado en el log del run.
         # DGX-2119: v1.3.245 a v1.3.246 (run 47946720540, merge 6d4a5cf)
+        # DGX-2128: v1.3.247 a v1.3.250 (Release Production run 48194338804, deploy/prod@b48c8618). Digest del log del run.
         - name: whatsapp-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.247@sha256:cdc57c9141a66cdcb87c99825ce6f7b4bf63ed4799d585a1056c7a489f933013
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.250@sha256:32d3bc049b12e9750096b4fa07c7e7202db37c78b906451aef00abd12b495ee8
 ---
 # SKIRM-103 10-10: whatsapp-connector-professional advances v1.3.103 -> v1.3.109 (run 38008072969,
 # deploy/prod@3cdf251: F4a-F4d and the signed /api/public/* and /api/v1/history/* doors).
