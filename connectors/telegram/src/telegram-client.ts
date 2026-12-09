@@ -14,7 +14,7 @@ import {
   MtTimeoutError,
   tl,
 } from '@mtcute/node';
-import type { Long } from '@mtcute/node';
+import { Long } from '@mtcute/node';
 import type { ITelegramStorageProvider } from '@mtcute/node';
 import type { CommonSendParams } from '@mtcute/node/methods.js';
 import {
@@ -1419,26 +1419,75 @@ export class TelegramClientWrapper extends EventEmitter {
   }
 
   /**
-   * Modify a forum topic (title, closed/hidden state, or drop its custom-emoji icon).
+   * Modify a forum topic (title, closed/hidden state, or set/drop its custom-emoji icon).
    * Requires admin with `manageTopics`.
+   *
+   * `iconEmojiId` is a custom-emoji id (as a decimal string, so no Long crosses the JSON
+   * boundary) resolved from `getAvailableCustomEmojis`; it must be an emoji the account can
+   * use or Telegram rejects it. `clearIcon` drops the icon (falls back to the static color).
    */
   async editForumTopic(
     chatId: string,
     topicId: number,
-    params: { title?: string; closed?: boolean; hidden?: boolean; clearIcon?: boolean }
+    params: {
+      title?: string;
+      closed?: boolean;
+      hidden?: boolean;
+      clearIcon?: boolean;
+      iconEmojiId?: string;
+    }
   ): Promise<any> {
     if (!this.connected) throw new Error('Not connected');
+    // iconEmojiId and clearIcon are mutually exclusive; the caller (controller) enforces it.
+    // mtcute takes `icon: tl.Long | null`: a Long for a new icon, null to remove it.
+    const icon = params.iconEmojiId
+      ? { icon: Long.fromString(params.iconEmojiId) }
+      : params.clearIcon
+        ? { icon: null }
+        : {};
     const msg = await this.client.editForumTopic({
       chatId: toMtcutePeer(chatId),
       topicId,
       ...(params.title !== undefined ? { title: params.title } : {}),
       ...(params.closed !== undefined ? { closed: params.closed } : {}),
       ...(params.hidden !== undefined ? { hidden: params.hidden } : {}),
-      // mtcute takes `icon: tl.Long | null`; only the "remove icon" case is exposed
-      // over HTTP so we never have to carry a Long across the JSON boundary.
-      ...(params.clearIcon ? { icon: null } : {}),
+      ...icon,
     });
     return { topicId: topicId.toString(), chatId, serviceMessageId: msg.id.toString() };
+  }
+
+  /**
+   * Custom emojis this account can actually use as forum-topic icons: Telegram's
+   * default topic-icon pack plus the account's installed custom-emoji packs
+   * (messages.getEmojiStickers). Each entry carries the custom-emoji id (decimal
+   * string) accepted by `editForumTopic`'s `iconEmojiId` — the picker is never
+   * offered an emoji the account cannot use.
+   */
+  async getAvailableCustomEmojis(): Promise<{ emojis: { id: string; emoji: string; pack: string }[] }> {
+    if (!this.connected) throw new Error('Not connected');
+    const inputs: { label: string; input: { system: 'default_topic_icons' } | string }[] = [
+      { label: 'Telegram (por defecto)', input: { system: 'default_topic_icons' } },
+    ];
+    const installed = (await this.client.call({
+      _: 'messages.getEmojiStickers',
+      hash: Long.fromNumber(0),
+    })) as unknown as { sets?: { shortName?: string; title?: string }[] };
+    for (const s of installed.sets ?? []) {
+      if (s?.shortName) inputs.push({ label: s.title || s.shortName, input: s.shortName });
+    }
+    const emojis: { id: string; emoji: string; pack: string }[] = [];
+    for (const { label, input } of inputs) {
+      try {
+        const set = await this.client.getStickerSet(input);
+        for (const info of set.stickers) {
+          const id = info.sticker.customEmojiId;
+          if (id) emojis.push({ id: id.toString(), emoji: info.emoji, pack: label });
+        }
+      } catch {
+        // un pack ilegible no vacía el resto del picker
+      }
+    }
+    return { emojis };
   }
 
   /**

@@ -1186,7 +1186,7 @@ contracts:
       'HMAC-signed route of the house Telegram connectors (telegram-connector, telegram-connector-professional).
       Forum topics of a supergroup, consumed by the MCP tools social_get_forum / social_manage_forum: GET
       /api/v1/chats/:id/topics?limit&query (read, ungated) → {topics}; POST (create, body {title, icon?}),
-      PATCH /:topicId (body {title?, closed?, hidden?, clearIcon?}), POST /:topicId/closed {closed}, POST
+      PATCH /:topicId (body {title?, closed?, hidden?, clearIcon?, iconEmojiId?}), POST /:topicId/closed {closed}, POST
       /:topicId/pinned {pinned}, DELETE /:topicId (topicId in the path) — the mutations are gated. 403 disabled_sending
       {error, failureClass} before Telegram is touched when ENABLE_SENDING is set to anything but "true"
       or EMERGENCY_DISABLE_SENDING=true (unset ENABLE_SENDING = on), the gate of http.telegram-connector.messages-edit.v1.
@@ -1194,7 +1194,26 @@ contracts:
       the 200 shape are contract: changing any is breaking — a new `.v2` entry beside this one. Each topic
       carries an additive `iconEmoji` (string|null): the standard-emoji character of the custom-emoji icon
       of the topic (Telegram `icon_emoji_id` resolved via getCustomEmojis), null when the topic has no icon
-      or the id cannot be resolved; consumers fall back to a generic marker. Additive — not a breaking change.'
+      or the id cannot be resolved; consumers fall back to a generic marker. Additive — not a breaking change.
+      PATCH accepts an additive `iconEmojiId` (string, a custom-emoji id as a decimal string): sets the custom-emoji
+      icon of the topic via editForumTopic; mutually exclusive with clearIcon (400 if both), must match
+      ^[1-9][0-9]*$ (400 otherwise). The id must be one the account can use (see
+      http.telegram-connector.emojis-custom.v1) or Telegram rejects it and the topic is left unchanged.
+      Additive — not a breaking change.'
+  - id: http.telegram-connector.emojis-custom.v1
+    kind: http-route
+    value: /emojis/custom
+    role: provider
+    files:
+      - connectors/telegram/src/api/controller.ts
+    status: active
+    note:
+      'HMAC-signed read route of the house Telegram connectors (telegram-connector, telegram-connector-professional).
+      GET /api/v1/emojis/custom (read, ungated) → {emojis: [{id, emoji, pack}]}: the custom emojis this account can
+      actually use as forum-topic icons — the default_topic_icons pack of Telegram plus the installed custom-emoji
+      packs of the account (messages.getEmojiStickers). `id` is the custom-emoji id (decimal string) accepted by the iconEmojiId of
+      http.telegram-connector.chats-topics.v1 PATCH; `emoji` is its standard-emoji character; `pack` is the pack title.
+      Consumed by the dgx-messages console topic-icon picker so it never offers an emoji the account cannot apply.'
   - id: http.telegram-connector.chats-forum-settings.v1
     kind: http-route
     value: /chats/:id/forum-settings

@@ -593,6 +593,28 @@ export function createRouter(
   });
 
   /**
+   * GET /emojis/custom - Custom emojis this account can use as forum-topic icons
+   * (read, ungated). Feeds the console's topic-icon picker so it only offers emojis
+   * the account can actually apply.
+   */
+  // CONTRACT: http.telegram-connector.emojis-custom.v1
+  router.get('/emojis/custom', (req: Request, res: Response): void => {
+    void (async () => {
+      try {
+        if (!client.isClientConnected()) {
+          res.status(503).json({ error: 'Not connected to Telegram' });
+          return;
+        }
+        const emojis = await client.getAvailableCustomEmojis();
+        res.json(emojis);
+      } catch (e) {
+        logger.error(`Error getting custom emojis: ${String(e)}`);
+        res.status(500).json({ error: String(e) });
+      }
+    })();
+  });
+
+  /**
    * Parse a :topicId path param. Topic ids are the top message id, always positive.
    */
   function parseTopicId(raw: unknown): number | null {
@@ -651,15 +673,28 @@ export function createRouter(
             return;
           }
 
-          const { title, closed, hidden, clearIcon } = req.body;
+          const { title, closed, hidden, clearIcon, iconEmojiId } = req.body;
           if (
             title === undefined &&
             closed === undefined &&
             hidden === undefined &&
-            clearIcon === undefined
+            clearIcon === undefined &&
+            iconEmojiId === undefined
           ) {
             res.status(400).json({ error: 'Nothing to update' });
             return;
+          }
+          // iconEmojiId is a custom-emoji id as a decimal string (no Long across the JSON
+          // boundary). It and clearIcon both write the icon and are mutually exclusive.
+          if (iconEmojiId !== undefined) {
+            if (typeof iconEmojiId !== 'string' || !/^[1-9][0-9]*$/.test(iconEmojiId)) {
+              res.status(400).json({ error: 'iconEmojiId must be a numeric string' });
+              return;
+            }
+            if (clearIcon !== undefined) {
+              res.status(400).json({ error: 'iconEmojiId and clearIcon are mutually exclusive' });
+              return;
+            }
           }
 
           const topic = await client.editForumTopic(req.params.id, topicId, {
@@ -667,6 +702,7 @@ export function createRouter(
             closed,
             hidden,
             clearIcon,
+            iconEmojiId,
           });
           res.json(topic);
         } catch (e) {
