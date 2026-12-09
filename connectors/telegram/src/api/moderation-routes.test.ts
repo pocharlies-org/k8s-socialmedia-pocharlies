@@ -1,7 +1,11 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { generateHMACSignature } from '@mcp-socialmedia/shared';
-import { connectorFixture, TEST_CONNECTOR_SECRET as SECRET, TEST_GROUP_ID as CHAT } from '../test-harness';
+import {
+  callFirmado,
+  connectorFixture,
+  TEST_CONNECTOR_SECRET as SECRET,
+  TEST_GROUP_ID as CHAT,
+} from '../test-harness';
 
 /**
  * The three moderation routes of INFRA-746 (bot Sauvage verificacion):
@@ -59,20 +63,8 @@ afterEach(async () => {
   delete process.env.EMERGENCY_DISABLE_SENDING;
 });
 
-async function call(base: string, path: string, body?: unknown) {
-  const ts = Math.floor(Date.now() / 1000);
-  const signedBody = body ?? {};
-  const res = await fetch(`${base}${path}`, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      'x-connector-timestamp': String(ts),
-      'x-connector-signature': generateHMACSignature(signedBody, ts, SECRET),
-    },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-  return { status: res.status, body: (await res.json()) as Record<string, unknown> };
-}
+const call = (base: string, path: string, body?: unknown) =>
+  callFirmado(base, 'POST', path, SECRET, body);
 
 test('validacion 400 ANTES del gate: cuerpo invalido con la puerta cerrada sigue siendo 400', async () => {
   const fake = new FakeMtcute();
