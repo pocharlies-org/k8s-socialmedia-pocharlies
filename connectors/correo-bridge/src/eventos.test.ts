@@ -63,7 +63,7 @@ test('202: publicado, con el comando entero y la firma del body crudo', async ()
   assert.deepEqual(JSON.parse(llamadas[0].body), {
     routing_key: ROUTING_KEY,
     tenant: 'skirmshop',
-    profile: 'secretaria-skirmshop',
+    profile: 'orca-bot-soporte-skirmshop',
     route: 'whatsapp-skirmshop',
     request_id: id,
     payload: { mensaje: 'hola' },

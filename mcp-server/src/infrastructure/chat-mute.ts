@@ -7,9 +7,9 @@
  *   conector whatsapp-web mantiene vivas desde el `chats.update` del móvil.
  *   Misma fórmula efectiva que sirve la consola (dgx-messages routes_messages.py).
  * - Telegram: el silenciado no vive en nuestra BD (solo en el servidor de
- *   Telegram), así que se pregunta AL CONECTOR en el momento de decidir
- *   (GET /api/v1/chats/:id/muted, http.telegram-connector.chat-muted.v1) — ni
+ *   Telegram), así que se pregunta AL CONECTOR en el momento de decidir — ni
  *   sondeo ni caché: reactivar el chat en el móvil se nota en el siguiente aviso.
+ *   CONTRACT: http.telegram-connector.chat-muted.v1 (GET /chats/:id/muted)
  * - Instagram: sin concepto de silenciado de chat, nunca silenciado.
  *
  * Fail-open: un fallo del conector manda el aviso (comportamiento de antes) y se

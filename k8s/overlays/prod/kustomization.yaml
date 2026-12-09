@@ -356,9 +356,12 @@ images:
   # cosign por el 409 de Rekor (digest ya firmado).
   # INFRA-1501 P3 21-11: v1.3.151 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2; −16,1% de
   # comprimido. Deployment inerte (replicas 0): el pin no despierta nada. Digest en Harbor (crane digest).
+  # SC-7652 09-12: v1.3.201 -> v1.3.251 (Release Production run 48385110449, deploy/prod@3f4864e, #652): el wake de
+  # cada WhatsApp 1:1 entrante va a la mesa soporte-skirmshop de Orca (`orca-bot-soporte-skirmshop`, modo bot) y no a
+  # la secretaria de Hermes, que se retira. Digest en Harbor (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-correo-bridge
-    newTag: v1.3.201
-    digest: sha256:33f7dbf4a2be3a17e2c196b4e71d6ddd7804c713e7a052c2561c7c396f659a83
+    newTag: v1.3.251
+    digest: sha256:47aebc7a40fab5966636389cab51af9066e9fcbc4c29e396d45e3800ca066542
   # SC-2760 24-10: v1.3.126 -> v1.3.131 (run 39954080557, deploy/prod@4a97da6): el join del listado (#384),
   # los ETag/304 (#371), los ticks (#354), el rail (#375), el <select> del audio (#376), el service worker
   # cache-first (#385) y la lista de chats virtualizada (#387).
