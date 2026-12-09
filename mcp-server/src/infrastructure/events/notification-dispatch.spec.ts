@@ -1,9 +1,10 @@
 /**
  * DGX-1999: el parser de eventos del dispatch (qué mensaje merece banner y cuál no) y la firma de
  * máquina del cliente de alertas (golden: el mismo vector que produce el script pago-alerta).
+ * DGX-2144: y el `destino` del aviso de chats (solo con destino=messages via en el cuerpo).
  */
 import { parseMensajeEntrante } from './notification-dispatch';
-import { firmarAlerta } from '../alertas-client';
+import { firmarAlerta, enviarAlertaNormal } from '../alertas-client';
 
 const json = (o: unknown) => Buffer.from(JSON.stringify(o));
 
@@ -69,5 +70,23 @@ describe('firmarAlerta (dgx.app.alertas.v1, guarda_maquina V2)', () => {
     expect(firmarAlerta('{"mensaje":"hola"}', 's3cr3to', '1700000000')).toBe(
       'ca752e4417ec5003057abe5a6000d1a42b0101044b525272de018c56be96e4dd'
     );
+  });
+});
+
+describe('enviarAlertaNormal (DGX-2144)', () => {
+  const antes = process.env.ALERTAS_HMAC_NOTIFICACIONES;
+  beforeAll(() => { process.env.ALERTAS_HMAC_NOTIFICACIONES = 's3cr3to'; });
+  afterAll(() => { process.env.ALERTAS_HMAC_NOTIFICACIONES = antes; });
+
+  it('con destino=messages va en el cuerpo firmado; sin destino, el cuerpo de siempre', async () => {
+    const cuerpos: string[] = [];
+    global.fetch = jest.fn(async (_url: unknown, init: RequestInit) => {
+      cuerpos.push(String(init.body));
+      return { ok: true, status: 201, text: async () => '' } as Response;
+    }) as never;
+    await enviarAlertaNormal({ titulo: 't', mensaje: 'm', origen: 'o', destino: 'messages' });
+    await enviarAlertaNormal({ titulo: 't', mensaje: 'm', origen: 'o' });
+    expect(JSON.parse(cuerpos[0])).toMatchObject({ destino: 'messages', nivel: 'normal' });
+    expect(JSON.parse(cuerpos[1])).not.toHaveProperty('destino');
   });
 });

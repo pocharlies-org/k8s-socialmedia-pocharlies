@@ -13,6 +13,9 @@ export interface AlertaNormal {
   mensaje: string; // ≤500
   url?: string;
   origen: string; // ≤120
+  // DGX-2144: 'messages' = solo los dispositivos de Messages+ (dgx.app.alertas.destino-messages.v1).
+  // Sin destino, la API difunde a todos los registrados, como hasta ahora.
+  destino?: 'dgx' | 'messages';
 }
 
 const RUTA = '/api/alertas';
@@ -43,6 +46,8 @@ export async function enviarAlertaNormal(
     url: alerta.url ?? '',
     origen: alerta.origen.slice(0, 120),
     nivel: 'normal',
+    // La firma va sobre esta cadena exacta: el campo entra antes de firmar, nunca después.
+    ...(alerta.destino ? { destino: alerta.destino } : {}),
   });
   const ts = String(Math.floor(Date.now() / 1000));
   try {

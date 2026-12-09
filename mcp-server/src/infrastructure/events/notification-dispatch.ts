@@ -181,7 +181,8 @@ export class NotificationDispatcher {
   }
 
   private async enviar(titulo: string, mensaje: string): Promise<void> {
-    const res = await enviarAlertaNormal({ titulo, mensaje, origen: ORIGEN });
+    // DGX-2144: el aviso de mensajes nuevos es de Messages+ (destino=messages); la urgente de pago sigue a la app DGX.
+    const res = await enviarAlertaNormal({ titulo, mensaje, origen: ORIGEN, destino: 'messages' });
     if (!res.ok) {
       // shortcut: un 429 de ritmo/presupuesto se pierde (NATS core es at-most-once); si la
       // pérdida de avisos molesta, encolar en Postgres y reintentar con backoff.
