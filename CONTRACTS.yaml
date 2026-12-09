@@ -2348,7 +2348,9 @@ contracts:
       notification_policies, migración 050), catálogo 79→80, digest
       sha256:9bfbd65cc7e13d4e9da39e821c8521e4deafe072875856bda2302f2526a00b3d; re-venta en AgentGateway
       al desplegar. Consume dgx.app.alertas.v1 con nivel=normal (clase de máquina `notificaciones`)
-      desde el dispatch de mcp-server y el CronJob notification-digest."
+      desde el dispatch de mcp-server y el CronJob notification-digest. DGX-2144: el dispatch añade
+      destino=messages (dgx.app.alertas.destino-messages.v1) — el aviso de mensajes nuevos entra solo
+      por Messages+; el digest sigue difundiendo como hasta ahora (sin destino)."
   - id: http.whatsapp-connector.auth-qr.v2
     kind: http-route
     value: /api/v2/auth/qr
