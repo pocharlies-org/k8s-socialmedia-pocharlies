@@ -3108,7 +3108,10 @@ contracts:
       - connectors/correo-bridge/src/eventos.ts
     status: active
     note:
-      "SC-5382 (pieza 5 de SC-5370). The command that wakes a Hermes profile: {tenant, profile, route,
+      "SC-7652 (09-12-2026): correo-bridge now publishes it for profile orca-bot-soporte-skirmshop (the Orca mail
+      desk; synapse-adapter-gmail delivers an orca-bot-* profile in bot mode, SC-7080) instead of the retired Hermes
+      secretaria-skirmshop; the command shape is unchanged.
+      SC-5382 (pieza 5 de SC-5370). The command that wakes a Hermes profile: {tenant, profile, route,
       request_id, payload:{mensaje}}. correo-bridge publishes it through POST /eventos (it cannot reach the
       broker); synapse-adapter-gmail also publishes it directly for the Gmail wake, and is the consumer
       (queue adapter.hermes.wake) that POSTs to the Hermes webhook with its retry budget, 429 handling and
