@@ -284,6 +284,25 @@ export function createRouter(
   });
 
   /**
+   * GET /chats/:id/muted — DGX-2150: whether the chat is muted ON TELEGRAM
+   * (the user's own mute, read live from the dialog). The notification
+   * dispatch consults it at decision time so the network's mute outranks the
+   * local `notification_policies` row.
+   */
+  // CONTRACT: http.telegram-connector.chat-muted.v1
+  router.get('/chats/:id/muted', (req: Request, res: Response): void => {
+    void (async () => {
+      try {
+        const muted = await client.getChatMuted(req.params.id);
+        res.json({ muted });
+      } catch (e) {
+        logger.error(`Error getting chat mute state: ${String(e)}`);
+        res.status(500).json({ error: String(e) });
+      }
+    })();
+  });
+
+  /**
    * GET /chats/:id/participants - Get ONE page of chat participants.
    *
    * v2 (INFRA-745): optional `offset` pages past MTProto's 200-per-call cap

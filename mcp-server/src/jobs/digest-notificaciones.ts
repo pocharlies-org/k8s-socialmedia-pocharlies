@@ -11,6 +11,7 @@
 import { Pool } from 'pg';
 import OpenAI from 'openai';
 import { enviarAlertaNormal, alertasConfigurado } from '../infrastructure/alertas-client';
+import { chatSilenciadoEnLaRed } from '../infrastructure/chat-mute';
 
 const DATABASE_URL = process.env.DATABASE_URL;
 if (!DATABASE_URL) throw new Error('DATABASE_URL is unset');
@@ -65,6 +66,12 @@ async function main(): Promise<void> {
   );
   let enviados = 0;
   for (const { chat_id } of chats) {
+    // DGX-2150: silenciado en la red (Telegram/WhatsApp) = sin banner, también
+    // en el resumen — el silenciado de la red manda sobre la política `digest`.
+    if (await chatSilenciadoEnLaRed(chat_id, pool)) {
+      console.log(`digest ${chat_id}: silenciado en la red, sin resumen`);
+      continue;
+    }
     const conv = await pool.query('SELECT id, name FROM conversations WHERE external_id = $1', [
       chat_id,
     ]);
