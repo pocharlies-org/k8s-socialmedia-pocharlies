@@ -8,6 +8,10 @@
  *
  * Sin la fila de política no hay ninguna lectura de alertas: el sistema está apagado por defecto.
  * Sin `ALERTAS_HMAC_NOTIFICACIONES` el dispatcher no arranca (log claro, el resto del pod sigue).
+ *
+ * DGX-2150: el silenciado que trae la red social (Telegram/WhatsApp) manda sobre la política —
+ * ver chat-mute.ts. Las urgentes (`nivel=urgente`, pago-alerta) no pasan por aquí: alertas-client
+ * fija siempre `nivel: 'normal'`.
  */
 import { connect, NatsConnection, Subscription, ConnectionOptions } from 'nats';
 import { Pool } from 'pg';
@@ -15,6 +19,7 @@ import * as fs from 'fs';
 import pino from 'pino';
 import { enviarAlertaNormal, alertasConfigurado } from '../alertas-client';
 import { accountKey } from '../../domain/account';
+import { chatSilenciadoEnLaRed } from '../chat-mute';
 
 const ORIGEN = 'socialmedia-notificaciones';
 
@@ -136,6 +141,12 @@ export class NotificationDispatcher {
       [msg.chatId]
     );
     if (rows.length === 0 || rows[0].mode !== 'instant') return; // sin fila = silent; digest = el cron
+    // DGX-2150: el silenciado de la red manda sobre la política — un chat
+    // silenciado en Telegram/WhatsApp no avisa aunque su fila diga `instant`.
+    if (await chatSilenciadoEnLaRed(msg.chatId, this.pool, { logger: this.logger })) {
+      this.logger.info(`silenciado en la red (${chatSafe(msg.chatId)}): sin aviso`);
+      return;
+    }
     const titulo = await this.tituloDelChat(msg.chatId);
     const coalesceS = Number(rows[0].coalesce_s) || 0;
     if (coalesceS <= 0) {
