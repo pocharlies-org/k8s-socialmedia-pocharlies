@@ -236,8 +236,10 @@ spec:
         # Digest comprobado en el log del run (verificación cosign del tag v1.3.240).
         # DGX-2081 06-12: v1.3.240 -> v1.3.242 (Release Production run 47675900956, deploy/prod@4b9613f, GREEN):
         # sendPoll calienta la caché del peer (PEER_ID_INVALID al crear encuestas) y los catch de /poll loguean el error real (#628).
+        # DGX-2123 09-12: v1.3.242 -> v1.3.248 (Release Production run 47962606509, deploy/prod@cd78e938, GREEN):
+        # getForumTopics expone el icono del tópico (iconEmoji, custom emoji resuelto con getCustomEmojis) (#644) — sin esto la consola pinta el cuadrado con almohadilla.
         - name: telegram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.242@sha256:35271f2f3e70189d466f9960f38e310c25a2f6895b1294df74118d7ad91e431f
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.248@sha256:79ba53f17d128ffb3063c2f4a5170828dce7b734661ad62e0e33dc1e69722ec0
 ---
 # telegram-connector-professional was pinned ONLY by the `images:` block
 # (generated/connectors.yaml ships it `:latest`); explicit pin, same digest
@@ -260,8 +262,10 @@ spec:
         # rutas de encuestas de Telegram (#620), necesario para el recuento y el voto en messages+.
         # DGX-2081 06-12: v1.3.240 -> v1.3.242 (Release Production run 47675900956, deploy/prod@4b9613f, GREEN):
         # sendPoll calienta la caché del peer (PEER_ID_INVALID al crear encuestas) y los catch de /poll loguean el error real (#628).
+        # DGX-2123 09-12: avanza a v1.3.248 con la casa personal (mismo run 47962606509 y digest):
+        # getForumTopics expone el icono del tópico (iconEmoji) (#644).
         - name: telegram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.242@sha256:35271f2f3e70189d466f9960f38e310c25a2f6895b1294df74118d7ad91e431f
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.248@sha256:79ba53f17d128ffb3063c2f4a5170828dce7b734661ad62e0e33dc1e69722ec0
 ---
 # SC-1197 encendido — the pairing pools ran v1.3.57 (run 36135670213,
 # deploy/prod@115c066, the tip carrying #70..#85: the pairing entrypoints
