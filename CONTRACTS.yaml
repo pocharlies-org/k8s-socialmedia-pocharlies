@@ -1286,6 +1286,10 @@ contracts:
       GET /api/v1/chats/:id/info (read, ungated), consumed by dgx-messages (inspect) and the MCP server.
       Registered with the sending gate (the route predates the registry). The path, the body fields and
       the 200 shape are contract: changing any is breaking — a new `.v2` entry beside this one.'
+  # Audit trail (DGX-2150): the squash of PR 655 (4ead9e8) carried "Contract-Change:
+  # added ..." and the checker only accepts add|deprecate|remove|migrate|break, so the
+  # push 171991b..4ead9e8 failed trailer-missing (run 48422405556). The valid trailer is
+  # recorded by the commit that merges this file — `git log --grep` on deploy/prod finds it.
   - id: http.telegram-connector.chat-muted.v1
     kind: http-route
     value: /chats/:id/muted
