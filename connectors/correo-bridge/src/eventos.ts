@@ -24,9 +24,11 @@ import { postConPresupuesto } from './peticion';
 
 export const ROUTING_KEY = 'eventos.hermes.wake';
 const PRODUCTOR = 'correo';
-/** La ruta de la secretaria de Skirmshop (DGX-1533): ahora viaja en el comando. */
+/** La ruta de la secretaria de Skirmshop (DGX-1533): ahora viaja en el comando. SC-7652 (Dani 09-12): la secretaria de
+ * Hermes se retira y el WhatsApp de la tienda lo tría la mesa soporte-skirmshop de Orca: un perfil `orca-bot-<rol>`
+ * lo entrega synapse-adapter-gmail en modo bot (SC-7080), con el mismo presupuesto, breaker y DLQ. */
 const TENANT = 'skirmshop';
-const PERFIL = 'secretaria-skirmshop';
+const PERFIL = 'orca-bot-soporte-skirmshop';
 const RUTA = 'whatsapp-skirmshop';
 
 const INTENTOS = 3;
