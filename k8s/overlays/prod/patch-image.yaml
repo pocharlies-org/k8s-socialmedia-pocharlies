@@ -238,8 +238,13 @@ spec:
         # sendPoll calienta la caché del peer (PEER_ID_INVALID al crear encuestas) y los catch de /poll loguean el error real (#628).
         # DGX-2123 09-12: v1.3.242 -> v1.3.248 (Release Production run 47962606509, deploy/prod@cd78e938, GREEN):
         # getForumTopics expone el icono del tópico (iconEmoji, custom emoji resuelto con getCustomEmojis) (#644) — sin esto la consola pinta el cuadrado con almohadilla.
+        # DGX-2150 / DGX-2154 10-12: v1.3.248 -> v1.3.252 (Release Production run 48442206339,
+        # deploy/prod@c2c1efe): GET /api/v1/chats/:id/muted (http.telegram-connector.chat-muted.v1,
+        # #655) — el emisor de avisos la consulta al decidir, y sin ella el dispatch no puede respetar
+        # el silenciado del chat; y editForumTopic + la lista de emojis usables (#656, DGX-2154).
+        # Digest comprobado en Harbor (crane digest).
         - name: telegram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.248@sha256:79ba53f17d128ffb3063c2f4a5170828dce7b734661ad62e0e33dc1e69722ec0
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.252@sha256:a3428c6670c25df69c2911965a12cbb1fed4ef641febd6ee52e39dd17c93e8cf
 ---
 # telegram-connector-professional was pinned ONLY by the `images:` block
 # (generated/connectors.yaml ships it `:latest`); explicit pin, same digest
@@ -264,8 +269,11 @@ spec:
         # sendPoll calienta la caché del peer (PEER_ID_INVALID al crear encuestas) y los catch de /poll loguean el error real (#628).
         # DGX-2123 09-12: avanza a v1.3.248 con la casa personal (mismo run 47962606509 y digest):
         # getForumTopics expone el icono del tópico (iconEmoji) (#644).
+        # DGX-2150 / DGX-2154 10-12: avanza a v1.3.252 con la casa personal (mismo run 48442206339 y
+        # digest): GET /api/v1/chats/:id/muted (#655) — el dispatch también pregunta a esta cuenta al
+        # decidir el aviso — y editForumTopic + emojis usables (#656).
         - name: telegram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.248@sha256:79ba53f17d128ffb3063c2f4a5170828dce7b734661ad62e0e33dc1e69722ec0
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.252@sha256:a3428c6670c25df69c2911965a12cbb1fed4ef641febd6ee52e39dd17c93e8cf
 ---
 # SC-1197 encendido — the pairing pools ran v1.3.57 (run 36135670213,
 # deploy/prod@115c066, the tip carrying #70..#85: the pairing entrypoints

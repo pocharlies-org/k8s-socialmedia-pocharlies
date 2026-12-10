@@ -324,9 +324,18 @@ images:
   # SKIRM-832 07-12: v1.3.230 -> v1.3.244 (run 47790358014, deploy/prod@ecb36e7 = #633): mcp-sse
   # recoge a los 120 s la sesión cuya última corriente murió (antes 10 min: 37 sesiones con 6
   # conexiones) y las líneas de sesión llevan sub/ip/ua para nombrar quién reconecta.
+  # DGX-2150 / DGX-2154 10-12: v1.3.249 -> v1.3.252 (Release Production run 48442206339,
+  # deploy/prod@c2c1efe). Lo que necesita el emisor (Deployment mcp-server, que corre el
+  # NotificationDispatcher de main.ts) y el CronJob de resumen (notification-digest): el aviso
+  # de chats respeta el silenciado que ya tiene el chat en la red — conversations.muted/mute_until
+  # en WhatsApp y consulta viva al conector Telegram al decidir (#655, también en el digest)— y el
+  # dispatch manda destino=messages al POST /api/alertas (#654). Mueve con ella a los demás
+  # consumidores del mismo nombre (mcp-sse, social-api, brain-windows, voice-*, migrate), que es
+  # el patrón de la casa para esta imagen (#649 hizo lo mismo con v1.3.249); su delta con respecto
+  # al 249 es aditivo y no les afecta. Digest comprobado en Harbor (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.249
-    digest: sha256:a266ca940f7d464cb393e51127cead13de4ccb02dab8905ee0b547ccef482ac3
+    newTag: v1.3.252
+    digest: sha256:bba10617080a066a6ba2876752c069f72067594d09b57d334b6e8d534b2dcaf7
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).
