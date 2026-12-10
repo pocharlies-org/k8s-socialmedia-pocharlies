@@ -333,9 +333,15 @@ images:
   # consumidores del mismo nombre (mcp-sse, social-api, brain-windows, voice-*, migrate), que es
   # el patrón de la casa para esta imagen (#649 hizo lo mismo con v1.3.249); su delta con respecto
   # al 249 es aditivo y no les afecta. Digest comprobado en Harbor (crane digest).
+  # SKIRM-860 10-12: v1.3.252 -> v1.3.254 (Release Production run 48541861365,
+  # deploy/prod@c69105d, GREEN): handleTelegramSendFile reenvía el name/mimeType del
+  # adjunto al conector Telegram (#661). Solo cambia el cuerpo del POST a los conectores
+  # (año de fileName/mimeType); la ruta WhatsApp y el resto intactas. Mueve con ella a
+  # los demás consumidores del mismo nombre (mcp-sse, social-api, brain-windows, voice-*,
+  # migrate), el patrón de la casa para esta imagen. Digest comprobado en Harbor (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.252
-    digest: sha256:bba10617080a066a6ba2876752c069f72067594d09b57d334b6e8d534b2dcaf7
+    newTag: v1.3.254
+    digest: sha256:a553a3ff20a104bd88646349c0ecbf342c13492ba355c663c871b64650d86c16
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).

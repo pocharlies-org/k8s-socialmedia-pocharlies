@@ -247,8 +247,12 @@ spec:
         # (falso 500) y clearIcon nunca llegaba a Telegram; ahora el borrado es explícito iconEmojiId=0 y el
         # 200 de PATCH y /closed conserva serviceMessageId (contrato chats-topics.v1) (#659).
         # Digest comprobado en Harbor (crane digest) = el verificado por SRE en el run.
+        # SKIRM-860 10-12: v1.3.253 -> v1.3.254 (Release Production run 48541861365, deploy/prod@c69105d, GREEN):
+        # sendFile pasa fileName/fileMime al InputMedia.document — los documentos salían como "unnamed" +
+        # text/plain; ahora llevan el name/mimeType del adjunto (o el último segmento de la URL y el
+        # Content-Type servido). Voice/sticker/álbum intactos (#661). Digest comprobado en Harbor (crane digest).
         - name: telegram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.253@sha256:730213c85e31b6f741027aa64576893a92e8e62b17237c72827cdcda477f885b
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.254@sha256:bb5f919d702bc9a94d7548472a7cf2bc3f695f580e76a85fd944536c20a1cf20
 ---
 # telegram-connector-professional was pinned ONLY by the `images:` block
 # (generated/connectors.yaml ships it `:latest`); explicit pin, same digest
@@ -278,8 +282,10 @@ spec:
         # decidir el aviso — y editForumTopic + emojis usables (#656).
         # DGX-2154 10-12: avanza a v1.3.253 con la casa personal (mismo run 48464472801 y digest):
         # editForumTopic por RPC crudo y clearIcon explícito iconEmojiId=0 (#659).
+        # SKIRM-860 10-12: avanza a v1.3.254 con la casa personal (mismo run 48541861365 y digest):
+        # fileName/fileMime del documento de Telegram (#661).
         - name: telegram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.253@sha256:730213c85e31b6f741027aa64576893a92e8e62b17237c72827cdcda477f885b
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.254@sha256:bb5f919d702bc9a94d7548472a7cf2bc3f695f580e76a85fd944536c20a1cf20
 ---
 # SC-1197 encendido — the pairing pools ran v1.3.57 (run 36135670213,
 # deploy/prod@115c066, the tip carrying #70..#85: the pairing entrypoints
