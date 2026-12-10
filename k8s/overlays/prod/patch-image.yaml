@@ -242,9 +242,13 @@ spec:
         # deploy/prod@c2c1efe): GET /api/v1/chats/:id/muted (http.telegram-connector.chat-muted.v1,
         # #655) — el emisor de avisos la consulta al decidir, y sin ella el dispatch no puede respetar
         # el silenciado del chat; y editForumTopic + la lista de emojis usables (#656, DGX-2154).
-        # Digest comprobado en Harbor (crane digest).
+        # DGX-2154 10-12: v1.3.252 -> v1.3.253 (Release Production run 48464472801, deploy/prod@9dbdc95e, GREEN):
+        # editForumTopic por RPC crudo — la mtcute 0.29.7 instalada lanzaba tras APLICAR la edición del icono
+        # (falso 500) y clearIcon nunca llegaba a Telegram; ahora el borrado es explícito iconEmojiId=0 y el
+        # 200 de PATCH y /closed conserva serviceMessageId (contrato chats-topics.v1) (#659).
+        # Digest comprobado en Harbor (crane digest) = el verificado por SRE en el run.
         - name: telegram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.252@sha256:a3428c6670c25df69c2911965a12cbb1fed4ef641febd6ee52e39dd17c93e8cf
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.253@sha256:730213c85e31b6f741027aa64576893a92e8e62b17237c72827cdcda477f885b
 ---
 # telegram-connector-professional was pinned ONLY by the `images:` block
 # (generated/connectors.yaml ships it `:latest`); explicit pin, same digest
@@ -272,8 +276,10 @@ spec:
         # DGX-2150 / DGX-2154 10-12: avanza a v1.3.252 con la casa personal (mismo run 48442206339 y
         # digest): GET /api/v1/chats/:id/muted (#655) — el dispatch también pregunta a esta cuenta al
         # decidir el aviso — y editForumTopic + emojis usables (#656).
+        # DGX-2154 10-12: avanza a v1.3.253 con la casa personal (mismo run 48464472801 y digest):
+        # editForumTopic por RPC crudo y clearIcon explícito iconEmojiId=0 (#659).
         - name: telegram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.252@sha256:a3428c6670c25df69c2911965a12cbb1fed4ef641febd6ee52e39dd17c93e8cf
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.253@sha256:730213c85e31b6f741027aa64576893a92e8e62b17237c72827cdcda477f885b
 ---
 # SC-1197 encendido — the pairing pools ran v1.3.57 (run 36135670213,
 # deploy/prod@115c066, the tip carrying #70..#85: the pairing entrypoints
