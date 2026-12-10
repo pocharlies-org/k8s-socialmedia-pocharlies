@@ -1451,21 +1451,55 @@ export class TelegramClientWrapper extends EventEmitter {
   ): Promise<any> {
     if (!this.connected) throw new Error('Not connected');
     // iconEmojiId and clearIcon are mutually exclusive; the caller (controller) enforces it.
-    // mtcute takes `icon: tl.Long | null`: a Long for a new icon, null to remove it.
-    const icon = params.iconEmojiId
-      ? { icon: Long.fromString(params.iconEmojiId) }
-      : params.clearIcon
-        ? { icon: null }
-        : {};
-    const msg = await this.client.editForumTopic({
-      chatId: toMtcutePeer(chatId),
-      topicId,
-      ...(params.title !== undefined ? { title: params.title } : {}),
-      ...(params.closed !== undefined ? { closed: params.closed } : {}),
-      ...(params.hidden !== undefined ? { hidden: params.hidden } : {}),
-      ...icon,
+    // clearIcon is Long.ZERO (Telegram's explicit "drop the icon"), NOT a null to omit.
+    const serviceMessageId = await this.callEditForumTopic(chatId, topicId, {
+      title: params.title,
+      closed: params.closed,
+      hidden: params.hidden,
+      iconEmojiId: params.iconEmojiId
+        ? Long.fromString(params.iconEmojiId)
+        : params.clearIcon
+          ? Long.ZERO
+          : undefined,
     });
-    return { topicId: topicId.toString(), chatId, serviceMessageId: msg.id.toString() };
+    return { topicId: topicId.toString(), chatId, serviceMessageId };
+  }
+
+  /**
+   * Raw `messages.editForumTopic` (DGX-2154). The installed mtcute 0.29.7 (patched)
+   * wraps this RPC in `_findMessageInUpdate`, which throws "Type assertion error at
+   * _findInUpdate ... but got none" AFTER Telegram already applied the edit — a topic
+   * edit returns no message update — and it drops `icon: null`, so clearing the icon
+   * never reached Telegram (TOPIC_NOT_MODIFIED). Both `editForumTopic` and
+   * `toggleForumTopicClosed` go through here; provider errors still propagate.
+   * Returns the id of the service message Telegram included in the updates (closed
+   * topics bring one), or null when the applied edit returned none (icon/title
+   * edits) — the v1 200 shape keeps its `serviceMessageId` field either way,
+   * never an invented id.
+   */
+  private async callEditForumTopic(
+    chatId: string,
+    topicId: number,
+    fields: { title?: string; closed?: boolean; hidden?: boolean; iconEmojiId?: Long }
+  ): Promise<string | null> {
+    const res = (await this.client.call({
+      _: 'messages.editForumTopic',
+      peer: await this.client.resolvePeer(toMtcutePeer(chatId)),
+      topicId,
+      ...(fields.title !== undefined ? { title: fields.title } : {}),
+      ...(fields.closed !== undefined ? { closed: fields.closed } : {}),
+      ...(fields.hidden !== undefined ? { hidden: fields.hidden } : {}),
+      ...(fields.iconEmojiId !== undefined ? { iconEmojiId: fields.iconEmojiId } : {}),
+    } as any)) as {
+      _?: string;
+      updates?: { _: string; message?: { id?: { toString(): string } } }[];
+      update?: { _: string; message?: { id?: { toString(): string } } };
+    };
+    const list = res?._ === 'updateShort' && res.update ? [res.update] : res?.updates ?? [];
+    const id = list.find(
+      u => (u._ === 'updateNewMessage' || u._ === 'updateNewChannelMessage') && u.message?.id
+    )?.message?.id;
+    return id ? id.toString() : null;
   }
 
   /**
@@ -1507,12 +1541,9 @@ export class TelegramClientWrapper extends EventEmitter {
    */
   async toggleForumTopicClosed(chatId: string, topicId: number, closed: boolean): Promise<any> {
     if (!this.connected) throw new Error('Not connected');
-    const msg = await this.client.toggleForumTopicClosed({
-      chatId: toMtcutePeer(chatId),
-      topicId,
-      closed,
-    });
-    return { topicId: topicId.toString(), chatId, closed, serviceMessageId: msg.id.toString() };
+    // Same RPC as editForumTopic, same mtcute update-assertion defect (see callEditForumTopic).
+    const serviceMessageId = await this.callEditForumTopic(chatId, topicId, { closed });
+    return { topicId: topicId.toString(), chatId, closed, serviceMessageId };
   }
 
   /**

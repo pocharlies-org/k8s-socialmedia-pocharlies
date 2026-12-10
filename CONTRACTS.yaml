@@ -1199,7 +1199,12 @@ contracts:
       icon of the topic via editForumTopic; mutually exclusive with clearIcon (400 if both), must match
       ^[1-9][0-9]*$ (400 otherwise). The id must be one the account can use (see
       http.telegram-connector.emojis-custom.v1) or Telegram rejects it and the topic is left unchanged.
-      Additive — not a breaking change.'
+      Additive — not a breaking change. DGX-2154: the write goes through a raw messages.editForumTopic because the
+      installed mtcute 0.29.7 asserted a message update that a topic edit never returns (an applied edit came back
+      as a 500) and dropped icon:null, so clearIcon never reached Telegram — it now sends the explicit iconEmojiId=0.
+      The 200 of PATCH and /closed keeps its `serviceMessageId` (string|null): the id of the service message Telegram
+      includes in the updates (closing a topic brings one), null when the applied edit returned none (icon/title
+      edits) — never an invented id. This is the v1 shape, kept; no `.v2` was needed.'
   - id: http.telegram-connector.emojis-custom.v1
     kind: http-route
     value: /emojis/custom
