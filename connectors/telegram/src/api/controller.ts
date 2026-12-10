@@ -1442,17 +1442,29 @@ export function createRouter(
   router.post('/messages/media/send', requireSending, (req: Request, res: Response): void => {
     void (async () => {
       try {
-        const { chatId, filePath, caption, voiceNote, videoNote, sticker, replyTo, threadId } =
-          req.body as {
-            chatId?: string;
-            filePath?: string;
-            caption?: string;
-            voiceNote?: boolean;
-            videoNote?: boolean;
-            sticker?: boolean;
-            replyTo?: string | number;
-            threadId?: string | number;
-          };
+        const {
+          chatId,
+          filePath,
+          caption,
+          voiceNote,
+          videoNote,
+          sticker,
+          fileName,
+          mimeType,
+          replyTo,
+          threadId,
+        } = req.body as {
+          chatId?: string;
+          filePath?: string;
+          caption?: string;
+          voiceNote?: boolean;
+          videoNote?: boolean;
+          sticker?: boolean;
+          fileName?: string;
+          mimeType?: string;
+          replyTo?: string | number;
+          threadId?: string | number;
+        };
         if (!chatId || !filePath) {
           res.status(400).json({ error: 'Missing chatId or filePath' });
           return;
@@ -1474,6 +1486,8 @@ export function createRouter(
           voiceNote,
           videoNote,
           sticker,
+          fileName,
+          mimeType,
           replyTo: parsedReplyTo ?? undefined,
           threadId: parsedThreadId ?? undefined,
         });
