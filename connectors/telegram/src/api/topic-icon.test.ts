@@ -34,6 +34,8 @@ class FakeMtcute {
   emojiStickerSets: Array<{ shortName?: string; title?: string }> = [];
   stickerSets = new Map<string, { title: string; stickers: { emoji: string; id: string }[] }>();
   calls: string[] = [];
+  /** Lo que Telegram devuelve por messages.editForumTopic (contrato v1: updates). */
+  editUpdates: { _: string; updates?: unknown[]; update?: unknown } = { _: 'updates', updates: [] };
 
   async resolvePeer(chatId: number) {
     return chatId;
@@ -50,7 +52,7 @@ class FakeMtcute {
     if (request._ === 'messages.getEmojiStickers') {
       return { _: 'messages.allStickers', sets: this.emojiStickerSets };
     }
-    return { _: 'messages.editForumTopic' };
+    return this.editUpdates;
   }
   async getStickerSet(input: { system?: string } | string) {
     const key = typeof input === 'string' ? input : (input.system ?? '');
@@ -110,6 +112,35 @@ test('closed (mismo RPC) responde 200 sin la aserción de update', async () => {
   assert.equal(writes.length, 1);
   assert.equal(writes[0].closed, true);
   assert.equal('iconEmojiId' in writes[0], false);
+});
+
+// Cliente v1 (contrato http.telegram-connector.chats-topics.v1, consumidor
+// social_manage_forum): el 200 de PATCH y /closed lleva serviceMessageId — el id
+// REAL del service message que Telegram devuelve en los updates (closed lo trae;
+// el cambio de icono no devuelve mensaje → null honesto, nunca un id inventado).
+test('cliente v1: /closed conserva serviceMessageId con el id real del service message', async () => {
+  const fake = new FakeMtcute();
+  fake.editUpdates = {
+    _: 'updates',
+    updates: [{ _: 'updateNewChannelMessage', message: { id: { toString: () => '777' } } }],
+  };
+  const base = await serveBase(fake);
+  const r = await callFirmado(base, 'POST', `/api/v1/chats/${CHAT}/topics/4338/closed`, SECRET, {
+    closed: true,
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.serviceMessageId, '777', 'la forma v1 del 200 sigue sirviéndose');
+});
+
+test('cliente v1: PATCH de icono mantiene el campo serviceMessageId (null sin mensaje, sin inventar)', async () => {
+  const fake = new FakeMtcute();
+  const base = await serveBase(fake);
+  const r = await callFirmado(
+    base, 'PATCH', `/api/v1/chats/${CHAT}/topics/4338`, SECRET, { iconEmojiId: '5312232506072583871' }
+  );
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.ok('serviceMessageId' in r.body, 'el campo del contrato v1 no desaparece de la respuesta');
+  assert.equal(r.body.serviceMessageId, null, 'sin service message de Telegram no hay id que devolver');
 });
 
 test('PATCH rechaza iconEmojiId no numérico y la combinación con clearIcon', async () => {

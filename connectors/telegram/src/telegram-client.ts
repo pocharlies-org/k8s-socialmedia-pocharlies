@@ -1452,7 +1452,7 @@ export class TelegramClientWrapper extends EventEmitter {
     if (!this.connected) throw new Error('Not connected');
     // iconEmojiId and clearIcon are mutually exclusive; the caller (controller) enforces it.
     // clearIcon is Long.ZERO (Telegram's explicit "drop the icon"), NOT a null to omit.
-    await this.callEditForumTopic(chatId, topicId, {
+    const serviceMessageId = await this.callEditForumTopic(chatId, topicId, {
       title: params.title,
       closed: params.closed,
       hidden: params.hidden,
@@ -1462,7 +1462,7 @@ export class TelegramClientWrapper extends EventEmitter {
           ? Long.ZERO
           : undefined,
     });
-    return { topicId: topicId.toString(), chatId };
+    return { topicId: topicId.toString(), chatId, serviceMessageId };
   }
 
   /**
@@ -1472,13 +1472,17 @@ export class TelegramClientWrapper extends EventEmitter {
    * edit returns no message update — and it drops `icon: null`, so clearing the icon
    * never reached Telegram (TOPIC_NOT_MODIFIED). Both `editForumTopic` and
    * `toggleForumTopicClosed` go through here; provider errors still propagate.
+   * Returns the id of the service message Telegram included in the updates (closed
+   * topics bring one), or null when the applied edit returned none (icon/title
+   * edits) — the v1 200 shape keeps its `serviceMessageId` field either way,
+   * never an invented id.
    */
   private async callEditForumTopic(
     chatId: string,
     topicId: number,
     fields: { title?: string; closed?: boolean; hidden?: boolean; iconEmojiId?: Long }
-  ): Promise<void> {
-    await this.client.call({
+  ): Promise<string | null> {
+    const res = (await this.client.call({
       _: 'messages.editForumTopic',
       peer: await this.client.resolvePeer(toMtcutePeer(chatId)),
       topicId,
@@ -1486,7 +1490,16 @@ export class TelegramClientWrapper extends EventEmitter {
       ...(fields.closed !== undefined ? { closed: fields.closed } : {}),
       ...(fields.hidden !== undefined ? { hidden: fields.hidden } : {}),
       ...(fields.iconEmojiId !== undefined ? { iconEmojiId: fields.iconEmojiId } : {}),
-    } as any);
+    } as any)) as {
+      _?: string;
+      updates?: { _: string; message?: { id?: { toString(): string } } }[];
+      update?: { _: string; message?: { id?: { toString(): string } } };
+    };
+    const list = res?._ === 'updateShort' && res.update ? [res.update] : res?.updates ?? [];
+    const id = list.find(
+      u => (u._ === 'updateNewMessage' || u._ === 'updateNewChannelMessage') && u.message?.id
+    )?.message?.id;
+    return id ? id.toString() : null;
   }
 
   /**
@@ -1529,8 +1542,8 @@ export class TelegramClientWrapper extends EventEmitter {
   async toggleForumTopicClosed(chatId: string, topicId: number, closed: boolean): Promise<any> {
     if (!this.connected) throw new Error('Not connected');
     // Same RPC as editForumTopic, same mtcute update-assertion defect (see callEditForumTopic).
-    await this.callEditForumTopic(chatId, topicId, { closed });
-    return { topicId: topicId.toString(), chatId, closed };
+    const serviceMessageId = await this.callEditForumTopic(chatId, topicId, { closed });
+    return { topicId: topicId.toString(), chatId, closed, serviceMessageId };
   }
 
   /**
