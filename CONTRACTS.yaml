@@ -1181,7 +1181,9 @@ contracts:
     role: provider
     files:
       - connectors/telegram/src/api/controller.ts
-    status: active
+    status: deprecated
+    replaced_by: http.telegram-connector.chats-topics.v2
+    remove_after: '2027-01-07'
     note:
       'HMAC-signed route of the house Telegram connectors (telegram-connector, telegram-connector-professional).
       Forum topics of a supergroup, consumed by the MCP tools social_get_forum / social_manage_forum: GET
@@ -1200,6 +1202,24 @@ contracts:
       ^[1-9][0-9]*$ (400 otherwise). The id must be one the account can use (see
       http.telegram-connector.emojis-custom.v1) or Telegram rejects it and the topic is left unchanged.
       Additive — not a breaking change.'
+  - id: http.telegram-connector.chats-topics.v2
+    kind: http-route
+    value: /chats/:id/topics
+    role: provider
+    files:
+      - connectors/telegram/src/api/controller.ts
+    status: active
+    note:
+      'HMAC-signed route of the house Telegram connectors (telegram-connector, telegram-connector-professional).
+      Same surface as http.telegram-connector.chats-topics.v1 (GET /api/v1/chats/:id/topics?limit&query; POST create
+      {title, icon?}; PATCH /:topicId {title?, closed?, hidden?, clearIcon?, iconEmojiId?}; POST /:topicId/closed
+      {closed}; POST /:topicId/pinned {pinned}; DELETE /:topicId; mutations gated, 403 disabled_sending; the
+      iconEmojiId validation and the clearIcon mutual exclusion unchanged). Breaking vs v1: the 200 of PATCH and
+      /closed no longer carries serviceMessageId. DGX-2154 writes topics with a raw messages.editForumTopic: the
+      installed mtcute 0.29.7 asserted a message update that a topic edit never returns (an applied edit came back
+      as a 500) and dropped icon:null, so clearIcon never reached Telegram — it now sends the explicit
+      iconEmojiId=0. serviceMessageId had no consumer (measured 10-12: none in dgx-messages or mcp-server).
+      200 shapes otherwise as v1.'
   - id: http.telegram-connector.emojis-custom.v1
     kind: http-route
     value: /emojis/custom
@@ -1212,7 +1232,7 @@ contracts:
       GET /api/v1/emojis/custom (read, ungated) → {emojis: [{id, emoji, pack}]}: the custom emojis this account can
       actually use as forum-topic icons — the default_topic_icons pack of Telegram plus the installed custom-emoji
       packs of the account (messages.getEmojiStickers). `id` is the custom-emoji id (decimal string) accepted by the iconEmojiId of
-      http.telegram-connector.chats-topics.v1 PATCH; `emoji` is its standard-emoji character; `pack` is the pack title.
+      http.telegram-connector.chats-topics.v2 PATCH; `emoji` is its standard-emoji character; `pack` is the pack title.
       Consumed by the dgx-messages console topic-icon picker so it never offers an emoji the account cannot apply.'
   - id: http.telegram-connector.chats-forum-settings.v1
     kind: http-route
