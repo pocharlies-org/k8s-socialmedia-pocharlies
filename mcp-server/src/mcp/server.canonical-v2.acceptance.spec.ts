@@ -673,6 +673,8 @@ describe('Socialmedia canonical v2 acceptance gaps', () => {
           chatId: '@studio_bot',
           filePath: 'https://example.test/nota.ogg',
           caption: undefined,
+          fileName: undefined,
+          mimeType: 'audio/ogg',
           account: 'personal',
           replyTo: undefined,
           threadId: undefined,

@@ -2274,6 +2274,8 @@ export class MCPServer {
                 'audio/ogg'
                   ? { voiceNote: true }
                   : {}),
+                fileName: pickString(attachmentValue, ['name']) || undefined,
+                mimeType: pickString(attachmentValue, ['mimeType']) || undefined,
                 account: accountIdValue,
                 replyTo: args.replyTo ?? undefined,
                 threadId: args.threadId ?? undefined,
@@ -5339,6 +5341,8 @@ export class MCPServer {
     filePath: string;
     caption?: string;
     voiceNote?: boolean;
+    fileName?: string;
+    mimeType?: string;
     replyTo?: number | string;
     threadId?: number | string;
     account?: string;
@@ -5352,6 +5356,8 @@ export class MCPServer {
         filePath: args.filePath,
         caption: args.caption,
         voiceNote: args.voiceNote || false,
+        fileName: args.fileName,
+        mimeType: args.mimeType,
         replyTo: args.replyTo,
         threadId: args.threadId,
       }

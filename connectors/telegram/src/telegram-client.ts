@@ -364,6 +364,17 @@ function inlineButtonsOf(markup: unknown): InlineKeyboardButton[][] | undefined 
   return out.length > 0 ? out : undefined;
 }
 
+/** Last path segment of a URL or local path — fallback file name for documents. */
+function fileNameFromPath(filePath: string): string | undefined {
+  let path = filePath;
+  try {
+    path = new URL(filePath).pathname;
+  } catch {
+    // not an absolute URL: use the raw path
+  }
+  return path.split(/[\\/]/).filter(Boolean).pop() || undefined;
+}
+
 function chatTitleOf(peer: Peer | undefined | null): string | undefined {
   if (!peer) return undefined;
   if (peer.type === 'chat') return peer.title || undefined;
@@ -1611,8 +1622,8 @@ export class TelegramClientWrapper extends EventEmitter {
     type: 'photo' | 'video' = 'photo'
   ): Promise<any> {
     if (!this.connected) throw new Error('Not connected');
-    const media = await this.resolveMedia(filePath);
-    await this.client.setChatPhoto({ chatId: toMtcutePeer(chatId), type, media });
+    const { source } = await this.resolveMedia(filePath);
+    await this.client.setChatPhoto({ chatId: toMtcutePeer(chatId), type, media: source });
     return { chatId, type };
   }
 
@@ -2309,14 +2320,23 @@ export class TelegramClientWrapper extends EventEmitter {
    * Fetch remote http(s) URLs connector-side and upload the bytes. Passing a URL
    * straight to InputMedia makes Telegram fetch it from the public internet, which
    * fails for cluster-internal URLs (WEBPAGE_MEDIA_EMPTY). Local paths pass through.
+   * `contentType` is the Content-Type the URL served — the fallback mime for
+   * documents when the caller declared none.
    */
-  private async resolveMedia(filePath: string | Buffer): Promise<string | Buffer> {
+  private async resolveMedia(filePath: string | Buffer): Promise<{
+    source: string | Buffer;
+    contentType?: string;
+  }> {
     if (typeof filePath === 'string' && /^https?:\/\//i.test(filePath)) {
       const resp = await fetch(filePath);
       if (!resp.ok) throw new Error(`fetch media failed: ${resp.status} ${filePath}`);
-      return Buffer.from(await resp.arrayBuffer());
+      const ct = resp.headers.get('content-type');
+      return {
+        source: Buffer.from(await resp.arrayBuffer()),
+        contentType: ct ? ct.split(';')[0].trim() || undefined : undefined,
+      };
     }
-    return filePath;
+    return { source: filePath };
   }
 
   /**
@@ -2330,12 +2350,14 @@ export class TelegramClientWrapper extends EventEmitter {
       voiceNote?: boolean;
       videoNote?: boolean;
       sticker?: boolean;
+      fileName?: string;
+      mimeType?: string;
       replyTo?: number;
       threadId?: number;
     }
   ): Promise<void> {
     if (!this.connected) throw new Error('Not connected');
-    const source = await this.resolveMedia(filePath);
+    const { source, contentType } = await this.resolveMedia(filePath);
     let media;
     if (options?.sticker) {
       // mtcute: stickers go as documents with the sticker MIME so Telegram renders
@@ -2355,10 +2377,18 @@ export class TelegramClientWrapper extends EventEmitter {
         ...(options.caption ? { caption: options.caption } : {}),
       });
     } else {
-      media = InputMedia.document(
-        source,
-        options?.caption ? { caption: options.caption } : undefined
-      );
+      // Without fileName/fileMime mtcute uploads buffers as "unnamed" with a
+      // guessed mime (upload-file.js DEFAULT_FILE_NAME): the declared name and
+      // mimeType win, then the URL's last segment and its Content-Type.
+      const fileName =
+        options?.fileName ||
+        (typeof filePath === 'string' ? fileNameFromPath(filePath) : undefined);
+      const fileMime = options?.mimeType || contentType;
+      media = InputMedia.document(source, {
+        ...(fileName ? { fileName } : {}),
+        ...(fileMime ? { fileMime } : {}),
+        ...(options?.caption ? { caption: options.caption } : {}),
+      });
     }
     const effectiveReplyTo = options?.replyTo ?? options?.threadId;
     const sendParams: CommonSendParams | undefined =
@@ -2385,7 +2415,7 @@ export class TelegramClientWrapper extends EventEmitter {
     }
     const medias = await Promise.all(
       attachments.map(async (item, index) => {
-        const source = await this.resolveMedia(item.filePath);
+        const { source } = await this.resolveMedia(item.filePath);
         return InputMedia.photo(
           source,
           index === 0 && item.caption ? { caption: item.caption } : undefined
