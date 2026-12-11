@@ -1526,6 +1526,13 @@ export class TelegramClientWrapper extends EventEmitter {
     topicId: number,
     fields: { title?: string; closed?: boolean; hidden?: boolean; iconEmojiId?: Long }
   ): Promise<string | null> {
+    // DGX-2188: Telegram fija el tópico al aplicar messages.editForumTopic (medido
+    // 11-12 en el foro de pruebas: PATCH del icono → isPinned true sin campo de
+    // fijado en el RPC, y clearIcon re-fijó tras un unpin verificado). El RPC no
+    // sabe de fijados, así que se neutraliza desde aquí: leer el fijado antes, y
+    // si la edición lo cambió sin que nadie lo pidiera, restaurarlo. Lecturas o
+    // restauraciones que fallan no bloquean la edición (fail-soft, como el resto).
+    const pinnedBefore = await this.readTopicPinned(chatId, topicId);
     const res = (await this.client.call({
       _: 'messages.editForumTopic',
       peer: await this.client.resolvePeer(toMtcutePeer(chatId)),
@@ -1543,7 +1550,39 @@ export class TelegramClientWrapper extends EventEmitter {
     const id = list.find(
       u => (u._ === 'updateNewMessage' || u._ === 'updateNewChannelMessage') && u.message?.id
     )?.message?.id;
+    if (pinnedBefore !== null) {
+      try {
+        const pinnedAfter = await this.readTopicPinned(chatId, topicId);
+        if (pinnedAfter !== null && pinnedAfter !== pinnedBefore) {
+          await this.client.toggleForumTopicPinned({
+            chatId: toMtcutePeer(chatId),
+            topicId,
+            pinned: pinnedBefore,
+          });
+        }
+      } catch (e) {
+        this.logger.warn(
+          `DGX-2188: no se pudo restaurar el fijado del tópico ${topicId}: ${String(e)}`
+        );
+      }
+    }
     return id ? id.toString() : null;
+  }
+
+  /** Estado de fijado de un tópico según Telegram; null si no se puede leer o el tópico no está. */
+  private async readTopicPinned(chatId: string, topicId: number): Promise<boolean | null> {
+    try {
+      const topics = await this.client.getForumTopics(toMtcutePeer(chatId), {
+        limit: 100,
+        query: '',
+      });
+      const topic = topics.find(
+        (t: { id?: { toString(): string } }) => t.id?.toString() === String(topicId)
+      );
+      return topic ? Boolean(topic.isPinned) : null;
+    } catch {
+      return null;
+    }
   }
 
   /**
