@@ -29,6 +29,7 @@ import { EventEmitter } from 'events';
 import { randomBytes } from 'crypto';
 import pino from 'pino';
 import { notifyDashboard as dashboardNotify, notifyReactionSnapshot } from './dashboard-notifier';
+import { notifyAccountState } from '@mcp-socialmedia/shared';
 import { isSessionInvalidatedError } from './credential-session';
 import {
   ADMIN_RIGHT_NAMES,
@@ -492,6 +493,8 @@ export class TelegramClientWrapper extends EventEmitter {
     this.connected = true;
     this.logger.info(`Connected to Telegram as ${me.username || me.firstName} (id=${this.selfId})`);
     this.emit('connected');
+    // DGX-2192 P2: announce the connection (also serves as the startup announce).
+    void notifyAccountState('telegram', 'connected');
 
     // Register the message event handler — fires for incoming + outgoing
     this.client.onNewMessage.add(async (message: Message) => {
@@ -1261,6 +1264,8 @@ export class TelegramClientWrapper extends EventEmitter {
       await this.client.destroy();
       this.connected = false;
       this.logger.info('Disconnected from Telegram');
+      // DGX-2192 P2: announce the drop.
+      void notifyAccountState('telegram', 'disconnected');
     }
   }
 
