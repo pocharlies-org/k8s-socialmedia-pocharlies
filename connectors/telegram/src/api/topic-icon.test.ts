@@ -1,6 +1,11 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { callFirmado, connectorFixture, TEST_CONNECTOR_SECRET as SECRET } from '../test-harness';
+import {
+  callFirmado,
+  connectorFixture,
+  getFirmado,
+  TEST_CONNECTOR_SECRET as SECRET,
+} from '../test-harness';
 
 /**
  * DGX-2154: el icono de un tópico es un custom emoji. PATCH /chats/:id/topics/:topicId
@@ -181,6 +186,90 @@ test('GET /emojis/custom devuelve el pack por defecto y los instalados de la cue
     'getStickerSet:default_topic_icons',
     'getStickerSet:mis_iconos',
   ]);
+});
+
+// DGX-2188: Telegram (medido 11-12 en el foro de pruebas, providerQuery directo)
+// deja el tópico FIJADO al aplicar messages.editForumTopic: el PATCH del icono
+// pasó isPinned de false a true sin llevar campo de fijado (el RPC solo tiene
+// title/iconEmojiId/closed/hidden), y clearIcon volvió a fijarlo tras el unpin.
+// El fixture emula ese comportamiento del servidor: toda edición fija el tópico.
+// El conector debe neutralizarlo: leer el fijado antes de la edición y, si la
+// edición lo cambió sin que nadie lo pidiera, restaurarlo.
+class PinFakeMtcute extends FakeMtcute {
+  topicPinned: boolean;
+  pinCalls: Array<Record<string, unknown>> = [];
+  constructor(pinned: boolean) {
+    super();
+    this.topicPinned = pinned;
+  }
+  async getForumTopics() {
+    return [
+      {
+        id: { toString: () => '4338' },
+        title: 'Tópico de prueba',
+        isClosed: false,
+        isPinned: this.topicPinned,
+        iconCustomEmoji: undefined,
+      },
+    ];
+  }
+  async call(request: { _: string; [k: string]: unknown }) {
+    const res = await super.call(request);
+    if (request._ === 'messages.editForumTopic') this.topicPinned = true;
+    return res;
+  }
+  async toggleForumTopicPinned(params: { pinned: unknown }) {
+    this.pinCalls.push(params);
+    this.topicPinned = Boolean(params.pinned);
+    return { _: 'updates', updates: [] };
+  }
+}
+
+const readPinned = async (base: string) => {
+  const r = await getFirmado(base, `/api/v1/chats/${CHAT}/topics`, SECRET);
+  return (r.body.topics as Array<{ isPinned: boolean }>)[0].isPinned;
+};
+
+test('DGX-2188: cambiar el icono no cambia el fijado (un tópico sin fijar sigue sin fijar)', async () => {
+  const fake = new PinFakeMtcute(false);
+  const base = await serveBase(fake);
+  const antes = await readPinned(base);
+  const r = await callFirmado(
+    base, 'PATCH', `/api/v1/chats/${CHAT}/topics/4338`, SECRET, { iconEmojiId: '5312232506072583871' }
+  );
+  const despues = await readPinned(base);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(
+    despues,
+    false,
+    `Telegram fija al editar (emulado): lectura antes isPinned=${antes}, tras el PATCH isPinned=${despues}; ` +
+      'el conector debe restaurar el fijado leído antes de la edición'
+  );
+  assert.equal(fake.pinCalls.length, 1, 'la restauración usa el pin/unpin explícito');
+  assert.equal(fake.pinCalls[0].pinned, false);
+});
+
+test('DGX-2188: un tópico fijado sigue fijado tras cambiar el icono', async () => {
+  const fake = new PinFakeMtcute(true);
+  const base = await serveBase(fake);
+  const r = await callFirmado(
+    base, 'PATCH', `/api/v1/chats/${CHAT}/topics/4338`, SECRET, { iconEmojiId: '5312232506072583871' }
+  );
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(await readPinned(base), true);
+  assert.deepEqual(fake.pinCalls, [], 'ya fijado: no hay nada que restaurar');
+});
+
+test('DGX-2188: clearIcon conserva la regresión DGX-2154 (iconEmojiId 0) y no cambia el fijado', async () => {
+  const fake = new PinFakeMtcute(false);
+  const base = await serveBase(fake);
+  const r = await callFirmado(base, 'PATCH', `/api/v1/chats/${CHAT}/topics/4338`, SECRET, {
+    clearIcon: true,
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const writes = editCalls(fake).filter(w => (w.iconEmojiId as { toString(): string }).toString() === '0');
+  assert.equal(writes.length, 1, 'el borrado explícito sigue yendo a Telegram');
+  assert.equal(await readPinned(base), false);
 });
 
 test('un pack instalado ilegible no vacía el picker', async () => {
