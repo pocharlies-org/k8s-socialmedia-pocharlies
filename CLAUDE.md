@@ -153,7 +153,7 @@ Tres piezas, todas por GitOps (rama `feat/infra-112-p6-integration` → PR → `
   (renderizado por `scripts/render-connectors.py`; CI falla si está obsoleto con `--check`).
   `WA_HISTORY_SYNC_ON_LOGIN` global sigue SIN activarse: todo histórico queda acotado por estos env.
   Test: `src/reconnect-backfill.test.ts` (topes, orden por actividad, corte de 20 h que llega a "ahora",
-  sesión muda que fuerza reconexión y el gate de downtime: blip de 30 s no pide nada, corte de 20 min
+  sesión muda que sondea y solo reconecta si la sonda no contesta, y el gate de downtime: blip de 30 s no pide nada, corte de 20 min
   sí, `0` apaga el gate y la reconexión muda del watchdog conserva su catch-up).
 - **Retén NATS acotado (whatsapp-web + instagram)**: si el publish contra NATS falla, los publishers
   (`connectors/whatsapp-web/src/events/publisher.ts`, `connectors/instagram/src/publisher.ts`) ya NO
