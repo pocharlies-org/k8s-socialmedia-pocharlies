@@ -46,11 +46,16 @@ class RenderConnectorsTest(unittest.TestCase):
             [
                 ("Deployment", "whatsapp-connector-acme"),
                 ("IngressRoute", "whatsapp-acme-lan"),
-                ("PersistentVolumeClaim", "whatsapp-session-data-acme"),
+                ("PersistentVolumeClaim", "whatsapp-session-local-acme"),
                 ("Service", "whatsapp-connector-acme"),
             ],
         )
+        # INFRA-1702: the session lives on the connector's node, nothing to copy.
+        pvc = next(d for d in yaml.safe_load_all(manifest) if d and d["kind"] == "PersistentVolumeClaim")
+        self.assertEqual(pvc["spec"]["storageClassName"], "local-path-retain")
+        self.assertEqual(pvc["metadata"]["annotations"]["argocd.argoproj.io/sync-options"], "Prune=false,Delete=false")
         dep = next(d for d in yaml.safe_load_all(manifest) if d and d["kind"] == "Deployment")
+        self.assertNotIn("initContainers", dep["spec"]["template"]["spec"])
         env = {e["name"]: e.get("value") for e in dep["spec"]["template"]["spec"]["containers"][0]["env"]}
         self.assertEqual(env["CONNECTOR_ACCOUNT"], "acme")
         self.assertEqual(env["WA_QR_PUBLIC_URL"], "https://whatsapp-acme.lan.e-dani.com/qr/page")
@@ -66,7 +71,7 @@ class RenderConnectorsTest(unittest.TestCase):
     def test_every_whatsapp_lan_host_is_behind_sso_chain(self):
         manifest, _ = rc.render(copy.deepcopy(REGISTRY))
         lans = [d for d in yaml.safe_load_all(manifest) if d and d["kind"] == "IngressRoute"]
-        self.assertGreaterEqual(len(lans), 3)  # personal, professional, leila
+        self.assertGreaterEqual(len(lans), 2)  # personal, professional (leila retirada 07-12)
         for lan in lans:
             hosts = {r["match"].split(" && ")[0] for r in lan["spec"]["routes"]}
             self.assertEqual(len(hosts), 1, lan["metadata"]["name"])
@@ -89,6 +94,10 @@ class RenderConnectorsTest(unittest.TestCase):
                 ("Service", "telegram-sync-acme"),
             ],
         )
+        # DGX-1235 B2: the connector reaches telegram_send_attempts for keyed sends.
+        dep = next(d for d in yaml.safe_load_all(manifest) if d and d["metadata"]["name"] == "telegram-connector-acme")
+        env = {e["name"]: e.get("value") for e in dep["spec"]["template"]["spec"]["containers"][0]["env"]}
+        self.assertIn("postgres-shared-rw.databases.svc.cluster.local", env["DATABASE_URL"])
 
     def test_disabled_and_instagram_render_nothing(self):
         manifest, _ = rc.render(

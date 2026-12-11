@@ -1,6 +1,5 @@
 import {
   TelegramClient,
-  MemoryStorage,
   MemoryStorageDriver,
   MemoryKeyValueRepository,
   MemoryAuthKeysRepository,
@@ -12,14 +11,33 @@ import {
   Chat,
   MtArgumentError,
   MtUnsupportedError,
+  MtTimeoutError,
   tl,
 } from '@mtcute/node';
+import { Long } from '@mtcute/node';
 import type { ITelegramStorageProvider } from '@mtcute/node';
 import type { CommonSendParams } from '@mtcute/node/methods.js';
+import {
+  BoundedMemoryPeersRepository,
+  BoundedMemoryRefMessagesRepository,
+  BoundedMemoryStorage,
+  BoundedMap,
+  cacheLimits,
+  capDialogs,
+} from './bounded-storage';
 import { EventEmitter } from 'events';
+import { randomBytes } from 'crypto';
 import pino from 'pino';
-import { notifyDashboard as dashboardNotify } from '@mcp-socialmedia/shared';
+import { notifyDashboard as dashboardNotify } from './dashboard-notifier';
 import { isSessionInvalidatedError } from './credential-session';
+import {
+  ADMIN_RIGHT_NAMES,
+  ModerationError,
+  RESTRICTIONS,
+  classifyModerationError,
+  requireNumericTarget,
+  type Restriction,
+} from './moderation';
 import {
   EditDeduper,
   EditResult,
@@ -28,6 +46,8 @@ import {
   TelegramEditApi,
   editOwnTextMessage,
   inboundTextEdit,
+  isOwnMessage,
+  isPeerNotFound,
 } from './message-edit';
 
 const AVATAR_DEADLINE_MS = 20_000;
@@ -39,6 +59,12 @@ function mediaDeadlineMs(): number {
 
 export function telegramRetryAfter(error: unknown): number | null {
   if (error && tl.RpcError.is(error, 'FLOOD_WAIT_%d')) return Math.max(1, Math.ceil(error.seconds));
+  return null;
+}
+
+export function telegramDownloadRetryAfter(error: unknown): number | null {
+  if (error instanceof MtTimeoutError || (tl.RpcError.is(error) && Math.abs(error.code) >= 500))
+    return 60;
   return null;
 }
 
@@ -81,13 +107,15 @@ export function telegramReadClient<T extends object>(client: T, signal: AbortSig
     const proxy = new Proxy(target, {
       get(object, property, receiver) {
         if (property === 'call') {
-          // mtcute downloads request infinite flood sleep themselves. Force the
-          // wait to propagate so the durable recovery queue can schedule it.
+          // Download workers override client defaults with infinite retries.
+          // Let the durable queue schedule server outages instead of spinning.
           return (request: unknown, options: object = {}) =>
             object.call(request, {
               ...options,
               abortSignal: signal,
               floodSleepThreshold: 0,
+              maxRetryCount: 2,
+              throw503: true,
             });
         }
         const value = Reflect.get(object, property, receiver);
@@ -127,6 +155,8 @@ export class HookedMemoryStorageDriver extends MemoryStorageDriver {
 /**
  * SC-1145: the storage provider for a per-sub connector — the same four
  * memory repositories MemoryStorage builds, all wired to the hooked driver.
+ * SKIRM-443: peers and ref-messages are the bounded variants, so a per-sub
+ * pool is capped the same way the house connector is.
  */
 export class PersistHookedStorage implements ITelegramStorageProvider {
   readonly driver: HookedMemoryStorageDriver;
@@ -139,21 +169,27 @@ export class PersistHookedStorage implements ITelegramStorageProvider {
     this.driver = new HookedMemoryStorageDriver(onPersist);
     this.kv = new MemoryKeyValueRepository(this.driver);
     this.authKeys = new MemoryAuthKeysRepository(this.driver);
-    this.peers = new MemoryPeersRepository(this.driver);
-    this.refMessages = new MemoryRefMessagesRepository(this.driver);
+    this.peers = new BoundedMemoryPeersRepository(this.driver, cacheLimits.peersMax());
+    this.refMessages = new BoundedMemoryRefMessagesRepository(
+      this.driver,
+      cacheLimits.refMessagesMax()
+    );
   }
 }
 
 /**
- * SC-1145: storage selection. Only a per-sub connector (credentialSessionKey
- * set) gets the persist hook; the house accounts (no key, flags OFF) keep a
- * plain `new MemoryStorage()`, byte-identical to before.
+ * Storage selection. A per-sub connector (credentialSessionKey set) gets the
+ * persist hook; the house accounts (no key, flags OFF) get a plain driver.
+ * SKIRM-443: both are bounded — the unbounded peers/ref-messages Maps are what
+ * grew the pod to OOM, so the cap applies to every connector, not just the
+ * per-sub ones.
  */
 export function createTelegramStorage(
   credentialSessionKey: string | null | undefined,
   onPersist: () => void
 ): ITelegramStorageProvider {
-  return credentialSessionKey ? new PersistHookedStorage(onPersist) : new MemoryStorage();
+  if (credentialSessionKey) return new PersistHookedStorage(onPersist);
+  return new BoundedMemoryStorage(cacheLimits.peersMax(), cacheLimits.refMessagesMax());
 }
 
 export interface TelegramMessage {
@@ -166,6 +202,7 @@ export interface TelegramMessage {
   content: string | null;
   messageType:
     | 'TEXT'
+    | 'POLL'
     | 'PHOTO'
     | 'VIDEO'
     | 'AUDIO'
@@ -198,6 +235,29 @@ export interface TelegramMessage {
    * exact bytes and is what a click should send back.
    */
   inlineButtons?: InlineKeyboardButton[][];
+  /**
+   * Poll definition, when messageType is 'POLL'. Telegram stores a poll in
+   * `message.media`, not in `message.text`, so without this the question and
+   * its options would be lost on ingest (the row arrived empty and dgx-messages
+   * showed the generic "Mensaje"). `multiple` is Telegram's multiple-answer
+   * flag; the unified row maps it to `metadata.poll.selectableCount`
+   * (0 = any number, 1 = single) the way the WhatsApp connector does.
+   *
+   * DGX-2081: the snapshot Telegram sent with the message (counts, totals, our
+   * own choices) is kept too — before this the counts were dropped on ingest
+   * and messages+ showed every option at 0. `results`/`totalVoters` are absent
+   * when Telegram hides them (anonymous poll not yet voted); `pollId` is the
+   * poll hash `messages.getPollResults` needs for a live re-read.
+   */
+  poll?: {
+    question: string;
+    options: string[];
+    multiple: boolean;
+    pollId?: string;
+    totalVoters?: number;
+    results?: { option: string; voters: number; chosen: boolean }[];
+    closed?: boolean;
+  };
 }
 
 export interface InlineKeyboardButton {
@@ -241,8 +301,9 @@ export interface TelegramClientConfig {
  * mtcute resolves strings as usernames, so numeric IDs must be passed as `number`.
  * Negative supergroup IDs (e.g. `-1003749364241`) fit safely in JS Number.
  */
-function toMtcutePeer(chatId: string): string | number {
+function toMtcutePeer(chatId: string | number): string | number {
   if (chatId === 'me' || chatId === 'self') return chatId;
+  if (typeof chatId === 'number') return chatId;
   if (/^-?\d+$/.test(chatId)) return Number(chatId);
   return chatId;
 }
@@ -266,10 +327,8 @@ function mapChatType(peer: Peer | undefined | null): TelegramMessage['chatType']
  * caller can never click a lossy string by accident; `dataB64` always carries
  * the exact bytes.
  */
-function inlineButtonsOf(
-  markup: unknown
-): InlineKeyboardButton[][] | undefined {
-  const rows = (markup as { type?: string; buttons?: unknown[][] } | null);
+function inlineButtonsOf(markup: unknown): InlineKeyboardButton[][] | undefined {
+  const rows = markup as { type?: string; buttons?: unknown[][] } | null;
   if (!rows || rows.type !== 'inline' || !Array.isArray(rows.buttons)) return undefined;
 
   const out: InlineKeyboardButton[][] = [];
@@ -305,6 +364,17 @@ function inlineButtonsOf(
   return out.length > 0 ? out : undefined;
 }
 
+/** Last path segment of a URL or local path — fallback file name for documents. */
+function fileNameFromPath(filePath: string): string | undefined {
+  let path = filePath;
+  try {
+    path = new URL(filePath).pathname;
+  } catch {
+    // not an absolute URL: use the raw path
+  }
+  return path.split(/[\\/]/).filter(Boolean).pop() || undefined;
+}
+
 function chatTitleOf(peer: Peer | undefined | null): string | undefined {
   if (!peer) return undefined;
   if (peer.type === 'chat') return peer.title || undefined;
@@ -318,6 +388,7 @@ export class TelegramClientWrapper extends EventEmitter {
   private logger: pino.Logger;
   private connected: boolean = false;
   private selfId?: string;
+  private selfIsBot = true;
   private unreadChatsCache: { expiresAtMs: number; value: any[] } | null = null;
   private unreadChatsInflight: Promise<any[]> | null = null;
   // SC-1145 credential-store hooks (see setSessionPersistHook /
@@ -326,6 +397,9 @@ export class TelegramClientWrapper extends EventEmitter {
   private sessionInvalidatedHook: (() => Promise<void> | void) | null = null;
   // Last known text per message: one telegram.MessageEdited per real edit.
   private readonly edits = new EditDeduper();
+  // DGX-2035: peers whose cache we already rebuilt from the dialog list, so a
+  // peer that is not a dialog does not re-enumerate 1000 dialogs on every click.
+  private readonly peersReindexed = new Set<string>();
 
   constructor(config: TelegramClientConfig) {
     super();
@@ -374,6 +448,7 @@ export class TelegramClientWrapper extends EventEmitter {
 
     const me = await this.client.getMe();
     this.selfId = me.id.toString();
+    this.selfIsBot = me.isBot;
     this.connected = true;
     this.logger.info(`Connected to Telegram as ${me.username || me.firstName} (id=${this.selfId})`);
     this.emit('connected');
@@ -415,6 +490,34 @@ export class TelegramClientWrapper extends EventEmitter {
       }
     });
     this.logger.info('Update (edit_message → reactions snapshot) handler registered');
+
+    // Poll votes/changes (DGX-2081): Telegram dispatches updateMessagePoll when
+    // somebody votes (public polls always; anonymous ones once results become
+    // viewable). Forward it so the console re-reads the poll live instead of
+    // showing a stale recuento until the chat is re-opened.
+    this.client.onUpdate.add(async (upd: any) => {
+      if (upd?.name !== 'poll') return;
+      const raw = upd.data?.raw;
+      const peerId = raw?.peerId;
+      const bare =
+        peerId?._ === 'peerChannel'
+          ? String(peerId.channelId)
+          : peerId?._ === 'peerChat'
+            ? String(peerId.chatId)
+            : peerId?._ === 'peerUser'
+              ? String(peerId.userId)
+              : null;
+      if (!bare || !raw?.messageId) return;
+      try {
+        await dashboardNotify('/_connector/poll-update', {
+          conversation_id: `tg_${bare}`,
+          wa_message_id: `tg_${bare}_${raw.messageId}`,
+        });
+      } catch (e) {
+        this.logger.warn(`poll update forward failed: ${(e as Error).message}`);
+      }
+    });
+    this.logger.info('Update (poll → poll-update) handler registered');
 
     // Text edits (a contact's, our phone's) → 'messageEdited' → NATS
     // telegram.MessageEdited → telegram-sync records them on the row. Only
@@ -458,7 +561,8 @@ export class TelegramClientWrapper extends EventEmitter {
     this.logger.info('UserTyping event handler registered');
   }
 
-  private userNameCache = new Map<number, string>();
+  // SKIRM-443: bounded (FIFO) so a long-lived connector can't grow this unbounded.
+  private userNameCache = new BoundedMap<number, string>(cacheLimits.userNameMax());
   private async lookupUserName(userId: number): Promise<string | null> {
     const cached = this.userNameCache.get(userId);
     if (cached !== undefined) return cached;
@@ -466,11 +570,6 @@ export class TelegramClientWrapper extends EventEmitter {
       const peer: any = await this.client.getPeer(userId);
       const name = peer.firstName || peer.username || peer.title || String(userId);
       this.userNameCache.set(userId, name);
-      // Cap cache so it doesn't grow unbounded across long-running sessions.
-      if (this.userNameCache.size > 2000) {
-        const it = this.userNameCache.keys().next();
-        if (!it.done) this.userNameCache.delete(it.value);
-      }
       return name;
     } catch {
       return null;
@@ -485,6 +584,7 @@ export class TelegramClientWrapper extends EventEmitter {
 
       let messageType: TelegramMessage['messageType'] = 'TEXT';
       const attachments: TelegramMessage['attachments'] = [];
+      let poll: TelegramMessage['poll'] | undefined;
 
       if (media) {
         switch (media.type) {
@@ -543,11 +643,46 @@ export class TelegramClientWrapper extends EventEmitter {
           case 'contact':
             messageType = 'CONTACT';
             break;
+          case 'poll': {
+            // A poll lives in message.media, not message.text: without this the
+            // question and its options are lost and the row ingests empty.
+            messageType = 'POLL';
+            const p = media as unknown as {
+              id?: { toString(): string };
+              question: string;
+              answers: ReadonlyArray<{ text: string; voters: number; chosen: boolean }>;
+              isMultiple: boolean;
+              isClosed: boolean;
+              results?: unknown;
+              voters?: number;
+            };
+            poll = {
+              question: p.question || '',
+              options: (p.answers || []).map(a => a.text).filter(t => typeof t === 'string'),
+              multiple: !!p.isMultiple,
+              pollId: p.id ? String(p.id) : undefined,
+              closed: !!p.isClosed,
+              // Telegram only ships counts when they are viewable (public poll, or
+              // an anonymous one once voted/closed); keep them when present so the
+              // console shows the real recuento instead of zeros (DGX-2081).
+              ...(p.results
+                ? {
+                    totalVoters: p.voters ?? 0,
+                    results: (p.answers || []).map(a => ({
+                      option: a.text,
+                      voters: a.voters || 0,
+                      chosen: !!a.chosen,
+                    })),
+                  }
+                : {}),
+            };
+            break;
+          }
         }
       }
 
       const senderId = sender ? sender.id.toString() : '';
-      const isOutbound = message.isOutgoing;
+      const isOutbound = isOwnMessage(message, this.selfId);
       const senderUser = sender && sender.type === 'user' ? sender : undefined;
 
       return {
@@ -557,9 +692,10 @@ export class TelegramClientWrapper extends EventEmitter {
         senderTelegramId: senderId,
         senderUsername: senderUser?.username || undefined,
         senderFirstName: senderUser?.firstName || undefined,
-        content: message.text || null,
+        content: poll ? poll.question : message.text || null,
         messageType,
         attachments: attachments.length > 0 ? attachments : undefined,
+        ...(poll ? { poll } : {}),
         isForwarded: !!message.forward,
         replyToMessageId: message.replyToMessage?.id?.toString(),
         topicId: message.replyToMessage?.threadId?.toString(),
@@ -581,7 +717,8 @@ export class TelegramClientWrapper extends EventEmitter {
     chatId: string,
     text: string,
     topicId?: number,
-    replyTo?: number
+    replyTo?: number,
+    randomId?: Long
   ): Promise<string | null> {
     if (!this.connected) throw new Error('Not connected to Telegram');
     try {
@@ -596,6 +733,8 @@ export class TelegramClientWrapper extends EventEmitter {
       } else if (topicId) {
         opts.replyTo = topicId;
       }
+      // DGX-1235 B2: a keyed send fixes its random_id (send-idempotency.ts).
+      if (randomId) opts.randomId = randomId;
       const sent = await this.client.sendText(
         toMtcutePeer(chatId),
         text,
@@ -669,35 +808,88 @@ export class TelegramClientWrapper extends EventEmitter {
       type: TelegramMessage['chatType'];
       unreadCount: number;
     }> = [];
-    for await (const dialog of this.client.iterDialogs({})) {
-      const peer = dialog.peer;
-      result.push({
-        id: peer.id.toString(),
-        name: chatTitleOf(peer) || 'Unknown',
-        type: mapChatType(peer),
-        unreadCount: dialog.unreadCount,
-      });
+    // SC-1500: one unresolvable peer (PEER_ID_INVALID / missing from the input
+    // cache) must not abort the enumeration — telegram-sync's backfill cycle
+    // then imports ZERO chats (get_dialogs 500s) and the conversation autopilot
+    // starves. Skip + log the bad dialog; on a mid-enumeration API error return
+    // what was read so the cycle still processes the good chats (nothing read
+    // at all keeps failing, so the caller retries).
+    try {
+      for await (const dialog of this.client.iterDialogs({})) {
+        try {
+          const peer = dialog.peer;
+          result.push({
+            id: peer.id.toString(),
+            name: chatTitleOf(peer) || 'Unknown',
+            type: mapChatType(peer),
+            unreadCount: dialog.unreadCount,
+          });
+        } catch (e) {
+          this.logger.warn(`getDialogs: skipping unresolvable peer: ${String(e)}`);
+        }
+      }
+    } catch (e) {
+      if (result.length === 0) throw e;
+      this.logger.warn(
+        `getDialogs: enumeration stopped early (${String(e)}); returning ${result.length} dialogs`
+      );
     }
     return result;
   }
 
   /**
-   * Get message history for a chat
+   * Get message history for a chat.
+   *
+   * `offsetId` pages backwards (messages with id < offsetId, newest first);
+   * `afterId` pages forwards (id > afterId, oldest first) and wins when both
+   * are set. `iterHistory` chunks `messages.getHistory` at 100 per API call
+   * and follows its pagination cursor, so `limit` above 100 returns more than
+   * 100 (INFRA-1008). The boundary id itself is dropped on both sides so the
+   * caller can feed any returned id back as the next cursor without overlap.
    */
   async getMessages(
     chatId: string,
     limit: number = 100,
-    offsetId?: number
+    offsetId?: number,
+    afterId?: number
   ): Promise<TelegramMessage[]> {
     if (!this.connected) throw new Error('Not connected to Telegram');
-    const params: { limit: number; offset?: { id: number; date: number } } = { limit };
-    if (offsetId) params.offset = { id: offsetId, date: 0 };
+    const forward = afterId !== undefined && afterId > 0;
+    const params: {
+      limit: number;
+      offset?: { id: number; date: number };
+      reverse?: boolean;
+    } = { limit };
+    if (forward) {
+      params.offset = { id: afterId, date: 0 };
+      params.reverse = true;
+    } else if (offsetId) {
+      params.offset = { id: offsetId, date: 0 };
+    }
 
-    const messages = await this.client.getHistory(toMtcutePeer(chatId), params);
     const out: TelegramMessage[] = [];
-    for (const m of messages) {
-      const p = await this.parseMessage(m);
-      if (p) out.push(p);
+    const readHistory = async (signal: AbortSignal): Promise<void> => {
+      const client = telegramReadClient(this.client.withParams({ abortSignal: signal }), signal);
+      for await (const m of client.iterHistory(toMtcutePeer(chatId), params)) {
+        if (forward && m.id <= (afterId ?? 0)) continue;
+        if (!forward && offsetId && m.id >= offsetId) continue;
+        const p = await this.parseMessage(m);
+        if (p) out.push(p);
+      }
+    };
+    try {
+      await withDownloadDeadline(readHistory, mediaDeadlineMs());
+    } catch (e) {
+      // SC-1500: peer missing from mtcute's input cache (MtPeerNotFoundError,
+      // "Peer <id> is not found in local cache") — resolve it through the API
+      // (getPeer reindexes the cache) and retry once. A peer Telegram itself
+      // rejects (PEER_ID_INVALID) still propagates: the caller skips that chat
+      // and logs it, which is correct.
+      if (!String(e).includes('is not found in local cache')) throw e;
+      this.logger.warn(`getMessages: reindexing input cache for peer ${chatId} via API`);
+      await this.client.getPeer(toMtcutePeer(chatId));
+      out.length = 0;
+      await withDownloadDeadline(readHistory, mediaDeadlineMs());
     }
     return out;
   }
@@ -713,6 +905,285 @@ export class TelegramClientWrapper extends EventEmitter {
       if (!parsed) throw new Error('Failed to parse existing Telegram message');
       return parsed;
     }, mediaDeadlineMs());
+  }
+
+  /**
+   * Live results of a poll (DGX-2081). Telegram only ships counts with the
+   * message when they are viewable, so this re-reads them with
+   * `messages.getPollResults` (the call the official client makes to refresh a
+   * poll) and falls back to the snapshot the message itself carries. `voters`
+   * is null when neither source has counts (anonymous poll not yet voted).
+   */
+  async pollResults(
+    chatId: string,
+    messageId: number
+  ): Promise<{
+    question: string;
+    options: { text: string; voters: number | null; chosen: boolean }[];
+    totalVoters: number | null;
+    multiple: boolean;
+    closed: boolean;
+  }> {
+    if (!this.connected) throw new Error('Not connected to Telegram');
+    const peer = await this.client.resolvePeer(toMtcutePeer(chatId));
+    const message = await this.actionMessage(this.client, toMtcutePeer(chatId), messageId);
+    const poll =
+      (message.media as { type?: string } | undefined)?.type === 'poll'
+        ? (message.media as unknown as {
+            id?: { toString(): string };
+            question: string;
+            answers: ReadonlyArray<{
+              text: string;
+              data: Uint8Array;
+              voters: number;
+              chosen: boolean;
+            }>;
+            isMultiple: boolean;
+            isClosed: boolean;
+            results?: unknown;
+            voters?: number;
+          })
+        : null;
+    if (!poll) throw new MessageMutationError('Message is not a poll', 422, 'not_a_poll');
+    let live: Map<string, { voters?: number; chosen: boolean }> | null = null;
+    let totalVoters: number | null = poll.results ? (poll.voters ?? 0) : null;
+    try {
+      const res = (await this.client.call({
+        _: 'messages.getPollResults',
+        peer,
+        msgId: messageId,
+        pollHash: (poll.id as unknown as Long) ?? 0,
+      })) as unknown as {
+        results?: { option: Uint8Array; voters?: number; flags: number }[];
+        totalVoters?: number;
+      }[];
+      const results = (Array.isArray(res) ? res[0] : res)?.results;
+      if (results) {
+        live = new Map(
+          results.map(r => [
+            Buffer.from(r.option).toString('base64'),
+            { voters: r.voters, chosen: !!(r.flags & 1) },
+          ])
+        );
+        if (res[0]?.totalVoters !== undefined) totalVoters = res[0].totalVoters;
+      }
+    } catch (e) {
+      // A poll Telegram refuses to re-read (closed, old) still has its snapshot.
+      this.logger.warn(
+        `getPollResults failed for ${chatId}/${messageId}: ${String(e).slice(0, 200)}`
+      );
+    }
+    const options = (poll.answers || []).map(a => {
+      const hit = live?.get(Buffer.from(a.data).toString('base64'));
+      return {
+        text: a.text,
+        voters: hit?.voters ?? (poll.results ? a.voters || 0 : null),
+        chosen: hit?.chosen ?? !!a.chosen,
+      };
+    });
+    return {
+      question: poll.question,
+      options,
+      totalVoters,
+      multiple: !!poll.isMultiple,
+      closed: !!poll.isClosed,
+    };
+  }
+
+  /**
+   * Vote in a poll (DGX-2081). `options` are the 0-based indices of the chosen
+   * answers (the complete selection; [] retracts the vote). Sends the real
+   * `messages.votePoll`; it returns no counts, the caller re-reads the new
+   * recuento with `pollResults`.
+   */
+  async votePoll(
+    chatId: string,
+    messageId: number,
+    options: number[]
+  ): Promise<{ voted: boolean; retracted: boolean }> {
+    if (!this.connected) throw new Error('Not connected to Telegram');
+    const peer = await this.client.resolvePeer(toMtcutePeer(chatId));
+    await this.actionMessage(this.client, toMtcutePeer(chatId), messageId);
+    // Raw call: messages.votePoll is added to mtcute by patches/@mtcute__core@0.29.7.patch,
+    // so it is not in the generated RpcMethod union yet — hence the cast.
+    await this.client.call({
+      _: 'messages.votePoll',
+      peer,
+      msgId: messageId,
+      options,
+    } as any);
+    return { voted: true, retracted: options.length === 0 };
+  }
+
+  /**
+   * Send a poll (DGX-2081). Options are sent in order with option bytes equal to
+   * their index, which is what `votePoll`/`pollResults` map back to the option
+   * text. `multiple` = Telegram's multiple-answer flag.
+   */
+  async sendPoll(
+    chatId: string,
+    question: string,
+    options: string[],
+    multiple: boolean,
+    topicId?: number
+  ): Promise<string | null> {
+    if (!this.connected) throw new Error('Not connected to Telegram');
+    // Warm mtcute's input cache the way getMessages does (SC-1500): resolvePeer on a
+    // cold cache throws "not found in local cache" or PEER_ID_INVALID (no access_hash);
+    // getPeer reindexes it from the API and resolvePeer then succeeds. sendPoll had no
+    // such warm-up (DGX-2081): a group not already in the cache failed to send (502).
+    // Unlike getMessages, retry PEER_ID_INVALID too — this is an explicit send to a
+    // known chat, not the ingest loop where a bad peer is correctly skipped.
+    let peer: any;
+    try {
+      peer = await this.client.resolvePeer(toMtcutePeer(chatId));
+    } catch (e) {
+      const s = String(e);
+      if (!s.includes('is not found in local cache') && !s.includes('PEER_ID_INVALID')) throw e;
+      this.logger.warn(`sendPoll: reindexing input cache for peer ${chatId} via API`);
+      await this.client.getPeer(toMtcutePeer(chatId));
+      peer = await this.client.resolvePeer(toMtcutePeer(chatId));
+    }
+    const randomLong = () => BigInt.asIntN(64, BigInt('0x' + randomBytes(8).toString('hex')));
+    // Raw call: the poll is sent as inputMediaPoll with the bare TL shape
+    // (bigint ids, TextWithEntities question/answer), which the generated
+    // Long types would reject — hence the cast.
+    const text = (s: string) => ({ _: 'textWithEntities', text: s, entities: [] });
+    const sent = await this.client.call({
+      _: 'messages.sendMedia',
+      peer,
+      ...(topicId ? { replyTo: { _: 'inputReplyToMessage', replyToMsgId: topicId } } : {}),
+      media: {
+        _: 'inputMediaPoll',
+        poll: {
+          _: 'poll',
+          id: randomLong(),
+          hash: randomLong(),
+          question: text(question),
+          answers: options.map((t, i) => ({
+            _: 'pollAnswer',
+            text: text(t),
+            option: Uint8Array.from([i]),
+          })),
+          ...(multiple ? { multipleChoice: true } : {}),
+        },
+      },
+      message: '',
+      randomId: randomLong(),
+    } as any);
+    const id = (sent as { messages?: { id?: number }[] })?.messages?.[0]?.id;
+    return id ? String(id) : null;
+  }
+
+  private async actionMessage(
+    client: TelegramClient,
+    chat: string | number,
+    id: number
+  ): Promise<Message> {
+    const [message] = await client.getMessages(chat, [id]);
+    if (
+      !message ||
+      message.isService ||
+      message.id !== id ||
+      String(message.chat.id) !== String(chat)
+    ) {
+      throw new MessageMutationError('Message unavailable', 404, 'message_unavailable');
+    }
+    return message;
+  }
+
+  async messageActions(chatId: string, messageId: number) {
+    if (!this.connected)
+      throw new MessageMutationError('Not connected to Telegram', 503, 'disconnected');
+    return withDownloadDeadline(async signal => {
+      const client = telegramReadClient(this.client.withParams({ abortSignal: signal }), signal);
+      const message = await this.actionMessage(client, toMtcutePeer(chatId), messageId);
+      const chat = message.chat;
+      const pinnable =
+        chat.type === 'user' ||
+        chat.isCreator ||
+        (chat.chatType === 'channel'
+          ? chat.adminRights?.editMessages === true
+          : chat.adminRights?.pinMessages === true ||
+            (chat.permissions?.canPinMessages ?? chat.defaultPermissions?.canPinMessages ?? false));
+      return {
+        pinned: Boolean(message.isPinned),
+        pinnable,
+        reportable: !this.selfIsBot && !isOwnMessage(message, this.selfId),
+        ...(chat.type === 'chat' && (chat.chatType === 'supergroup' || chat.chatType === 'channel')
+          ? { link: message.link }
+          : {}),
+      };
+    });
+  }
+
+  async messagePin(chatId: string, messageId: number, wanted: boolean): Promise<boolean> {
+    if (!this.connected)
+      throw new MessageMutationError('Not connected to Telegram', 503, 'disconnected');
+    return withDownloadDeadline(async signal => {
+      const client = this.client.withParams({ abortSignal: signal });
+      const chat = toMtcutePeer(chatId);
+      const read = async () =>
+        Boolean((await this.actionMessage(client, chat, messageId)).isPinned);
+      if ((await read()) === wanted) return wanted;
+      const target = { chatId: chat, message: messageId };
+      try {
+        if (wanted) await client.pinMessage({ ...target, bothSides: true });
+        else await client.unpinMessage(target);
+      } catch (e) {
+        if (tl.RpcError.is(e) && (e.code === 403 || e.text === 'CHAT_ADMIN_REQUIRED')) {
+          throw new MessageMutationError(
+            'Telegram did not allow changing this pin',
+            403,
+            'action_forbidden',
+            e.text
+          );
+        }
+        throw e;
+      }
+      return read();
+    });
+  }
+
+  async reportMessage(chatId: string, messageId: number, option: Uint8Array, comment: string) {
+    if (!this.connected)
+      throw new MessageMutationError('Not connected to Telegram', 503, 'disconnected');
+    if (this.selfIsBot)
+      throw new MessageMutationError('Bots cannot report messages', 403, 'action_forbidden');
+    return withDownloadDeadline(async signal => {
+      const client = this.client.withParams({
+        abortSignal: signal,
+        maxRetryCount: 0,
+        floodSleepThreshold: 0,
+        throw503: true,
+      });
+      const chat = toMtcutePeer(chatId);
+      const message = await this.actionMessage(client, chat, messageId);
+      if (isOwnMessage(message, this.selfId))
+        throw new MessageMutationError('Cannot report your own message', 403, 'action_forbidden');
+      const result = await client.call({
+        _: 'messages.report',
+        peer: await client.resolvePeer(chat),
+        id: [messageId],
+        option,
+        message: comment,
+      });
+      if (result._ === 'reportResultReported') return { step: 'reported' } as const;
+      if (result._ === 'reportResultAddComment')
+        return {
+          step: 'comment',
+          optional: Boolean(result.optional),
+          option: Buffer.from(result.option).toString('base64url'),
+        } as const;
+      return {
+        step: 'reason',
+        title: result.title,
+        options: result.options.map(o => ({
+          text: o.text,
+          option: Buffer.from(o.option).toString('base64url'),
+        })),
+      } as const;
+    });
   }
 
   /**
@@ -811,12 +1282,40 @@ export class TelegramClientWrapper extends EventEmitter {
   }
 
   /**
-   * Chat participants
+   * DGX-2150: is the chat muted ON TELEGRAM (the phone's own mute)? Read live
+   * from the dialog's notify settings — no cache, no poll — so a mute or an
+   * unmute done in the app is seen by the next read. No dialog, or the
+   * account default (`isMuted === null`), is not muted.
    */
-  async getParticipants(chatId: string, limit: number = 100): Promise<any[]> {
+  async getChatMuted(chatId: string): Promise<boolean> {
+    if (!this.connected) throw new Error('Not connected to Telegram');
+    const [dialog] = await this.client.getPeerDialogs(toMtcutePeer(chatId));
+    return dialog?.isMuted === true;
+  }
+
+  /**
+   * Chat participants: ONE MTProto page.
+   *
+   * `channels.getParticipants` returns at most 200 members per call, so a
+   * caller that wants a whole big group pages with `offset` (the bot
+   * sauvage-verificacion does — INFRA-745, qa found the sweep capped at the
+   * first 200). Filter `all` (channelParticipantsSearch with empty q):
+   * mtcute's default `recent` caps at the first 200 regardless of offset,
+   * only the search filter paginates past 200. `total` is the real member
+   * count Telegram reports (`res.count`), never the page length.
+   */
+  async getParticipants(
+    chatId: string,
+    limit: number = 100,
+    offset: number = 0
+  ): Promise<{ participants: any[]; total: number }> {
     if (!this.connected) throw new Error('Not connected');
-    const members = await this.client.getChatMembers(toMtcutePeer(chatId), { limit });
-    return members.map(m => {
+    const members = await this.client.getChatMembers(toMtcutePeer(chatId), {
+      limit: Math.min(Math.max(limit, 1), 200),
+      offset: Math.max(offset, 0),
+      type: 'all',
+    });
+    const participants = members.map(m => {
       const u = m.user;
       return {
         id: u.id.toString(),
@@ -826,6 +1325,48 @@ export class TelegramClientWrapper extends EventEmitter {
         isBot: u.isBot,
       };
     });
+    const total = (members as unknown as { total?: unknown }).total;
+    return { participants, total: typeof total === 'number' ? total : participants.length };
+  }
+
+  /**
+   * DGX-1921: los comandos que los bots de este chat muestran al cliente.
+   * En un grupo, `channels.chatFull.bots` (los bots del grupo con sus comandos);
+   * en un privado con un bot, `users.getFullUser → botInfo.commands`. Lista
+   * vacía si no hay bots. shortcut: los grupos básicos (no supergrupo) no
+   * traen `bots` en el full — si algún día hace falta, getFullUser por bot.
+   */
+  async getBotCommands(
+    chatId: string
+  ): Promise<{ command: string; description: string; bot: string }[]> {
+    if (!this.connected) throw new Error('Not connected');
+    const chat = toMtcutePeer(chatId);
+    const peer = await this.client.getPeer(chat);
+    if (peer.type === 'user') {
+      // mtcute trae los campos del raw en camelCase (`botInfo`, medido 27-11:
+      // con `bot_info` devolvía [] hasta para BotFather). Sin persona no hay
+      // botInfo, así que un humano sale [] sin necesidad de mirar isBot.
+      const full = await this.client.getFullUser(peer);
+      const bot = peer.username ?? String(peer.id);
+      const commands =
+        (full.full as { botInfo?: { commands?: tl.TypeBotCommand[] } }).botInfo?.commands ?? [];
+      return commands.map(c => ({ command: c.command, description: c.description, bot }));
+    }
+    const [full, members] = await Promise.all([
+      this.client.getFullChat(chat),
+      this.client.getChatMembers(chat, { limit: 200, type: 'all' }),
+    ]);
+    const names = new Map<number, string>();
+    for (const m of members) {
+      if (m.user.isBot) names.set(m.user.id, m.user.username ?? m.user.firstName);
+    }
+    return full.botInfo.flatMap(b =>
+      b.commands.map(c => ({
+        command: c.command,
+        description: c.description,
+        bot: names.get(b.id) ?? String(b.id),
+      }))
+    );
   }
 
   /**
@@ -834,6 +1375,26 @@ export class TelegramClientWrapper extends EventEmitter {
   async getForumTopics(chatId: string, limit: number = 100, query: string = ''): Promise<any[]> {
     if (!this.connected) throw new Error('Not connected');
     const topics = await this.client.getForumTopics(toMtcutePeer(chatId), { limit, query });
+    // El icono de un tópico es un custom emoji (iconEmojiId); no hay carácter
+    // plano en el RawForumTopic. Se resuelve el id a su emoji estándar de una
+    // vez para todos (getCustomEmojis) para no abrir una petición por tópico.
+    // shortcut: se pinta el emoji representativo del custom emoji, no su
+    //            gráfico animado; un id sin resolver (borrado/no disponible)
+    //            queda null y la consola muestra el marcador genérico.
+    const emojiById = new Map<string, string>();
+    const ids = topics
+      .map(t => t.iconCustomEmoji)
+      .filter((x): x is NonNullable<typeof x> => x != null);
+    if (ids.length) {
+      try {
+        const stickers = await this.client.getCustomEmojis(ids);
+        stickers.forEach((st, i) => {
+          if (st?.emoji) emojiById.set(ids[i].toString(), st.emoji);
+        });
+      } catch {
+        // sin resolución: los tópicos salen igual, solo sin icono
+      }
+    }
     return topics.map(topic => {
       let lastMessage: any = null;
       try {
@@ -859,6 +1420,7 @@ export class TelegramClientWrapper extends EventEmitter {
         unreadReactionsCount: topic.unreadReactionsCount,
         lastRead: topic.lastRead,
         lastMessage,
+        iconEmoji: topic.iconCustomEmoji ? emojiById.get(topic.iconCustomEmoji.toString()) ?? null : null,
       };
     });
   }
@@ -880,26 +1442,109 @@ export class TelegramClientWrapper extends EventEmitter {
   }
 
   /**
-   * Modify a forum topic (title, closed/hidden state, or drop its custom-emoji icon).
+   * Modify a forum topic (title, closed/hidden state, or set/drop its custom-emoji icon).
    * Requires admin with `manageTopics`.
+   *
+   * `iconEmojiId` is a custom-emoji id (as a decimal string, so no Long crosses the JSON
+   * boundary) resolved from `getAvailableCustomEmojis`; it must be an emoji the account can
+   * use or Telegram rejects it. `clearIcon` drops the icon (falls back to the static color).
    */
   async editForumTopic(
     chatId: string,
     topicId: number,
-    params: { title?: string; closed?: boolean; hidden?: boolean; clearIcon?: boolean }
+    params: {
+      title?: string;
+      closed?: boolean;
+      hidden?: boolean;
+      clearIcon?: boolean;
+      iconEmojiId?: string;
+    }
   ): Promise<any> {
     if (!this.connected) throw new Error('Not connected');
-    const msg = await this.client.editForumTopic({
-      chatId: toMtcutePeer(chatId),
-      topicId,
-      ...(params.title !== undefined ? { title: params.title } : {}),
-      ...(params.closed !== undefined ? { closed: params.closed } : {}),
-      ...(params.hidden !== undefined ? { hidden: params.hidden } : {}),
-      // mtcute takes `icon: tl.Long | null`; only the "remove icon" case is exposed
-      // over HTTP so we never have to carry a Long across the JSON boundary.
-      ...(params.clearIcon ? { icon: null } : {}),
+    // iconEmojiId and clearIcon are mutually exclusive; the caller (controller) enforces it.
+    // clearIcon is Long.ZERO (Telegram's explicit "drop the icon"), NOT a null to omit.
+    const serviceMessageId = await this.callEditForumTopic(chatId, topicId, {
+      title: params.title,
+      closed: params.closed,
+      hidden: params.hidden,
+      iconEmojiId: params.iconEmojiId
+        ? Long.fromString(params.iconEmojiId)
+        : params.clearIcon
+          ? Long.ZERO
+          : undefined,
     });
-    return { topicId: topicId.toString(), chatId, serviceMessageId: msg.id.toString() };
+    return { topicId: topicId.toString(), chatId, serviceMessageId };
+  }
+
+  /**
+   * Raw `messages.editForumTopic` (DGX-2154). The installed mtcute 0.29.7 (patched)
+   * wraps this RPC in `_findMessageInUpdate`, which throws "Type assertion error at
+   * _findInUpdate ... but got none" AFTER Telegram already applied the edit — a topic
+   * edit returns no message update — and it drops `icon: null`, so clearing the icon
+   * never reached Telegram (TOPIC_NOT_MODIFIED). Both `editForumTopic` and
+   * `toggleForumTopicClosed` go through here; provider errors still propagate.
+   * Returns the id of the service message Telegram included in the updates (closed
+   * topics bring one), or null when the applied edit returned none (icon/title
+   * edits) — the v1 200 shape keeps its `serviceMessageId` field either way,
+   * never an invented id.
+   */
+  private async callEditForumTopic(
+    chatId: string,
+    topicId: number,
+    fields: { title?: string; closed?: boolean; hidden?: boolean; iconEmojiId?: Long }
+  ): Promise<string | null> {
+    const res = (await this.client.call({
+      _: 'messages.editForumTopic',
+      peer: await this.client.resolvePeer(toMtcutePeer(chatId)),
+      topicId,
+      ...(fields.title !== undefined ? { title: fields.title } : {}),
+      ...(fields.closed !== undefined ? { closed: fields.closed } : {}),
+      ...(fields.hidden !== undefined ? { hidden: fields.hidden } : {}),
+      ...(fields.iconEmojiId !== undefined ? { iconEmojiId: fields.iconEmojiId } : {}),
+    } as any)) as {
+      _?: string;
+      updates?: { _: string; message?: { id?: { toString(): string } } }[];
+      update?: { _: string; message?: { id?: { toString(): string } } };
+    };
+    const list = res?._ === 'updateShort' && res.update ? [res.update] : res?.updates ?? [];
+    const id = list.find(
+      u => (u._ === 'updateNewMessage' || u._ === 'updateNewChannelMessage') && u.message?.id
+    )?.message?.id;
+    return id ? id.toString() : null;
+  }
+
+  /**
+   * Custom emojis this account can actually use as forum-topic icons: Telegram's
+   * default topic-icon pack plus the account's installed custom-emoji packs
+   * (messages.getEmojiStickers). Each entry carries the custom-emoji id (decimal
+   * string) accepted by `editForumTopic`'s `iconEmojiId` — the picker is never
+   * offered an emoji the account cannot use.
+   */
+  async getAvailableCustomEmojis(): Promise<{ emojis: { id: string; emoji: string; pack: string }[] }> {
+    if (!this.connected) throw new Error('Not connected');
+    const inputs: { label: string; input: { system: 'default_topic_icons' } | string }[] = [
+      { label: 'Telegram (por defecto)', input: { system: 'default_topic_icons' } },
+    ];
+    const installed = (await this.client.call({
+      _: 'messages.getEmojiStickers',
+      hash: Long.fromNumber(0),
+    })) as unknown as { sets?: { shortName?: string; title?: string }[] };
+    for (const s of installed.sets ?? []) {
+      if (s?.shortName) inputs.push({ label: s.title || s.shortName, input: s.shortName });
+    }
+    const emojis: { id: string; emoji: string; pack: string }[] = [];
+    for (const { label, input } of inputs) {
+      try {
+        const set = await this.client.getStickerSet(input);
+        for (const info of set.stickers) {
+          const id = info.sticker.customEmojiId;
+          if (id) emojis.push({ id: id.toString(), emoji: info.emoji, pack: label });
+        }
+      } catch {
+        // un pack ilegible no vacía el resto del picker
+      }
+    }
+    return { emojis };
   }
 
   /**
@@ -907,12 +1552,9 @@ export class TelegramClientWrapper extends EventEmitter {
    */
   async toggleForumTopicClosed(chatId: string, topicId: number, closed: boolean): Promise<any> {
     if (!this.connected) throw new Error('Not connected');
-    const msg = await this.client.toggleForumTopicClosed({
-      chatId: toMtcutePeer(chatId),
-      topicId,
-      closed,
-    });
-    return { topicId: topicId.toString(), chatId, closed, serviceMessageId: msg.id.toString() };
+    // Same RPC as editForumTopic, same mtcute update-assertion defect (see callEditForumTopic).
+    const serviceMessageId = await this.callEditForumTopic(chatId, topicId, { closed });
+    return { topicId: topicId.toString(), chatId, closed, serviceMessageId };
   }
 
   /**
@@ -980,8 +1622,8 @@ export class TelegramClientWrapper extends EventEmitter {
     type: 'photo' | 'video' = 'photo'
   ): Promise<any> {
     if (!this.connected) throw new Error('Not connected');
-    const media = await this.resolveMedia(filePath);
-    await this.client.setChatPhoto({ chatId: toMtcutePeer(chatId), type, media });
+    const { source } = await this.resolveMedia(filePath);
+    await this.client.setChatPhoto({ chatId: toMtcutePeer(chatId), type, media: source });
     return { chatId, type };
   }
 
@@ -998,7 +1640,9 @@ export class TelegramClientWrapper extends EventEmitter {
     members?: Array<string | number>;
   }): Promise<any> {
     if (!this.connected) throw new Error('Not connected');
-    const members = params.members || [];
+    // mtcute trata un string numérico como username y falla con «Invalid username»:
+    // los ids que da la ruta de participantes entran como número.
+    const members = (params.members || []).map(toMtcutePeer);
     let chat: Chat;
     let missing: any[] = [];
 
@@ -1050,8 +1694,10 @@ export class TelegramClientWrapper extends EventEmitter {
     if (!this.connected) throw new Error('Not connected');
     const missing = await this.client.addChatMembers(
       toMtcutePeer(chatId),
-      members,
-      { forwardCount }
+      members.map(toMtcutePeer),
+      {
+        forwardCount,
+      }
     );
     return { chatId, membersRequested: members.length, missing };
   }
@@ -1071,6 +1717,242 @@ export class TelegramClientWrapper extends EventEmitter {
       ...(rank !== undefined ? { rank } : {}),
     });
     return { chatId, userId, rights, rank: rank || null };
+  }
+
+  /**
+   * Ban a member from a group, supergroup or channel (INFRA-746, bot Sauvage).
+   * mtcute 0.29.7 takes an OBJECT {chatId, participantId} (positional args
+   * fail with "Invalid marked peer id: undefined" — measured in the PoC).
+   */
+  async banManagedChatMember(chatId: string, userId: string): Promise<any> {
+    if (!this.connected) throw new Error('Not connected');
+    await this.client.banChatMember({
+      chatId: toMtcutePeer(chatId),
+      participantId: toMtcutePeer(userId),
+    });
+    return { chatId, userId, banned: true };
+  }
+
+  /** Lift a ban. Does NOT re-add the member: the add is a separate call. */
+  async unbanManagedChatMember(chatId: string, userId: string): Promise<any> {
+    if (!this.connected) throw new Error('Not connected');
+    await this.client.unbanChatMember({
+      chatId: toMtcutePeer(chatId),
+      participantId: toMtcutePeer(userId),
+    });
+    return { chatId, userId, unbanned: true };
+  }
+
+  /**
+   * Export the primary invite link of a channel/supergroup (fallback when the
+   * add is silently refused by the target's privacy: addChatMembers answers
+   * with `missing`). mtcute's raw `messages.exportChatInvite` needs the REAL
+   * tl peer object (resolvePeer), not a plain serialized one — measured in the
+   * PoC. The old primary link is rotated by Telegram on every export.
+   */
+  async exportManagedChatInvite(chatId: string): Promise<{ chatId: string; link: string }> {
+    if (!this.connected) throw new Error('Not connected');
+    const peer = await this.client.resolvePeer(toMtcutePeer(chatId));
+    if (peer._ !== 'inputPeerChannel') {
+      throw new Error(`exportChatInvite requires a channel or supergroup (peer=${peer._})`);
+    }
+    const invite = await this.client.call({
+      _: 'messages.exportChatInvite',
+      peer,
+    });
+    if (invite._ === 'chatInviteExported') return { chatId, link: invite.link };
+    throw new Error(`exportChatInvite returned ${invite._} (no usable link)`);
+  }
+
+  /**
+   * Member moderation (INFRA-218 / INFRA-344). Every call answers a canonical
+   * ModerationError on failure (moderation.ts), never a raw mtcute error.
+   */
+  private async moderate<T>(action: string, run: () => Promise<T>): Promise<T> {
+    try {
+      if (!this.connected) throw new Error('Not connected');
+      return await run();
+    } catch (e) {
+      throw classifyModerationError(e, action);
+    }
+  }
+
+  /** Basic group (`inputPeerChat`) or supergroup/channel; anything else is no chat. */
+  private async moderationChatKind(chatId: string): Promise<'basic' | 'super'> {
+    const peer = await this.client.resolvePeer(toMtcutePeer(chatId));
+    if (peer._ === 'inputPeerChannel' || peer._ === 'inputPeerChannelFromMessage') return 'super';
+    if (peer._ === 'inputPeerChat') return 'basic';
+    throw new ModerationError('unsupported_chat_type', 'chat_id debe ser un grupo o supergrupo');
+  }
+
+  private async requireSupergroup(action: string, chatId: string): Promise<void> {
+    if ((await this.moderationChatKind(chatId)) !== 'super') {
+      throw new ModerationError(
+        'unsupported_chat_type',
+        `${action} solo existe en supergrupos; este chat es un grupo básico`
+      );
+    }
+  }
+
+  /** Ban a member (until: never when omitted). Supergroups only. */
+  async banChatMember(chatId: string, userId: string, until?: Date): Promise<any> {
+    const chat = requireNumericTarget('chat_id', chatId);
+    const user = requireNumericTarget('user_id', userId);
+    return this.moderate('ban', async () => {
+      await this.requireSupergroup('ban', chat);
+      await this.client.banChatMember({
+        chatId: toMtcutePeer(chat),
+        participantId: toMtcutePeer(user),
+        ...(until ? { untilDate: until } : {}),
+      });
+      return { chatId: chat, userId: user, action: 'ban', until: until?.toISOString() ?? null };
+    });
+  }
+
+  /** Lift a ban (also lets the user rejoin). Supergroups only. */
+  async unbanChatMember(chatId: string, userId: string): Promise<any> {
+    const chat = requireNumericTarget('chat_id', chatId);
+    const user = requireNumericTarget('user_id', userId);
+    return this.moderate('unban', async () => {
+      await this.requireSupergroup('unban', chat);
+      await this.client.unbanChatMember({
+        chatId: toMtcutePeer(chat),
+        participantId: toMtcutePeer(user),
+      });
+      return { chatId: chat, userId: user, action: 'unban' };
+    });
+  }
+
+  /**
+   * Remove a member without keeping them out. Supergroup: ban then an immediate
+   * unban (MTProto has no kick without a ban in channels). Basic group:
+   * mtcute's kickChatMember (messages.deleteChatUser).
+   */
+  async kickChatMember(chatId: string, userId: string): Promise<any> {
+    const chat = requireNumericTarget('chat_id', chatId);
+    const user = requireNumericTarget('user_id', userId);
+    return this.moderate('kick', async () => {
+      const kind = await this.moderationChatKind(chat);
+      if (kind === 'basic') {
+        await this.client.kickChatMember({
+          chatId: toMtcutePeer(chat),
+          userId: toMtcutePeer(user),
+        });
+      } else {
+        await this.client.banChatMember({
+          chatId: toMtcutePeer(chat),
+          participantId: toMtcutePeer(user),
+        });
+        try {
+          await this.client.unbanChatMember({
+            chatId: toMtcutePeer(chat),
+            participantId: toMtcutePeer(user),
+          });
+        } catch (e) {
+          const cause = classifyModerationError(e, 'unban tras el kick');
+          throw new ModerationError(
+            cause.failureClass,
+            `El usuario fue baneado pero el unban posterior falló: sigue baneado (${cause.message})`,
+            cause.code,
+            cause.retryAfterSeconds,
+            cause.missingRight
+          );
+        }
+      }
+      return { chatId: chat, userId: user, action: 'kick' };
+    });
+  }
+
+  /** Restrict a member with one of the closed `restriction` values. Supergroups only. */
+  async restrictChatMember(
+    chatId: string,
+    userId: string,
+    restriction: Restriction,
+    until?: Date
+  ): Promise<any> {
+    const chat = requireNumericTarget('chat_id', chatId);
+    const user = requireNumericTarget('user_id', userId);
+    return this.moderate('restrict', async () => {
+      await this.requireSupergroup('restrict', chat);
+      await this.client.restrictChatMember({
+        chatId: toMtcutePeer(chat),
+        userId: toMtcutePeer(user),
+        restrictions: RESTRICTIONS[restriction],
+        ...(until ? { until } : {}),
+      });
+      return {
+        chatId: chat,
+        userId: user,
+        action: 'restrict',
+        restriction,
+        until: until?.toISOString() ?? null,
+      };
+    });
+  }
+
+  /** Clear every restriction of a member. Supergroups only. */
+  async unrestrictChatMember(chatId: string, userId: string): Promise<any> {
+    const chat = requireNumericTarget('chat_id', chatId);
+    const user = requireNumericTarget('user_id', userId);
+    return this.moderate('unrestrict', async () => {
+      await this.requireSupergroup('unrestrict', chat);
+      await this.client.unrestrictChatMember({
+        chatId: toMtcutePeer(chat),
+        participantId: toMtcutePeer(user),
+      });
+      return { chatId: chat, userId: user, action: 'unrestrict' };
+    });
+  }
+
+  /**
+   * Chat lifecycle (INFRA-278). Delete a supergroup/channel via mtcute's
+   * `channels.deleteChannel` (the path of the 26-09 one-off job), or leave a
+   * chat with this account. Same canonical error table as member moderation.
+   */
+  async deleteManagedChat(chatId: string): Promise<any> {
+    const chat = requireNumericTarget('chat_id', chatId);
+    return this.moderate('deleteChat', async () => {
+      await this.requireSupergroup('deleteChat', chat);
+      await this.client.deleteChannel(toMtcutePeer(chat));
+      return { chatId: chat, action: 'deleteChat' };
+    });
+  }
+
+  /** Exit a chat (group, supergroup or channel) with this account. */
+  async leaveManagedChat(chatId: string): Promise<any> {
+    const chat = requireNumericTarget('chat_id', chatId);
+    return this.moderate('leaveChat', async () => {
+      await this.client.leaveChat(toMtcutePeer(chat));
+      return { chatId: chat, action: 'leaveChat' };
+    });
+  }
+
+  /** This account's own rights in a chat, read from its real participant record. */
+  async getOwnChatAdminRights(chatId: string): Promise<any> {
+    const chat = requireNumericTarget('chat_id', chatId);
+    return this.moderate('get_admin_rights', async () => {
+      const member = await this.client.getChatMember({
+        chatId: toMtcutePeer(chat),
+        userId: 'me',
+      });
+      if (!member) {
+        throw new ModerationError(
+          'user_not_participant',
+          'Esta cuenta no es miembro del chat',
+          'USER_NOT_PARTICIPANT'
+        );
+      }
+      const raw = (member.permissions ?? {}) as Record<string, unknown>;
+      const rights: Record<string, boolean> = {};
+      for (const name of ADMIN_RIGHT_NAMES) rights[name] = raw[name] === true;
+      return {
+        chatId: chat,
+        is_admin: member.status === 'admin' || member.status === 'creator',
+        is_creator: member.status === 'creator',
+        status: member.status,
+        rights,
+      };
+    });
   }
 
   /**
@@ -1096,8 +1978,11 @@ export class TelegramClientWrapper extends EventEmitter {
           });
         }
       }
-      this.unreadChatsCache = { value: out, expiresAtMs: Date.now() + 30_000 };
-      return out;
+      // SKIRM-443: cap the dialogs snapshot the reconnect/backfill walk builds,
+      // so a large dialog set can't pin an unbounded array between refreshes.
+      const capped = capDialogs(out, cacheLimits.dialogsMax());
+      this.unreadChatsCache = { value: capped, expiresAtMs: Date.now() + 30_000 };
+      return capped;
     })();
 
     this.unreadChatsInflight = refresh;
@@ -1178,6 +2063,7 @@ export class TelegramClientWrapper extends EventEmitter {
 
   private editApi(): TelegramEditApi {
     return {
+      selfId: this.selfId,
       getMessages: (chatId, messageIds) => this.client.getMessages(chatId, messageIds),
       editMessage: params => this.client.editMessage(params),
     };
@@ -1301,7 +2187,11 @@ export class TelegramClientWrapper extends EventEmitter {
           const userId: number | undefined = peerObj?.id ?? peerObj?.userId;
           if (typeof userId !== 'number') continue;
           const displayName: string | null =
-            peerObj?.displayName || peerObj?.firstName || peerObj?.username || peerObj?.title || null;
+            peerObj?.displayName ||
+            peerObj?.firstName ||
+            peerObj?.username ||
+            peerObj?.title ||
+            null;
           out.push({ emoji, userId, displayName, mine: meId !== null && userId === meId });
         }
         offset = result?.next;
@@ -1336,6 +2226,28 @@ export class TelegramClientWrapper extends EventEmitter {
   }
 
   /**
+   * DGX-2035: `getPeer` for the two photo routes. After a connector restart the
+   * mtcute peer cache is empty and Telegram does not resolve a bare user id
+   * without its access_hash, so `getPeer` answers "not found in local cache" and
+   * the console shows a broken album (and a dead avatar). The dialog list brings
+   * every dialog peer complete — mtcute stores the `users`/`chats` of each
+   * response — so on that miss the cache is rebuilt from it and the resolve is
+   * retried once. A peer Telegram itself rejects still propagates.
+   */
+  private async peerForPhotos(client: any, peerId: string): Promise<any> {
+    try {
+      return await client.getPeer(toMtcutePeer(peerId));
+    } catch (e) {
+      const key = String(peerId);
+      if (!isPeerNotFound(e) || this.peersReindexed.has(key)) throw e;
+      this.peersReindexed.add(key);
+      this.logger.warn(`peers: rebuilding the input cache from the dialog list for ${peerId}`);
+      await this.getDialogs();
+      return await client.getPeer(toMtcutePeer(peerId));
+    }
+  }
+
+  /**
    * Download the profile photo (big size) of a peer (user OR chat).
    * Returns null if the peer has no photo or it's not accessible (privacy).
    */
@@ -1343,7 +2255,7 @@ export class TelegramClientWrapper extends EventEmitter {
     if (!this.connected) throw new Error('Not connected');
     return withDownloadDeadline(async signal => {
       const client = telegramReadClient(this.client.withParams({ abortSignal: signal }), signal);
-      const peer: any = await client.getPeer(toMtcutePeer(peerId));
+      const peer: any = await this.peerForPhotos(client, peerId);
       signal.throwIfAborted();
       const photo: any = peer.photo;
       if (!photo) return null;
@@ -1369,19 +2281,62 @@ export class TelegramClientWrapper extends EventEmitter {
   }
 
   /**
+   * Download up to `limit` profile photos of a USER (mtcute
+   * `getProfilePhotos`), most recent first: `out[0]` is the current profile
+   * photo. Empty array when the user has no accessible photo (privacy).
+   * Animated avatars are skipped: they are not a still jpeg. Chats throw
+   * (getProfilePhotos is user-only). Shares the operation's deadline with all
+   * downloads, like downloadPeerPhoto.
+   */
+  async downloadPeerPhotos(peerId: string, limit: number): Promise<Buffer[]> {
+    if (!this.connected) throw new Error('Not connected');
+    return withDownloadDeadline(async signal => {
+      const client = telegramReadClient(this.client.withParams({ abortSignal: signal }), signal);
+      // getProfilePhotos needs the peer resolvable (it is not fetched by id):
+      // peerForPhotos resolves it (rebuilding the cache on a miss), like downloadPeerPhoto.
+      const peer: any = await this.peerForPhotos(client, peerId);
+      signal.throwIfAborted();
+      const photos: readonly any[] = await client.getProfilePhotos(peer, { limit });
+      const out: Buffer[] = [];
+      for (const photo of photos) {
+        signal.throwIfAborted();
+        if (photo?.isAnimatedAvatar) continue;
+        try {
+          const u8 = await client.downloadAsBuffer(photo, { abortSignal: signal });
+          if (u8 && u8.length > 0) out.push(Buffer.from(u8));
+        } catch (e) {
+          signal.throwIfAborted();
+          // An unsupported photo shape skips this photo, not the whole list.
+          if (!(e instanceof MtArgumentError) && !(e instanceof MtUnsupportedError)) throw e;
+        }
+      }
+      return out;
+    });
+  }
+
+  /**
    * Resolve a media reference to something mtcute can upload.
    *
    * Fetch remote http(s) URLs connector-side and upload the bytes. Passing a URL
    * straight to InputMedia makes Telegram fetch it from the public internet, which
    * fails for cluster-internal URLs (WEBPAGE_MEDIA_EMPTY). Local paths pass through.
+   * `contentType` is the Content-Type the URL served — the fallback mime for
+   * documents when the caller declared none.
    */
-  private async resolveMedia(filePath: string | Buffer): Promise<string | Buffer> {
+  private async resolveMedia(filePath: string | Buffer): Promise<{
+    source: string | Buffer;
+    contentType?: string;
+  }> {
     if (typeof filePath === 'string' && /^https?:\/\//i.test(filePath)) {
       const resp = await fetch(filePath);
       if (!resp.ok) throw new Error(`fetch media failed: ${resp.status} ${filePath}`);
-      return Buffer.from(await resp.arrayBuffer());
+      const ct = resp.headers.get('content-type');
+      return {
+        source: Buffer.from(await resp.arrayBuffer()),
+        contentType: ct ? ct.split(';')[0].trim() || undefined : undefined,
+      };
     }
-    return filePath;
+    return { source: filePath };
   }
 
   /**
@@ -1395,12 +2350,14 @@ export class TelegramClientWrapper extends EventEmitter {
       voiceNote?: boolean;
       videoNote?: boolean;
       sticker?: boolean;
+      fileName?: string;
+      mimeType?: string;
       replyTo?: number;
       threadId?: number;
     }
   ): Promise<void> {
     if (!this.connected) throw new Error('Not connected');
-    const source = await this.resolveMedia(filePath);
+    const { source, contentType } = await this.resolveMedia(filePath);
     let media;
     if (options?.sticker) {
       // mtcute: stickers go as documents with the sticker MIME so Telegram renders
@@ -1420,10 +2377,18 @@ export class TelegramClientWrapper extends EventEmitter {
         ...(options.caption ? { caption: options.caption } : {}),
       });
     } else {
-      media = InputMedia.document(
-        source,
-        options?.caption ? { caption: options.caption } : undefined
-      );
+      // Without fileName/fileMime mtcute uploads buffers as "unnamed" with a
+      // guessed mime (upload-file.js DEFAULT_FILE_NAME): the declared name and
+      // mimeType win, then the URL's last segment and its Content-Type.
+      const fileName =
+        options?.fileName ||
+        (typeof filePath === 'string' ? fileNameFromPath(filePath) : undefined);
+      const fileMime = options?.mimeType || contentType;
+      media = InputMedia.document(source, {
+        ...(fileName ? { fileName } : {}),
+        ...(fileMime ? { fileMime } : {}),
+        ...(options?.caption ? { caption: options.caption } : {}),
+      });
     }
     const effectiveReplyTo = options?.replyTo ?? options?.threadId;
     const sendParams: CommonSendParams | undefined =
@@ -1450,7 +2415,7 @@ export class TelegramClientWrapper extends EventEmitter {
     }
     const medias = await Promise.all(
       attachments.map(async (item, index) => {
-        const source = await this.resolveMedia(item.filePath);
+        const { source } = await this.resolveMedia(item.filePath);
         return InputMedia.photo(
           source,
           index === 0 && item.caption ? { caption: item.caption } : undefined
@@ -1460,11 +2425,7 @@ export class TelegramClientWrapper extends EventEmitter {
     const effectiveReplyTo = options?.replyTo ?? options?.threadId;
     const sendParams: CommonSendParams | undefined =
       effectiveReplyTo !== undefined ? { replyTo: effectiveReplyTo } : undefined;
-    const messages = await this.client.sendMediaGroup(
-      toMtcutePeer(chatId),
-      medias,
-      sendParams
-    );
+    const messages = await this.client.sendMediaGroup(toMtcutePeer(chatId), medias, sendParams);
     return messages.map(message => message.id);
   }
 

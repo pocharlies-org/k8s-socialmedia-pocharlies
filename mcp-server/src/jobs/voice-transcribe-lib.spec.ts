@@ -62,11 +62,24 @@ function runOpts(over: Partial<VoiceRunOptions> = {}): VoiceRunOptions {
   };
 }
 
+function transcribeWithoutAttachment(pool: FakePool, createdAt: Date) {
+  return transcribeVoiceRow(
+    {
+      pool: pool as never,
+      download: async () => Buffer.from('x'),
+      stt: { model: 'stt', url: 'http://stt.test', timeoutMs: 100, fetchImpl: fakeFetch([{ ok: true }]).fn },
+      now: () => NOW,
+    },
+    voiceRow({ attachment_id: null, file_url: null, created_at: createdAt }),
+    runOpts()
+  );
+}
+
 /** fetch double: records the FormData sent per call and replies with canned JSON. */
 function fakeFetch(replies: { ok: boolean; status?: number; body?: unknown }[]) {
-  const seen: { fields: [string, string][]; hasFile: boolean }[] = [];
+  const seen: { url: string; auth: string | null; fields: [string, string][]; hasFile: boolean }[] = [];
   let i = 0;
-  const fn = (async (_url: string, init: RequestInit) => {
+  const fn = (async (url: string, init: RequestInit) => {
     const form = init.body as FormData;
     const fields: [string, string][] = [];
     let hasFile = false;
@@ -74,11 +87,17 @@ function fakeFetch(replies: { ok: boolean; status?: number; body?: unknown }[]) 
       if (typeof v === 'string') fields.push([k, v]);
       else hasFile = true;
     }
-    seen.push({ fields, hasFile });
+    const auth = (init.headers as Record<string, string> | undefined)?.Authorization ?? null;
+    seen.push({ url, auth, fields, hasFile });
     const r = replies[Math.min(i, replies.length - 1)];
     i += 1;
     if (!r.ok) {
-      return { ok: false, status: r.status ?? 500, text: async () => 'boom', json: async () => ({}) };
+      return {
+        ok: false,
+        status: r.status ?? 500,
+        text: async () => 'boom',
+        json: async () => ({}),
+      };
     }
     return { ok: true, status: 200, text: async () => '', json: async () => r.body };
   }) as unknown as typeof fetch;
@@ -112,12 +131,18 @@ describe('pendingRowsQuery', () => {
 
 describe('audioFilename / parseSttResponse', () => {
   it('maps stored mimes to whisper-friendly names and defaults legacy .bin to ogg', () => {
-    expect(audioFilename('audio/ogg; codecs=opus')).toEqual({ name: 'voice.ogg', type: 'audio/ogg' });
+    expect(audioFilename('audio/ogg; codecs=opus')).toEqual({
+      name: 'voice.ogg',
+      type: 'audio/ogg',
+    });
     expect(audioFilename('audio/mpeg')).toEqual({ name: 'voice.mp3', type: 'audio/mpeg' });
     expect(audioFilename(null)).toEqual({ name: 'voice.ogg', type: 'audio/ogg' });
   });
   it('trims text and tolerates missing fields', () => {
-    expect(parseSttResponse({ text: ' hola ', language: 'es' })).toEqual({ text: 'hola', language: 'es' });
+    expect(parseSttResponse({ text: ' hola ', language: 'es' })).toEqual({
+      text: 'hola',
+      language: 'es',
+    });
     expect(parseSttResponse({})).toEqual({ text: '', language: null });
     expect(parseSttResponse(null)).toEqual({ text: '', language: null });
   });
@@ -126,7 +151,9 @@ describe('audioFilename / parseSttResponse', () => {
 describe('transcribeVoiceRow', () => {
   it('happy path: processing → download → STT(es) → content + done', async () => {
     const pool = new FakePool();
-    const { fn, seen } = fakeFetch([{ ok: true, body: { text: 'sí, llevo las muestras', language: 'es' } }]);
+    const { fn, seen } = fakeFetch([
+      { ok: true, body: { text: 'sí, llevo las muestras', language: 'es' } },
+    ]);
     const downloaded: string[] = [];
     const out = await transcribeVoiceRow(
       {
@@ -135,7 +162,7 @@ describe('transcribeVoiceRow', () => {
           downloaded.push(url);
           return Buffer.from('oggbytes');
         },
-        stt: { url: 'http://stt.test:8000', timeoutMs: 1000, fetchImpl: fn },
+        stt: { model: 'stt', url: 'http://stt.test:8000', timeoutMs: 1000, fetchImpl: fn },
         now: () => NOW,
       },
       voiceRow(),
@@ -144,6 +171,8 @@ describe('transcribeVoiceRow', () => {
     expect(out.outcome).toBe('done');
     expect(downloaded).toEqual([voiceRow().file_url]);
     expect(seen[0].fields).toContainEqual(['language', 'es']);
+    expect(seen[0].fields).toContainEqual(['model', 'stt']);
+    expect(seen[0].auth).toBeNull();
     expect(seen[0].hasFile).toBe(true);
     const updates = pool.updates();
     expect(updates[0].sql).toContain("'processing'");
@@ -156,6 +185,24 @@ describe('transcribeVoiceRow', () => {
     });
   });
 
+  it('DGX-2023: pide el alias a LiteLLM con su key', async () => {
+    const pool = new FakePool();
+    const { fn, seen } = fakeFetch([{ ok: true, body: { text: 'hola', language: 'es' } }]);
+    await transcribeVoiceRow(
+      {
+        pool: pool as never,
+        download: async () => Buffer.from('x'),
+        stt: { model: 'stt', key: 'k-whatsapp', url: 'http://litellm.test:4000/', timeoutMs: 1000, fetchImpl: fn },
+        now: () => NOW,
+      },
+      voiceRow(),
+      runOpts()
+    );
+    expect(seen[0].url).toBe('http://litellm.test:4000/v1/audio/transcriptions');
+    expect(seen[0].auth).toBe('Bearer k-whatsapp');
+    expect(seen[0].fields).toContainEqual(['model', 'stt']);
+  });
+
   it('Spanish-first: empty es result retries with auto-detect', async () => {
     const pool = new FakePool();
     const { fn, seen } = fakeFetch([
@@ -166,7 +213,7 @@ describe('transcribeVoiceRow', () => {
       {
         pool: pool as never,
         download: async () => Buffer.from('x'),
-        stt: { url: 'http://stt.test:8000', timeoutMs: 1000, fetchImpl: fn },
+        stt: { model: 'stt', url: 'http://stt.test:8000', timeoutMs: 1000, fetchImpl: fn },
         now: () => NOW,
       },
       voiceRow(),
@@ -182,40 +229,27 @@ describe('transcribeVoiceRow', () => {
     const pool = new FakePool();
     const { fn, seen } = fakeFetch([{ ok: true, body: { text: 'hola' } }]);
     let downloads = 0;
-    const out = await transcribeVoiceRow(
-      {
-        pool: pool as never,
-        download: async () => {
-          downloads += 1;
-          return Buffer.from('x');
-        },
-        stt: { url: 'http://stt.test', timeoutMs: 100, fetchImpl: fn },
-        now: () => NOW,
+    const deps = {
+      pool: pool as never,
+      download: async () => {
+        downloads += 1;
+        return Buffer.from('x');
       },
-      voiceRow(),
-      runOpts()
-    );
+      stt: { model: 'stt', url: 'http://stt.test', timeoutMs: 100, fetchImpl: fn },
+      now: () => NOW,
+    };
+    const out = await transcribeVoiceRow(deps, voiceRow(), runOpts());
     // The claim UPDATE must be guarded: only empty-content rows still pending
     // (or unmarked) can be claimed.
     const claim = pool.updates()[0];
     expect(claim.sql).toContain("btrim(COALESCE(content,'')) = ''");
-    expect(claim.sql).toContain("COALESCE(metadata->>'transcription_status','') IN ('', 'pending')");
+    expect(claim.sql).toContain(
+      "COALESCE(metadata->>'transcription_status','') IN ('', 'pending')"
+    );
     // Now simulate losing the race: rowCount 0 → skipped, nothing else runs.
     pool.calls.length = 0;
     pool.updateRowCount = 0;
-    const out2 = await transcribeVoiceRow(
-      {
-        pool: pool as never,
-        download: async () => {
-          downloads += 1;
-          return Buffer.from('x');
-        },
-        stt: { url: 'http://stt.test', timeoutMs: 100, fetchImpl: fn },
-        now: () => NOW,
-      },
-      voiceRow(),
-      runOpts()
-    );
+    const out2 = await transcribeVoiceRow(deps, voiceRow(), runOpts());
     expect(out2).toEqual({ id: '100', outcome: 'skipped', reason: 'claim_lost' });
     expect(downloads).toBe(1); // only the first (won) call downloaded
     expect(seen).toHaveLength(1); // STT called once, not twice
@@ -223,16 +257,7 @@ describe('transcribeVoiceRow', () => {
 
   it('no attachment + young row → back to pending without burning an attempt', async () => {
     const pool = new FakePool();
-    const out = await transcribeVoiceRow(
-      {
-        pool: pool as never,
-        download: async () => Buffer.from('x'),
-        stt: { url: 'http://stt.test', timeoutMs: 100, fetchImpl: fakeFetch([{ ok: true }]).fn },
-        now: () => NOW,
-      },
-      voiceRow({ attachment_id: null, file_url: null, created_at: new Date(NOW.getTime() - 3600_000) }),
-      runOpts()
-    );
+    const out = await transcribeWithoutAttachment(pool, new Date(NOW.getTime() - 3600_000));
     expect(out).toEqual({ id: '100', outcome: 'pending', reason: 'attachment_pending' });
     const patch = JSON.parse(pool.updates().at(-1)!.params[1] as string);
     expect(patch.transcription_status).toBe('pending');
@@ -241,20 +266,7 @@ describe('transcribeVoiceRow', () => {
 
   it('no attachment + old row → terminal failed no_attachment', async () => {
     const pool = new FakePool();
-    const out = await transcribeVoiceRow(
-      {
-        pool: pool as never,
-        download: async () => Buffer.from('x'),
-        stt: { url: 'http://stt.test', timeoutMs: 100, fetchImpl: fakeFetch([{ ok: true }]).fn },
-        now: () => NOW,
-      },
-      voiceRow({
-        attachment_id: null,
-        file_url: null,
-        created_at: new Date(NOW.getTime() - 24 * 3600_000),
-      }),
-      runOpts()
-    );
+    const out = await transcribeWithoutAttachment(pool, new Date(NOW.getTime() - 24 * 3600_000));
     expect(out).toEqual({ id: '100', outcome: 'failed', reason: 'no_attachment' });
     const patch = JSON.parse(pool.updates().at(-1)!.params[1] as string);
     expect(patch.transcription_status).toBe('failed');
@@ -270,7 +282,7 @@ describe('transcribeVoiceRow', () => {
         download: async () => {
           throw err;
         },
-        stt: { url: 'http://stt.test', timeoutMs: 100, fetchImpl: fakeFetch([{ ok: true }]).fn },
+        stt: { model: 'stt', url: 'http://stt.test', timeoutMs: 100, fetchImpl: fakeFetch([{ ok: true }]).fn },
         now: () => NOW,
       },
       voiceRow(),
@@ -286,7 +298,7 @@ describe('transcribeVoiceRow', () => {
       {
         pool: pool as never,
         download: async () => Buffer.from('x'),
-        stt: { url: 'http://stt.test', timeoutMs: 100, fetchImpl: fn },
+        stt: { model: 'stt', url: 'http://stt.test', timeoutMs: 100, fetchImpl: fn },
         now: () => NOW,
       },
       voiceRow({ attempts: 1 }),
@@ -306,7 +318,7 @@ describe('transcribeVoiceRow', () => {
       {
         pool: pool as never,
         download: async () => Buffer.from('x'),
-        stt: { url: 'http://stt.test', timeoutMs: 100, fetchImpl: fn },
+        stt: { model: 'stt', url: 'http://stt.test', timeoutMs: 100, fetchImpl: fn },
         now: () => NOW,
       },
       voiceRow({ attempts: 2 }),
@@ -324,7 +336,7 @@ describe('transcribeVoiceRow', () => {
       {
         pool: pool as never,
         download: async () => Buffer.from('x'),
-        stt: { url: 'http://stt.test', timeoutMs: 100, fetchImpl: fn },
+        stt: { model: 'stt', url: 'http://stt.test', timeoutMs: 100, fetchImpl: fn },
         now: () => NOW,
       },
       voiceRow(),
@@ -340,7 +352,7 @@ describe('transcribeVoiceRow', () => {
       {
         pool: pool as never,
         download: async () => Buffer.from('x'),
-        stt: { url: 'http://stt.test', timeoutMs: 100, fetchImpl: fn },
+        stt: { model: 'stt', url: 'http://stt.test', timeoutMs: 100, fetchImpl: fn },
         now: () => NOW,
       },
       voiceRow(),
@@ -355,7 +367,9 @@ describe('complete/fail primitives', () => {
   it('completeTranscription guards against overwriting a done row', async () => {
     const pool = new FakePool();
     await completeTranscription(pool as never, '9', 'texto', 'es');
-    expect(pool.calls[0].sql).toContain("COALESCE(metadata->>'transcription_status', 'pending') <> 'done'");
+    expect(pool.calls[0].sql).toContain(
+      "COALESCE(metadata->>'transcription_status', 'pending') <> 'done'"
+    );
   });
   it('failTranscription truncates long errors', async () => {
     const pool = new FakePool();
@@ -373,14 +387,19 @@ describe('runVoicePass', () => {
     const pool = new FakePool();
     pool.selectRows = [
       voiceRow({ id: '1' }),
-      voiceRow({ id: '2', attachment_id: null, file_url: null, created_at: new Date(NOW.getTime() - 48 * 3600_000) }),
+      voiceRow({
+        id: '2',
+        attachment_id: null,
+        file_url: null,
+        created_at: new Date(NOW.getTime() - 48 * 3600_000),
+      }),
     ];
     const { fn } = fakeFetch([{ ok: true, body: { text: 'hola', language: 'es' } }]);
     const tally = await runVoicePass(
       {
         pool: pool as never,
         download: async () => Buffer.from('x'),
-        stt: { url: 'http://stt.test', timeoutMs: 100, fetchImpl: fn },
+        stt: { model: 'stt', url: 'http://stt.test', timeoutMs: 100, fetchImpl: fn },
         now: () => NOW,
       },
       {
@@ -405,7 +424,7 @@ describe('runVoicePass', () => {
       {
         pool: pool as never,
         download: async () => Buffer.from('x'),
-        stt: { url: 'http://stt.test', timeoutMs: 100, fetchImpl: fn },
+        stt: { model: 'stt', url: 'http://stt.test', timeoutMs: 100, fetchImpl: fn },
         now: () => NOW,
       },
       { ...runOpts(), batch: 10, concurrency: 1, maxRows: 1, maxRuntimeMs: 60_000 }

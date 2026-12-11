@@ -15,6 +15,9 @@
  * Run: pnpm --filter @mcp-socialmedia/connector test
  */
 import './test-env';
+import { fileURLToPath } from 'node:url';
+
+process.env.SOCIAL_ACCOUNTS_FILE = fileURLToPath(new URL('./group-accounts.fixture.json', import.meta.url));
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { AddressInfo } from 'node:net';
@@ -1357,5 +1360,43 @@ test('HTTP: client errors keep their status, failureClass and details', async ()
       assert.equal(body.failureClass, failureClass);
       for (const [name, value] of Object.entries(extra)) assert.equal(body[name], value);
     });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// DGX-2119: the announcement group of a community, registered on connect
+// ---------------------------------------------------------------------------
+
+test('DGX-2119: the announcement group of a community is registered before its first message', async () => {
+  useAccount('personal');
+  const state = provider();
+  const { calls, restore } = stubPool();
+  const { client } = makeClient(state);
+  try {
+    await (
+      client as unknown as { registerCommunityAnnouncementConversations(): Promise<void> }
+    ).registerCommunityAnnouncementConversations();
+    const inserts = calls.filter(call => /INSERT INTO conversations/i.test(call.sql));
+    assert.equal(
+      inserts.length,
+      1,
+      'only the announcement group: not the community parent nor its ordinary groups'
+    );
+    assert.deepEqual(inserts[0].params, [
+      ANNOUNCE,
+      'Avisos',
+      2,
+      new Date(1_790_000_000_000),
+      'personal',
+      'whatsapp:personal',
+      ANNOUNCE,
+    ]);
+    assert.match(
+      inserts[0].sql,
+      /ON CONFLICT \(id\) DO UPDATE/,
+      'an existing conversation keeps its messages; only name and size are refreshed'
+    );
+  } finally {
+    restore();
   }
 });

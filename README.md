@@ -1,5 +1,19 @@
 # mcp-socialmedia
 
+## Local NAS deployment
+
+The active source checkout is `/home/staticduo/git/socialmedia`. Start with
+[deploy/README.md](deploy/README.md) for the Docker Compose workflow and
+[.env.example](.env.example) for the full configuration template. On this NAS,
+`.env` links to the private `/volume2/docker/social-media/.env`; editing it changes
+the deployment configuration source. Never commit that file.
+
+Public domains, connector URLs, storage, database, queue, cache and model endpoints
+are configurable. Regenerate the account registry/gateway with `--env-file` after
+changing domains, then apply Compose using that same file. Accounts remain defined
+in `deploy/accounts.json`. No Kubernetes deployment is needed. The sections below
+describe upstream components, including optional connectors not deployed here.
+
 Personal-use MCP (Model Context Protocol) server that bridges WhatsApp, Telegram and Instagram to Claude / LLMs. Stores messages in PostgreSQL + pgvector, caches in Redis, files in MinIO, events in NATS. LLM access via LiteLLM proxy.
 
 Repo: `git@github.com:pocharlies/whatsappmcp.git` (the directory is `mcp-socialmedia`; the GitHub name is legacy).
@@ -20,14 +34,19 @@ Tool inventory (49 tools across the 3 platforms): see [MCP.md](./MCP.md).
 
 ### Reconnect backfill (WhatsApp) and NATS retention/reconnect — INFRA-112
 
-On WhatsApp reconnect the Baileys connector backfills only the dropped window:
-`WA_RECONNECT_BACKFILL_WINDOW_HOURS` (prod: 6) and `WA_RECONNECT_BACKFILL_MAX_MESSAGES`
-(prod: 500) bound it; ingested rows carry the existing `source=baileys_history_sync`
-marker. Both envs are declared in `k8s/base/social-accounts.json` (`deploy.env`, all
-three WhatsApp accounts) and reach the pods through the generated
-`k8s/base/generated/connectors.yaml` (re-run `scripts/render-connectors.py` after
-editing the registry; CI checks freshness). The global `WA_HISTORY_SYNC_ON_LOGIN`
-stays off.
+On WhatsApp reconnect the Baileys connector catches up chat by chat: it starts from
+each chat's newest known message (freshest chats first) and keeps paging forward until
+a batch brings nothing newer, so no fixed lookback window leaves a hole. A connected
+socket that receives no live message for the stale window is probed with a one-message
+history request to its most active chat (INFRA-1740): an answer means the stream still
+delivers and nothing happens; no answer forces a reconnect with its catch-up.
+`WA_RECONNECT_BACKFILL_MAX_MESSAGES` (prod: 2000), `WA_RECONNECT_BACKFILL_MAX_MINUTES`
+(prod: 15) and `WA_RECONNECT_STALE_MESSAGES_MINUTES` (prod: 120) bound it; ingested
+rows carry the existing `source=baileys_history_sync` marker. The envs are declared in
+`k8s/base/social-accounts.json` (`deploy.env`, all three WhatsApp accounts) and reach
+the pods through the generated `k8s/base/generated/connectors.yaml` (re-run
+`scripts/render-connectors.py` after editing the registry; CI checks freshness). The
+global `WA_HISTORY_SYNC_ON_LOGIN` stays off.
 
 NATS publishers of whatsapp-web and instagram keep a bounded retry buffer (entries +
 age) instead of dropping events during an outage and republish on reconnect without
@@ -102,7 +121,7 @@ done
 # 5. WhatsApp — pair phone (first time)
 curl http://localhost:3001/api/v1/auth/qr   # scan with WhatsApp mobile
 # In k8s: QR page at https://whatsapp.e-dani.com/qr/page (Keycloak SSO login first).
-# LAN: https://whatsapp-pro.lan.e-dani.com/qr/page and https://whatsapp-leila.lan.e-dani.com/qr/page
+# LAN: https://whatsapp-pro.lan.e-dani.com/qr/page (leila retirada 07-12, item 348)
 
 # 6. Telegram — generate session string (first time)
 docker compose exec telegram-connector npx tsx src/generate-session.ts

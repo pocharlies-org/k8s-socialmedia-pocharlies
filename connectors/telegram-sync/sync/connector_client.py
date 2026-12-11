@@ -10,7 +10,7 @@ class of failures). All Telegram reads/writes go through the connector's HTTP AP
   - media bytes        -> GET  /api/v1/messages/media/:chatId/:msgId      (HMAC)
   - profile photos     -> GET  /api/v1/peers/:id/photo                    (HMAC)
   - identity           -> GET  /api/v1/me                                 (HMAC)
-  - outbound send      -> POST /api/public/send/:chatId                   (HMAC, SKIRM-111)
+  - outbound send      -> POST /api/public/send/:chatId                   (open, in-cluster)
   - liveness           -> GET  /health                                    (open)
 
 HMAC scheme mirrors connectors/telegram/src/api/controller.ts authMiddleware +
@@ -57,10 +57,9 @@ def retry_after(response: httpx.Response) -> float:
 
 
 def is_throttled(error: Exception) -> bool:
-    """Telegram (429) or the connector (503, not connected) said "wait": that says
-    nothing about the message being fetched."""
-    return isinstance(error, httpx.HTTPStatusError) and error.response.status_code in (429, 503)
-
+    # 401/403 = the connector refused our HMAC (e.g. a rotated CONNECTOR_SHARED_SECRET not yet
+    # rolled out): not the message's fault, so like a throttle it waits without spending an attempt.
+    return isinstance(error, httpx.HTTPStatusError) and error.response.status_code in (401, 403, 429, 503)
 
 # Default in-cluster connector service per account (overridable via CONNECTOR_BASE_URL).
 _DEFAULT_BASE = {
@@ -94,7 +93,7 @@ class ConnectorClient:
         )
         secret = os.environ.get("CONNECTOR_SHARED_SECRET", "")
         if not secret:
-            logger.warning("CONNECTOR_SHARED_SECRET is empty — HMAC calls will 401")
+            logger.warning("CONNECTOR_SHARED_SECRET is empty — HMAC /api/v1 calls will 401")
         return cls(base, secret, account,
                    media_timeout=float(os.environ.get("CONNECTOR_MEDIA_TIMEOUT", "150")))
 
@@ -139,6 +138,12 @@ class ConnectorClient:
         r = await self._get_v1("/dialogs")
         r.raise_for_status()
         return r.json().get("dialogs", [])
+
+    async def get_bot_commands(self, chat_id: str) -> list[dict]:
+        """[{command, description, bot}] — DGX-1921. [] when the chat has no bots."""
+        r = await self._get_v1(f"/chats/{chat_id}/bot-commands")
+        r.raise_for_status()
+        return r.json().get("commands", [])
 
     async def get_messages(self, chat_id: str, limit: int = 100,
                            offset_id: Optional[int] = None) -> list[dict]:
@@ -185,14 +190,15 @@ class ConnectorClient:
     # --- Writes --------------------------------------------------------------
 
     async def send(self, chat_id: str, text: str, topic_id: Optional[int] = None) -> dict:
-        """Outbound send via the connector's public route, signed like /api/v1 (SKIRM-111)."""
+        """Outbound send via the connector's open in-cluster public route."""
         body: dict[str, Any] = {"text": text}
         if topic_id:
             body["topicId"] = topic_id
-        # The bytes signed are the bytes sent: the connector signs what its JSON parser read back.
-        r = await self._client.post(f"{self.base_url}/api/public/send/{chat_id}",
-                                    content=_compact(body).encode(),
-                                    headers={**self._sign(body), "content-type": "application/json"})
+        r = await self._client.post(
+            f"{self.base_url}/api/public/send/{chat_id}",
+            json=body,
+            headers=self._sign(body),
+        )
         r.raise_for_status()
         return r.json()
 

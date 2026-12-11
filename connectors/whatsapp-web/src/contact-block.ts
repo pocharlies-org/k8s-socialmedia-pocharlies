@@ -30,9 +30,11 @@
  * `confirm: true` and the sending gate. Nothing is persisted: the block state
  * lives in WhatsApp and in a short in-memory cache of the connected socket.
  */
+import { getBinaryNodeChild, getBinaryNodeChildren, S_WHATSAPP_NET } from '@whiskeysockets/baileys';
 import { stripAccountKey } from './db-writer';
 import { MessageMutationError } from './message-mutations';
 import { normalizePhoneForWhatsApp, NormalizedWhatsAppPhone } from './contact-sync';
+import { BAILEYS_DEFAULT_QUERY_TIMEOUT_MS } from './url-config';
 
 export type ContactBlockAction = 'block' | 'unblock';
 
@@ -164,9 +166,37 @@ async function contactAliases(socket: BlockSocket, chat: string) {
   return { jid, aliases: new Set([jid, ...(alias ? [alias] : [])]) };
 }
 
-/** The live blocklist of this socket, normalized (one provider read). */
+/*
+ * The provider read is Baileys' own `iq get xmlns=blocklist` (what its
+ * fetchBlocklist() sends), asked here rather than through fetchBlocklist:
+ * rc13 resolves an unanswered query to `undefined` (waitForMessage swallows its
+ * timeout, capped by the socket's defaultQueryTimeoutMs) and fetchBlocklist
+ * turns that into [] — "nobody blocked" reported as success. No answer while
+ * the caller still waits is a named 504, never an empty list.
+ */
 export async function readBlocklist(socket: BlockSocket): Promise<string[]> {
-  return providerBlocklistEntries(await socket.fetchBlocklist());
+  const result = await socket.query({
+    tag: 'iq',
+    attrs: { xmlns: 'blocklist', to: S_WHATSAPP_NET, type: 'get' },
+  });
+  if (result === undefined) {
+    throw new ContactBlockError(
+      `WhatsApp did not answer the blocklist query within ${BAILEYS_DEFAULT_QUERY_TIMEOUT_MS} ms`,
+      504,
+      'timeout',
+      'blocklist_unanswered'
+    );
+  }
+  if (!result || typeof result !== 'object' || !('tag' in result)) {
+    throw new ContactBlockError(
+      'WhatsApp returned an unusable blocked-contact list',
+      502,
+      'provider_invalid_response'
+    );
+  }
+  return providerBlocklistEntries(
+    getBinaryNodeChildren(getBinaryNodeChild(result, 'list'), 'item').map(n => n.attrs.jid)
+  );
 }
 
 /** Whether the provider lists this contact (any of its identities) as blocked. */

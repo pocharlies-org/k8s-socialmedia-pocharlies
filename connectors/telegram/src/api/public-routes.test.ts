@@ -45,8 +45,10 @@ async function serve(options: { log?: (line: string) => void; now?: () => number
       calls.push('dialogs');
       return [{ id: '1', name: 'A', type: 'private', unreadCount: 0 }];
     },
-    getMessages: async (chatId: string, limit: number) => {
-      calls.push(`messages:${chatId}:${limit}`);
+    getMessages: async (chatId: string, limit: number, before?: number, after?: number) => {
+      calls.push(
+        `messages:${chatId}:${limit}${before ? `:before=${before}` : ''}${after ? `:after=${after}` : ''}`
+      );
       return [{ telegramMessageId: 1 }];
     },
     sendMessage: async (chatId: string, text: string, topicId?: number) => {
@@ -101,6 +103,33 @@ test('firmadas como providerGet ("{}") las lecturas dan 200; el límite viaja en
   assert.deepEqual(await withLimit.json(), { messages: [{ telegramMessageId: 1 }] });
   await request(base, ['GET', `/api/public/messages/${CHAT}`], signed());
   assert.deepEqual(calls, ['dialogs', `messages:${CHAT}:5`, `messages:${CHAT}:50`]);
+});
+
+test('INFRA-1008: before/after viajan en la query (sin firmar) y llegan al cliente; basura → sin cursor', async () => {
+  const { base, calls } = await serve();
+  const before = await request(
+    base,
+    ['GET', `/api/public/messages/${CHAT}?limit=500&before=20200`],
+    signed()
+  );
+  assert.equal(before.status, 200);
+  const after = await request(
+    base,
+    ['GET', `/api/public/messages/${CHAT}?limit=20&after=100`],
+    signed()
+  );
+  assert.equal(after.status, 200);
+  const garbage = await request(
+    base,
+    ['GET', `/api/public/messages/${CHAT}?before=no-es-id&after=-3`],
+    signed()
+  );
+  assert.equal(garbage.status, 200);
+  assert.deepEqual(calls, [
+    `messages:${CHAT}:500:before=20200`,
+    `messages:${CHAT}:20:after=100`,
+    `messages:${CHAT}:50`,
+  ]);
 });
 
 test('POST /send/:chatId firmado sobre su cuerpo → 200 y llega tal cual; con topicId también', async () => {
@@ -194,6 +223,24 @@ test('cada rechazo deja una línea con método, ruta, IP y motivo: sin cabeceras
 
   await request(base, ROUTES[0], signed()); // a valid call leaves no trace
   assert.equal(lines.length, 3);
+});
+
+test('INFRA-278 (C3): ninguna ruta destructiva de ciclo de vida es alcanzable por /api/public', async () => {
+  const { base, calls } = await serve();
+  // Firmadas (la puerta HMAC pasa) y aun así 404: la ruta no está registrada.
+  const del = await request(base, ['DELETE', `/api/public/chats/${CHAT}`], signed());
+  assert.equal(del.status, 404);
+  const leave = await request(base, ['POST', `/api/public/chats/${CHAT}/leave`], signed());
+  assert.equal(leave.status, 404);
+  const delPost = await request(base, ['POST', `/api/public/chats/${CHAT}/delete`], signed());
+  assert.equal(delPost.status, 404);
+  assert.deepEqual(calls, [], 'ninguna llega a Telegram');
+  // La lista de rutas públicas enumeradas no cambia (dialogos, messages, send).
+  assert.deepEqual(ROUTES, [
+    ['GET', '/api/public/dialogs'],
+    ['GET', `/api/public/messages/${CHAT}?limit=5`],
+    ['POST', `/api/public/send/${CHAT}`, { text: 'hola' }],
+  ]);
 });
 
 test('vectores fijos: el firmador del conector da las firmas que telegram-sync (Python) debe dar', () => {
