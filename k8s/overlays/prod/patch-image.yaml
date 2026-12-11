@@ -14,6 +14,72 @@
 # previous SHAs are ancestors of a6a1547 (git merge-base --is-ancestor), so the
 # flip only adds code. Envs WA_RECONNECT_BACKFILL_* ride in via
 # social-accounts.json (registry, PR #101).
+#
+# SC-1394 02-10: the three house whatsapp-connector* advance v1.3.87 -> v1.3.91
+# (Release Production run 36959150256, deploy/prod@f43b1c6, which carries the
+# merge 95ae878: whatsapp-pairing no revive un cliente cerrado por el pool —
+# the reconnect loop after ~40 sockets/h without start). Digest resolved from
+# Harbor (skopeo). whatsapp-pairing moves too — see its section below.
+#
+# QA 02-10: the three house whatsapp-connector* advance v1.3.91 -> v1.3.94
+# (Release Production run 37039896599, deploy/prod@4fc6081, merge of #195):
+# media we send is stored (upsert `append`), document fileName, reply quotes in
+# metadata, no self-link in 1:1 chats, privacy-hidden avatar = 404. Digest
+# resolved from Harbor (skopeo). whatsapp-pairing stays on v1.3.91.
+#
+# SKIRM-92 07-10: the three house whatsapp-connector* advance v1.3.99 -> v1.3.103
+# (run 37680671534, deploy/prod@db096e9: #224 — el guard 1:1 cuenta el historial
+# OUTBOUND). Digest checked against Harbor (crane). whatsapp-pairing stays on v1.3.91.
+#
+# SKIRM-101 08-10: the two house telegram-connector* advance v1.3.78 -> v1.3.105
+# (run 37739696589, deploy/prod@129b8ea: #229 — recuperacion de medios de Telegram con
+# tope de 8 intentos; el conector sirve GET /messages/single y un plazo de descarga).
+# Digest checked against Harbor (crane). telegram-pairing stays on v1.3.57;
+# whatsapp-connector* stay on v1.3.103.
+#
+# SKIRM-103 10-10: the three house whatsapp-connector* advance v1.3.103 -> v1.3.109 (run
+# 38008072969, deploy/prod@3cdf251: F4a-F4d and the signed /api/public/* and /api/v1/history/*
+# doors), one PR each: leila (#252), professional (#253) and this one, whatsapp-connector
+# (personal), the last. No CONNECTOR_SECRET_STRICT here: the strict switch is a separate PR.
+# SC-2760 20-10: los tres house whatsapp-connector* avanzan v1.3.109 -> v1.3.120 (run 39432368481):
+# alias de rutas parametrizadas de la app whatsapp.e-dani.com (PR #282): fin del 501 en
+# silenciar/archivar/fijar/leído, borrar para mí, desaparecientes y asunto de grupo.
+# Digest checked against Harbor (docker manifest). whatsapp-pairing intacto.
+#
+# SC-3681 30-10: los tres house whatsapp-connector* avanzan v1.3.120 -> v1.3.133 (run 40988750820,
+# deploy/prod@a1b2544): POST /groups/photo (foto de grupo, #406) y override decode-uri-component 0.5.1
+# (CVE-2026-118664, #407). Digest comprobado en Harbor (API artifacts).
+#
+# INFRA-1008 30-10: los dos house telegram-connector* avanzan v1.3.130 -> v1.3.133 (mismo run
+# 40988750820, deploy/prod@a1b2544, que ya trae la fusión 3afe07d del PR #405): getMessages pagina
+# con iterHistory (before/after sobre /api/public/messages/:chatId, sin tope de 100 por llamada).
+# Digest comprobado en Harbor (crane). telegram-pairing sigue en v1.3.57.
+#
+# SC-3681 30-10: los tres whatsapp-connector* avanzan v1.3.133 -> v1.3.134 (run 40997803810,
+# deploy/prod@7f3fc60): el arranque del 133 murió con 42703 (el índice de chat fijaba
+# message_timestamp_ms y la tabla de prod, forma fresca de la 015, solo tiene wa_timestamp) —
+# CrashLoop de los tres hasta aquí. Fix #409. Digest comprobado en Harbor (API artifacts).
+#
+# SC-3681 30-10: RETROCESO de los tres a v1.3.120 (deploy/prod@917626b). El tronco del 133/134 trae el
+# fail-closed de SC-2092 (createConnectorAccess rechaza CONNECTOR_SHARED_SECRET == placeholder), y el
+# item de 1Password `whatsapp-mcp` sigue con el placeholder del repo: con el 134 toda la API del
+# conector responde 401 (también los envíos del mcp-server). Con el 120, que no tiene ese gate, el
+# HMAC con placeholder funciona como siempre. Avanzar de nuevo exige clave real en 1Password primero.
+#
+# DGX-1587 13-11: los tres house whatsapp-connector* avanzan a v1.3.151 (run 43479693004,
+# deploy/prod@cfc0fa7, PR #493): un mensaje propio (fromMe upsert) pone el badge de no-leídos
+# a 0 en store y BD — WhatsApp no sincroniza el leído al móvil y el «1 sin leer» se quedaba
+# clavado. professional venía de skirm-376-d515faa (d515faa, ya en el tronco). Digest
+# comprobado en Harbor (crane): v1.3.151 == sha-cfc0fa78934d. whatsapp-pairing intacto.
+# DGX-1495 07-11 a 08-11: whatsapp-connector (personal) avanza v1.3.120 -> v1.3.145 (deploy/prod@e1eca05,
+# PRs #470/#472/#474): el conector pide al dispositivo primario las app-state keys que faltan (los
+# desfijados/archivados del móvil perdidos por colecciones bloqueadas). El ask se reenvía con relayMessage
+# + category=peer (en rc13 sendMessage rechaza el contenido crudo, y el relay sin category cuelga
+# enumerando el PN propio; es el shape que Baileys usa para sus propios mensajes de protocolo a meJid).
+# Intermedios sha-8c5c786c74ef y v1.3.144: el envío seguía roto (y dos runs murieron firmando en Rekor 409).
+# Digest comprobado en Harbor (API artifacts). El gate SC-2092 no bloquea: el Secret whatsapp-mcp-secrets
+# lleva la clave real (64 chars, no el placeholder). Los otros dos whatsapp-connector* intactos (uno por
+# PR, costumbre de la casa).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -23,9 +89,49 @@ spec:
   template:
     spec:
       containers:
+        # INFRA-1501 P3 21-11: v1.3.151 -> v1.3.201 (Release Production run 44902574357, deploy/prod@f6efc89):
+        # Dockerfiles aligerados INFRA-540/P2 (+10,0% comprimido = crecimiento de app, ruling del tech-lead
+        # en 10-plan.md de INFRA-540). Solo la casa personal: professional y leila quedan en su pin, y los
+        # pools de pairing intactos (norma de la casa: un conector por PR). Digest en Harbor (crane digest).
+        # INFRA-1584 25-11: v1.3.201 -> v1.3.203 (Release Production run 45720195755, deploy/prod@7ae4df1):
+        # POST /groups/join (unirse a un grupo por invite) + inviteCode en los grupos de comunidad (PR #523).
+        # Solo la casa personal (norma de la casa). Digest en Harbor (crane digest).
+        # INFRA-1611 27-11: v1.3.203 -> v1.3.205 (Release Production run 45925667928, deploy/prod@e8e1945):
+        # la ingestión ya no pisa participants.name con pushName (PR #529; arrastra las encuestas de
+        # Telegram de #528, que van en la misma imagen). Solo la casa personal (norma de la casa).
+        # Digest en Harbor (crane digest). v1.3.204 lo ocupó otro commit en Harbor (tag inmutable).
+        # DGX-2034 01-12: v1.3.205 -> v1.3.224 (Release Production run 46637482691,
+        # deploy/prod@8758b2f = #585): ensureConversation ya no pinta last_message_at con la
+        # hora del sync (la lista de DGX Messages marcaba «hace 7 min» en chats de julio).
+        # Solo la casa personal (norma de la casa). Digest en Harbor (crane digest).
+        # INFRA-1662 01-12: v1.3.224 -> sha-7da8f98a7da0 (deploy/prod@7da8f98 = #601): auto-reparación —
+        # el health anónimo da 503 tras WA_LIVENESS_GRACE_MINUTES (30) con el stream caído y el
+        # livenessProbe reinicia el pod (tormenta stream:error 503 del 01-12: 12 h sin /messages).
+        # v1.3.228 lo ocupó otro commit en Harbor (tag inmutable); se pinea el tag sha del commit.
+        # INFRA-1584 03-12: sha-7da8f98a7da0 -> sha-83a1794c6578 (deploy/prod@83a1794 = #612): los rechazos
+        # de WhatsApp en join/leave salen tipados (el código IQ viene en Boom.data, no en output.statusCode;
+        # antes todo 403/404/410 llegaba como 502 unknown). Release Production run 47062576107 (v1.3.231).
+        # Solo la casa personal (norma de la casa: un conector por PR). Digest en Harbor (crane digest).
+        # INFRA-1668 03-12: sha-83a1794c6578 -> sha-b06c65920799 (deploy/prod@b06c659 = #616): el socket de
+        # Baileys deja de esperar IQs sin respuesta (defaultQueryTimeoutMs 10 s) y el blocklist falla tipado
+        # (504 provider_timeout en vez de 502 a los 20 s). Release Production run 47097814831 (v1.3.232).
+        # DGX-2081 06-12: sha-b06c65920799 -> v1.3.234 (Release Production run 47627923880, commit a37ec44,
+        # incluye #620: el conector Telegram lee, vota y crea encuestas). Solo personal; professional/leila/pairing intactos.
+        # SKIRM-815 06-12: v1.3.234 -> v1.3.243 (Release Production run 47702967182, deploy/prod@93c5fa6 = #631):
+        # guarda del 404 de Baileys — el conector conecta con la última versión buena si Baileys no la trae y
+        # alerta a los 10 min de Connection Failure. Solo personal (norma de la casa: un conector por PR);
+        # professional/leila/pairing intactos. Digest comprobado en Harbor (crane digest).
+        # DGX-2106 07-12: v1.3.243 -> v1.3.245 (Release Production run 47872189368, deploy/prod@8be07f26): los audios replayed por el backfill de reconexion publican ahora su evento voice.pending (PR #638). Digest comprobado en el log del run.
+        # DGX-2119: v1.3.245 a v1.3.246 (run 47946720540, merge 6d4a5cf)
+        # DGX-2128: v1.3.247 a v1.3.250 (Release Production run 48194338804, deploy/prod@b48c8618). Digest del log del run.
         - name: whatsapp-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.61@sha256:aee83fd1b2d8d9cf6a397a9b93c7e304fec7711fc459c468983a0595df3ef926
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.250@sha256:32d3bc049b12e9750096b4fa07c7e7202db37c78b906451aef00abd12b495ee8
 ---
+# SKIRM-103 10-10: whatsapp-connector-professional advances v1.3.103 -> v1.3.109 (run 38008072969,
+# deploy/prod@3cdf251: F4a-F4d and the signed /api/public/* and /api/v1/history/* doors).
+# Moves only this Deployment, one connector per PR (leila, professional, personal), and
+# carries no CONNECTOR_SECRET_STRICT: the strict switch is a separate PR. Digest checked
+# against Harbor (crane). whatsapp-pairing stays on v1.3.91.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -35,22 +141,38 @@ spec:
   template:
     spec:
       containers:
+        # DGX-2034 01-12: v1.3.151 -> v1.3.224 (Release Production run 46637482691,
+        # deploy/prod@8758b2f = #585): ensureConversation ya no pinta last_message_at con la
+        # hora del sync (misma corrección que la casa personal en #588). Solo professional
+        # (norma de la casa: un conector por PR). Digest en Harbor (crane digest).
+        # INFRA-1662 01-12: v1.3.224 -> sha-7da8f98a7da0 (#601): auto-reparación del health (503 con
+        # el stream caído >30 min → kubelet reinicia). Mismo pin que la casa personal en #604.
+        # SKIRM-815 07-12: sha-7da8f98a7da0 -> v1.3.243 — hermana de #632, que llevó el pin solo a la
+        # casa personal. Guarda del 404 de Baileys (ORD19625 perdió avisos). Solo professional (norma
+        # de la casa: un conector por PR); leila y pairing no se tocan. Digest en Harbor (crane digest).
+        # DGX-2106 07-12: v1.3.243 -> v1.3.245 (Release Production run 47872189368, deploy/prod@8be07f26): los audios replayed por el backfill de reconexion publican ahora su evento voice.pending (PR #638). Digest comprobado en el log del run.
+        # DGX-2119: v1.3.245 a v1.3.246 (run 47946720540, merge 6d4a5cf)
+        # INFRA-1740 11-12: v1.3.247 -> v1.3.256 (Release Production run 48818123634, merge af27a04): la sesion muda se sondea (1 mensaje de historial) antes de forzar la reconexion. Digest por crane.
         - name: whatsapp-connector-professional
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.61@sha256:aee83fd1b2d8d9cf6a397a9b93c7e304fec7711fc459c468983a0595df3ef926
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.256@sha256:76d8980a6570f89831d3b82ae8235c2f74e372e6b09d82f183270d012cf74d1a
 ---
-# SC-1144 fase 2: la cuenta leila corre la MISMA imagen que las otras dos Baileys.
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: whatsapp-connector-leila
-  namespace: whatsapp-mcp
-spec:
-  template:
-    spec:
-      containers:
-        - name: whatsapp-connector-leila
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.61@sha256:aee83fd1b2d8d9cf6a397a9b93c7e304fec7711fc459c468983a0595df3ef926
----
+# SC-4613 04-11: instagram-connector advances v1.3.106 -> instagram-33e39d5
+# (release-instagram run 41927395010, deploy/prod@33e39d5: #436 strips the Graph
+# API paging, which carried access_token in plaintext into transcripts). Since
+# 897435e the connector also carries #249 (SKIRM-112 HMAC on /api/v1; consumers
+# already sign) and #74. Digest from the release evidence (sigstore-keyless).
+# Same value as the `images:` block in kustomization.yaml, which is the
+# effective one (it runs after the patches).
+# DGX-2008 30-11: v1.3.216 (run 46404563771, deploy/prod@f517e81) — timestamp IG
+# en ms normalizado por magnitud en ambas rutas de DM (#565, que reemplaza el
+# inline de #564/DGX-1958).
+# DGX-2020 30-11: v1.3.217 (run 46493750577, deploy/prod@d8e07fa, #570) — @usuario
+# del par resuelto en el webhook y registro del id de IG de cuentas store-only con
+# fbAccessToken (ruteo correcto de los DM).
+# DGX-2028 01-12: v1.3.219 (run 46564026318, deploy/prod@8979a82, #573) — eco del móvil
+# nombrado por el par (peerUsername desde recipient.id).
+# DGX-2032 01-12: v1.3.228 (run 46732458801, deploy/prod@b1ffeb2, #600) — getConversations
+# a 20 (Meta 500 con 50 y los campos de perfil).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -61,7 +183,7 @@ spec:
     spec:
       containers:
         - name: instagram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-instagram-connector:sha-985a199ea567@sha256:38c141768e5fe10c731616c46fc82276fef9a3ddafabcae6c4ee98a68eb2e11a
+          image: harbor.e-dani.com/homelab/whatsappmcp-instagram-connector:v1.3.228@sha256:bc594b2c996d9a71bacbfde831b5dca3de9f597d29108371ca3336813b97a72f
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -75,9 +197,65 @@ spec:
         # v4-1c572645 was the EFFECTIVE pin via the `images:` block all along
         # (patches run before the block, so the v3 line that stood here was
         # dead code); spelled out here now that the block dropped the name.
-        # Same digest as the live pod — zero rollout.
+        # INFRA-125 (INFRA-746 B) 04-11: v1.3.133 -> v1.3.137 (run 41810030536,
+        # deploy/prod@dd75cfc, GREEN). El conector Telegram es quien recibe las
+        # rutas de moderacion (dm/ban/unban/add) que invoca el bot Sauvage. Se
+        # pinea AQUI y no en el bloque `images:` porque ese bloque reescribe por
+        # nombre de imagen y se llevaria por delante al pool inerte
+        # telegram-pairing, que sigue a proposito en v1.3.57. Digest en Harbor (crane).
+        # INFRA-1501 P3 21-11: v1.3.149 -> v1.3.201 (Release Production run 44902574357): Dockerfiles
+        # INFRA-540/P2 (+9,6% comprimido = crecimiento de app, ruling tech-lead INFRA-540). Solo la casa
+        # personal; professional y telegram-pairing (v1.3.57) intactos. Digest en Harbor (crane digest).
+        # DGX-1834: native message actions (Release Production run 45846780588).
+        # DGX-1938: lo propio en Mensajes guardados es saliente (Release Production run 46066049373,
+        # deploy/prod@4ecf44b). Solo la casa personal; professional y telegram-pairing intactos.
+        # DGX-1944: la puerta de edición/reporte usa la regla de mensaje propio (Release Production
+        # run 46082421397, deploy/prod@6b2074e). Solo la casa personal; professional y telegram-pairing intactos.
+        # DGX-1921 28-11: v1.3.208 -> v1.3.209 (run 46088575475, deploy/prod@2cc3631): lleva
+        # además el fix de getBotCommands privado (botInfo camelCase); incluye lo de la 208.
+        # INFRA-1653 30-11: v1.3.209 -> v1.3.212 (run 46326270507, deploy/prod@8087ad8): members
+        # numéricos al add (readmisiones del bot Sauvage). Esta casa y la professional; pairing intacto.
+        # INFRA-1655 30-11: v1.3.212 -> v1.3.213 (run 46341840300, deploy/prod@eba97ef, GREEN):
+        # GET /peers/:id/photos (http.telegram-connector.peers-photos.v1) — N fotos de perfil en
+        # una pasada, para que el bot Sauvage audite todas y no solo la principal.
+        # INFRA-1655 fix 30-11: v1.3.213 -> v1.3.214 (run 46350771109, deploy/prod@12ccda0a, GREEN):
+        # /photos resuelve el peer con getPeer antes de listar (sin caché local devolvía 502; medido
+        # en vivo con 993052446).
+        # DGX-2035 01-12: v1.3.214 -> v1.3.50 (Release Production run 46658354076, deploy/prod@c471c28,
+        # GREEN): lo de arriba no llegaba con los usuarios. getPeer de un id suelto no puede construir
+        # su access_hash (Telegram no lo da: users.getUsers con hash 0 devuelve userEmpty), así que tras
+        # un reinicio del conector el álbum y el avatar de todo contacto no vuelto a tocar daban 502
+        # (medido: professional:tg_8534740709 «LyG»). Ante MtPeerNotFoundError se reconstruye la caché
+        # con la lista de diálogos (cada respuesta trae sus users completos) y se reintenta una vez,
+        # máximo una por peer. Etiqueta libre baja: el dispatch pidió image_tag explícito (DGX-1999).
+        # Digest comprobado en Harbor (crane). telegram-pairing sigue en v1.3.57.
+        # DGX-2081 06-12: v1.3.50 -> v1.3.240 (Release Production run 47624491999, deploy/prod@a37ec44,
+        # GREEN): el conector expone por fin las rutas de encuestas de Telegram — GET
+        # /messages/poll/results (recuento en vivo con messages.getPollResults), POST /messages/poll/vote
+        # (messages.votePoll) y el reenvío de updateMessagePoll a /_connector/poll-update del dashboard
+        # (#620). Sin ellas la consola daba 422/501 y la encuesta del grupo INFINITUM salía a 0.
+        # Digest comprobado en el log del run (verificación cosign del tag v1.3.240).
+        # DGX-2081 06-12: v1.3.240 -> v1.3.242 (Release Production run 47675900956, deploy/prod@4b9613f, GREEN):
+        # sendPoll calienta la caché del peer (PEER_ID_INVALID al crear encuestas) y los catch de /poll loguean el error real (#628).
+        # DGX-2123 09-12: v1.3.242 -> v1.3.248 (Release Production run 47962606509, deploy/prod@cd78e938, GREEN):
+        # getForumTopics expone el icono del tópico (iconEmoji, custom emoji resuelto con getCustomEmojis) (#644) — sin esto la consola pinta el cuadrado con almohadilla.
+        # DGX-2150 / DGX-2154 10-12: v1.3.248 -> v1.3.252 (Release Production run 48442206339,
+        # deploy/prod@c2c1efe): GET /api/v1/chats/:id/muted (http.telegram-connector.chat-muted.v1,
+        # #655) — el emisor de avisos la consulta al decidir, y sin ella el dispatch no puede respetar
+        # el silenciado del chat; y editForumTopic + la lista de emojis usables (#656, DGX-2154).
+        # DGX-2154 10-12: v1.3.252 -> v1.3.253 (Release Production run 48464472801, deploy/prod@9dbdc95e, GREEN):
+        # editForumTopic por RPC crudo — la mtcute 0.29.7 instalada lanzaba tras APLICAR la edición del icono
+        # (falso 500) y clearIcon nunca llegaba a Telegram; ahora el borrado es explícito iconEmojiId=0 y el
+        # 200 de PATCH y /closed conserva serviceMessageId (contrato chats-topics.v1) (#659).
+        # Digest comprobado en Harbor (crane digest) = el verificado por SRE en el run.
+        # SKIRM-860 10-12: v1.3.253 -> v1.3.254 (Release Production run 48541861365, deploy/prod@c69105d, GREEN):
+        # sendFile pasa fileName/fileMime al InputMedia.document — los documentos salían como "unnamed" +
+        # text/plain; ahora llevan el name/mimeType del adjunto (o el último segmento de la URL y el
+        # Content-Type servido). Voice/sticker/álbum intactos (#661). Digest comprobado en Harbor (crane digest).
+        # DGX-2187 11-12: v1.3.258 -> v1.3.259 (Release Production run 48882506654, GREEN):
+        # el snapshot de reacción puede enviarse a un destino propio (DASHBOARD_REACTION_URL, #672).
         - name: telegram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.61@sha256:13adaefd9c4d90bd7025879b3476faa7f7e3df2bbc864c6228423c390e2ff35e
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.259@sha256:259b1d32a58bd215508c0c22ff4db5d74537dc71fbdf0680d621a239e53a4bdb
 ---
 # telegram-connector-professional was pinned ONLY by the `images:` block
 # (generated/connectors.yaml ships it `:latest`); explicit pin, same digest
@@ -91,14 +269,39 @@ spec:
   template:
     spec:
       containers:
+        # DGX-1921 27-11: v1.3.149 -> v1.3.207 (run 46076242990): el telegram-sync
+        # professional llama a GET /chats/:id/bot-commands cada ciclo; con el conector
+        # viejo sería un 404 permanente y cero comandos en los chats professional.
+        # DGX-2035 01-12: avanza a v1.3.50 con la casa personal (mismo run y digest; es la cuenta donde
+        # se midieron los 502: LyG y los D de la consola son professional).
+        # DGX-2081 06-12: avanza a v1.3.240 con la casa personal (mismo run 47624491999 y digest):
+        # rutas de encuestas de Telegram (#620), necesario para el recuento y el voto en messages+.
+        # DGX-2081 06-12: v1.3.240 -> v1.3.242 (Release Production run 47675900956, deploy/prod@4b9613f, GREEN):
+        # sendPoll calienta la caché del peer (PEER_ID_INVALID al crear encuestas) y los catch de /poll loguean el error real (#628).
+        # DGX-2123 09-12: avanza a v1.3.248 con la casa personal (mismo run 47962606509 y digest):
+        # getForumTopics expone el icono del tópico (iconEmoji) (#644).
+        # DGX-2150 / DGX-2154 10-12: avanza a v1.3.252 con la casa personal (mismo run 48442206339 y
+        # digest): GET /api/v1/chats/:id/muted (#655) — el dispatch también pregunta a esta cuenta al
+        # decidir el aviso — y editForumTopic + emojis usables (#656).
+        # DGX-2154 10-12: avanza a v1.3.253 con la casa personal (mismo run 48464472801 y digest):
+        # editForumTopic por RPC crudo y clearIcon explícito iconEmojiId=0 (#659).
+        # SKIRM-860 10-12: avanza a v1.3.254 con la casa personal (mismo run 48541861365 y digest):
+        # fileName/fileMime del documento de Telegram (#661).
+        # DGX-2187 11-12: avanza a v1.3.259 con la casa personal (mismo run 48882506654 y digest):
+        # DASHBOARD_REACTION_URL en el snapshot de reacción (#672).
         - name: telegram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.61@sha256:13adaefd9c4d90bd7025879b3476faa7f7e3df2bbc864c6228423c390e2ff35e
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.259@sha256:259b1d32a58bd215508c0c22ff4db5d74537dc71fbdf0680d621a239e53a4bdb
 ---
-# SC-1197 encendido — the pairing pools run v1.3.57 (run 36135670213,
+# SC-1197 encendido — the pairing pools ran v1.3.57 (run 36135670213,
 # deploy/prod@115c066, the tip carrying #70..#85: the pairing entrypoints
 # connectors/whatsapp-web/src/pairing/main.ts and
-# connectors/telegram/src/pairing/main.ts, plus the social-api routes). The
-# house connectors stay on the pins above.
+# connectors/telegram/src/pairing/main.ts, plus the social-api routes).
+# SC-1394 02-10: whatsapp-pairing deliberately leaves that v1.3.57 hold — the
+# bug (infinite reconnect loop after ~40 sockets/h without start) lives in the
+# pairing pool: pairing/main.ts imports BaileysClient from ../baileys-client,
+# so the fix (merge 95ae878) ships in this same image and only reaches the
+# pod once the pin moves. Release Production run 36959150256 built v1.3.91
+# from deploy/prod@f43b1c6 (carries 95ae878). telegram-pairing stays on v1.3.57.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -109,7 +312,7 @@ spec:
     spec:
       containers:
         - name: whatsapp-pairing
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.57@sha256:4ee6153e431b264c56241b34912f44ee3e2a90c2cc06b60a3b056131bd264893
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.91@sha256:b6fe5bd409028b409d479d1dd25cf964d2c4a850ce16398980b64e9904175e29
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -133,7 +336,7 @@ spec:
     spec:
       containers:
         - name: mcp-server
-          image: harbor.e-dani.com/homelab/whatsappmcp-mcp-server:socialmedia-v3-f0f219bd@sha256:b79c11f3b6e2508abd6b4da1212c5fe2f103c8a785f068f1d0ff40d9a2c00b1c
+          image: harbor.e-dani.com/homelab/whatsappmcp-mcp-server:v1.3.230@sha256:eacdbf54e216f7efeaa4f1e906651538f3cf9dd1250bab32f64cba63298d8cad # DGX-2028 #573: el hilo DM se nombra por el par también en el eco del móvil (peerUsername)
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -145,7 +348,11 @@ spec:
     spec:
       containers:
         - name: telegram-sync
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync:socialmedia-v2-c88dce16@sha256:ff202003ff611ab57339d7233f1a41069a7c4ef805cdf1fda895240e11e0fa74
+          # DGX-1966 29-11 (run 46310236381, deploy/prod@381ed41): modo servicio — con STT_TURBO_URL
+          # el audio se transcribe en stt-turbo (whisper large-v3-turbo, GPU) en vez del `small` local.
+          # DGX-2080 06-12: v1.3.230 -> v1.3.241 (run 47647681013, deploy/prod@54ab844 = #619). El pinner
+          # efectivo es el bloque `images:` de kustomization.yaml; esta línea solo se mantiene igual.
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync:v1.3.241@sha256:8b2612d9416d5a3ffd6adaefa5e67550c3c8725869a961643736ec6e9632b67a
 ---
 apiVersion: apps/v1
 kind: Deployment

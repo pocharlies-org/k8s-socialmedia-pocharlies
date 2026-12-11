@@ -1,0 +1,30 @@
+# SKIRM-815: on 05-12 every Baileys 7.0.x connector fell back to a WA version that
+# WhatsApp rejects (Connection Failure 405) and the shop's notice channel was down
+# 19 h with no signal. Each WhatsApp connector pushes
+# whatsapp_connection_failure_seconds{account} to VictoriaMetrics (job
+# whatsapp_connector) on every Connection Failure and 0 once it connects again
+# (contract metric.whatsapp-connector.connection-failure.v1, wa-version-guard.ts).
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMRule
+metadata:
+  name: whatsapp-connector
+  namespace: whatsapp-mcp
+spec:
+  groups:
+    - name: whatsapp-connector
+      rules:
+        - alert: WhatsAppConnectionFailure
+          expr: >-
+            max by (account) (last_over_time(whatsapp_connection_failure_seconds{job="whatsapp_connector"}[5m])) > 600
+          labels:
+            severity: critical
+            namespace: whatsapp-mcp
+          annotations:
+            summary: "WhatsApp ({{ $labels.account }}) lleva {{ $value | humanizeDuration }} sin conectar: Connection Failure"
+            description: >-
+              The WhatsApp connector of account {{ $labels.account }} (ns
+              whatsapp-mcp) has been rejected by WhatsApp with Connection Failure
+              for over 10 minutes: nothing is sent or received on that number.
+              On 05-12 the cause was a WA version WhatsApp no longer accepts. Check
+              the connector log for "fetchLatestBaileysVersion failed" and the
+              "Baileys WA version=... source=" line it connects with.

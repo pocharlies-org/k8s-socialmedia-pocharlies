@@ -1,0 +1,193 @@
+# INFRA-364 fase 0 — transcripción de las notas de voz de WhatsApp (ADR 0002).
+#
+# Las filas AUDIO/PTT de `messages` (plataforma whatsapp) entran con `content`
+# vacío: los bytes se suben a MinIO pero nadie los transcribía, así que ninguna
+# búsqueda los veía. Telegram sí lo hace (connectors/telegram-sync, faster-whisper
+# en el propio pod). Aquí se reutiliza el CONTRATO de metadata de Telegram
+# (needs_transcription / transcription_status pending→processing→done/failed /
+# transcription_attempts) pero el STT es LiteLLM con el alias `stt` (API OpenAI
+# /v1/audio/transcriptions): el worker es un cliente HTTP fino, no monta modelo
+# ni GPU propios.
+#
+# El worker y el CronJob de backfill corren en `topology: lan, amd64` (sauvage/ks5/ubuntu), como
+# todo el namespace: NADA se programa en los Sparks (gx10-ec3d / nvidia-dgx).
+# El motor STT lo decide LiteLLM y vive en el plano llm; llamarlo por HTTP no añade
+# carga de programación a los Sparks y su cola es de un solo worker (el worker va
+# de uno en uno, prefetch 1; el VOICE_CONCURRENCY=2 del backfill es un tope de cortesía).
+#
+# Imagen: la misma que mcp-server (whatsappmcp-mcp-server, fuente
+# + tsx). El pin de digest del overlay (`patch-image.yaml` / `images:` del
+# prod kustomization) reescribe el nombre de imagen para TODOS los consumidores,
+# así que estos workloads viajan con el mismo digest que el mcp-server.
+---
+# (a) RUTA VIVA (DGX-1640): worker residente que consume `eventos.whatsapp.voice.pending`
+# del bus de Synapse (RabbitMQ, ns databases) y transcribe la fila que el conector marcó
+# `pending` al insertar. Reemplaza al CronJob de cada 5 min: el disparo pasa de un reloj a
+# un evento (regla: eventos, nunca sondeo). La cola es durable, así que un audio entrado
+# con el worker caído no se pierde: queda encolado hasta que reconecta. El worker reusa la
+# misma maquinaria del cron (voice-transcribe-lib: claim, STT, escritura), solo cambia
+# el disparo. NO toca el histórico: eso sigue por el Job de backfill (abajo).
+#
+# RABBITMQ_URL (amqp://…@shared-rabbitmq.databases.svc.cluster.local:5672/%2Fsynapse) llega
+# por envFrom `whatsapp-mcp-secrets` (item 1Password `whatsapp-mcp`, clave nueva que pone
+# security al aprovisionar el usuario `whatsapp_voice_worker` en el vhost /synapse).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: whatsapp-voice-transcribe
+  namespace: whatsapp-mcp
+  labels: { app: whatsapp-voice-transcribe }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: whatsapp-voice-transcribe } }
+  template:
+    metadata: { labels: { app: whatsapp-voice-transcribe } }
+    spec:
+      enableServiceLinks: false
+      nodeSelector: { topology: lan, kubernetes.io/arch: amd64 }
+      containers:
+        - name: voice-transcribe
+          image: harbor.e-dani.com/homelab/whatsappmcp-mcp-server:latest
+          command:
+            - sh
+            - -c
+            - |
+              cd mcp-server
+              node --import tsx src/jobs/voice-transcribe-worker.ts
+          env:
+            - { name: DATABASE_URL, value: "postgresql://$(DB_USER):$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp" }
+            # OVH S3: bucket nuevo (skirmshop-drive, prefijo socialmedia) +
+            # legacy (socialmedia-media). Idéntico al
+            # bloque del mcp-server; las refs `s3://…` y crudas se resuelven
+            # con parseStorageRef en minio-client.ts.
+            - { name: S3_ENDPOINT, value: "https://s3.sbg.io.cloud.ovh.net" }
+            - { name: S3_BUCKET, value: "skirmshop-drive" }
+            - { name: S3_REGION, value: "sbg" }
+            - { name: S3_PREFIX, value: "socialmedia" }
+            - { name: AWS_ACCESS_KEY_ID, valueFrom: { secretKeyRef: { name: socialmedia-s3-ovh, key: AWS_ACCESS_KEY_ID } } }
+            - { name: AWS_SECRET_ACCESS_KEY, valueFrom: { secretKeyRef: { name: socialmedia-s3-ovh, key: AWS_SECRET_ACCESS_KEY } } }
+            - { name: LEGACY_MINIO_ENDPOINT, value: "https://s3.sbg.io.cloud.ovh.net" }
+            - { name: LEGACY_MINIO_ACCESS_KEY, value: "$(AWS_ACCESS_KEY_ID)" }
+            - { name: LEGACY_MINIO_SECRET_KEY, value: "$(AWS_SECRET_ACCESS_KEY)" }
+            - { name: LEGACY_MINIO_USE_SSL, value: "true" }
+            - { name: LEGACY_MINIO_BUCKET, value: "socialmedia-media" }
+            # STT (29-11, Dani): Whisper — con notas de voz reales de WhatsApp Parakeet escribe
+            # inglés sobre español coloquial rápido. DGX-2023: por LiteLLM, alias de papel `stt`
+            # (hoy Whisper) y la key `whatsapp-voice` (DGX-2045); el motor lo decide LiteLLM.
+            - { name: VOICE_STT_URL, value: "http://litellm.litellm.svc.cluster.local:4000" }
+            - { name: VOICE_STT_MODEL, value: "stt" }
+            - { name: VOICE_LITELLM_KEY, valueFrom: { secretKeyRef: { name: voice-transcribe-litellm, key: VOICE_LITELLM_KEY } } }
+            - { name: VOICE_LANGUAGE, value: "es" }
+            - { name: VOICE_MAX_ATTEMPTS, value: "3" }
+            - { name: VOICE_MEDIA_GRACE_HOURS, value: "6" }
+            - { name: VOICE_STT_TIMEOUT_MS, value: "120000" }
+            # Cola de reintento (TTL → DLX de vuelta a la cola principal): libera el slot
+            # en vez de reencolar en caliente. El presupuesto de intentos vive en la fila.
+            - { name: VOICE_RETRY_DELAY_MS, value: "30000" }
+          envFrom: [{ secretRef: { name: whatsapp-mcp-secrets } }]
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits:   { memory: 512Mi }
+---
+# (b) BACKFILL del histórico (~4.577 filas AUDIO/PTT con content vacío; ~3.584
+# con bytes en MinIO = recuperables, el resto perdió el media en su día).
+# SUSPENDIDO a propósito: es un Job manual, no una pasada programada.
+#   1ª pasada (seca, DRY_RUN=true ya es el default del manifiesto):
+#     kubectl -n whatsapp-mcp create job voice-backfill-dry --from=cronjob/whatsapp-voice-backfill
+#   2ª pasada (ejecuta): clonar el yaml del cron, DRY_RUN="false", y aplicar; o
+#     kubectl create job ... --from=... y luego parchear el env del Job.
+# Idempotente y resumible: marca solo filas nunca transcritas y la pasada
+# consume la cola pending; se puede interrumpir y relanzar (véase el header de
+# mcp-server/src/jobs/voice-backfill.ts).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: whatsapp-voice-backfill
+  namespace: whatsapp-mcp
+spec:
+  schedule: "17 4 * * 1"
+  timeZone: Europe/Madrid
+  suspend: true
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      # El histórico completo son ~3.6k clips; a ~2 paralelos y varios s por
+      # clip, caben en tandas. activeDeadlineSeconds deja la cola pending para
+      # la siguiente ejecución (eso es lo resumible).
+      activeDeadlineSeconds: 3500
+      ttlSecondsAfterFinished: 86400
+      template:
+        spec:
+          restartPolicy: Never
+          enableServiceLinks: false
+          nodeSelector: { topology: lan, kubernetes.io/arch: amd64 }
+          containers:
+            - name: voice-backfill
+              image: harbor.e-dani.com/homelab/whatsappmcp-mcp-server:latest
+              command:
+                - sh
+                - -c
+                - |
+                  cd mcp-server
+                  node --import tsx src/jobs/voice-backfill.ts
+              env:
+                - { name: DATABASE_URL, value: "postgresql://$(DB_USER):$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp" }
+                - { name: S3_ENDPOINT, value: "https://s3.sbg.io.cloud.ovh.net" }
+                - { name: S3_BUCKET, value: "skirmshop-drive" }
+                - { name: S3_REGION, value: "sbg" }
+                - { name: S3_PREFIX, value: "socialmedia" }
+                - { name: AWS_ACCESS_KEY_ID, valueFrom: { secretKeyRef: { name: socialmedia-s3-ovh, key: AWS_ACCESS_KEY_ID } } }
+                - { name: AWS_SECRET_ACCESS_KEY, valueFrom: { secretKeyRef: { name: socialmedia-s3-ovh, key: AWS_SECRET_ACCESS_KEY } } }
+                - { name: LEGACY_MINIO_ENDPOINT, value: "https://s3.sbg.io.cloud.ovh.net" }
+                - { name: LEGACY_MINIO_ACCESS_KEY, value: "$(AWS_ACCESS_KEY_ID)" }
+                - { name: LEGACY_MINIO_SECRET_KEY, value: "$(AWS_SECRET_ACCESS_KEY)" }
+                - { name: LEGACY_MINIO_USE_SSL, value: "true" }
+                - { name: LEGACY_MINIO_BUCKET, value: "socialmedia-media" }
+                - { name: VOICE_STT_URL, value: "http://litellm.litellm.svc.cluster.local:4000" }
+                - { name: VOICE_STT_MODEL, value: "stt" }
+                - { name: VOICE_LITELLM_KEY, valueFrom: { secretKeyRef: { name: voice-transcribe-litellm, key: VOICE_LITELLM_KEY } } }
+                - { name: VOICE_LANGUAGE, value: "es" }
+                - { name: VOICE_BATCH, value: "20" }
+                - { name: VOICE_CONCURRENCY, value: "2" }
+                - { name: VOICE_MAX_RUNTIME_MS, value: "3300000" }
+                - { name: VOICE_MAX_ATTEMPTS, value: "3" }
+                # Seguridad: el manifiesto queda en seco por defecto.
+                - { name: DRY_RUN, value: "true" }
+              envFrom: [{ secretRef: { name: whatsapp-mcp-secrets } }]
+              resources:
+                requests: { cpu: 50m, memory: 128Mi }
+                limits:   { memory: 512Mi }
+---
+# DGX-2023: las keys de LiteLLM de la transcripción de notas de voz (alias `whatsapp-voice` y
+# `telegram-sync`, allowlist `stt`/`stt-vivo`; las creó security en DGX-2045).
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: voice-transcribe-litellm
+  namespace: whatsapp-mcp
+spec:
+  refreshInterval: 24h
+  refreshPolicy: OnChange
+  secretStoreRef: { name: onepassword-connect, kind: ClusterSecretStore }
+  target: { name: voice-transcribe-litellm, creationPolicy: Owner }
+  data:
+    - secretKey: VOICE_LITELLM_KEY
+      remoteRef: { key: voice-transcribe-litellm, property: credential }
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: telegram-sync-litellm
+  namespace: whatsapp-mcp
+spec:
+  refreshInterval: 24h
+  refreshPolicy: OnChange
+  secretStoreRef: { name: onepassword-connect, kind: ClusterSecretStore }
+  target: { name: telegram-sync-litellm, creationPolicy: Owner }
+  data:
+    - secretKey: STT_LITELLM_KEY
+      remoteRef: { key: telegram-sync-litellm, property: credential }
