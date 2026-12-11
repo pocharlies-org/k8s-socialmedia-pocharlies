@@ -52,6 +52,11 @@ import {
 
 const AVATAR_DEADLINE_MS = 20_000;
 
+// Which Telegram account this connector instance serves (main.ts stamps the
+// same value onto the NATS events). Non-personal rows live namespaced in the
+// shared tables, so the reaction snapshot must carry the namespace too (DGX-2187).
+const CONNECTOR_ACCOUNT = process.env.CONNECTOR_ACCOUNT || 'personal';
+
 function mediaDeadlineMs(): number {
   const seconds = Number(process.env.TELEGRAM_MEDIA_DOWNLOAD_TIMEOUT_SECONDS ?? 120);
   return (Number.isFinite(seconds) && seconds >= 1 && seconds <= 600 ? seconds : 120) * 1000;
@@ -296,6 +301,42 @@ export interface TelegramClientConfig {
   credentialSessionKey?: string | null;
 }
 
+/** The mtcute `edit_message` update that carries a reaction snapshot (minimal shape). */
+export interface ReactionSnapshotMessage {
+  chat?: { id?: number | string };
+  id?: number;
+  reactions?: { reactions?: Array<{ emoji?: unknown; count?: number; order?: unknown }> };
+}
+
+/**
+ * Payload of POST /_connector/reaction-snapshot (DGX-2187). `wa_message_id`
+ * carries the account namespace — the same rule as `account_key` in
+ * connectors/telegram-sync/sync/db.py, which stores a non-personal row as
+ * `<account>:tg_<chat>_<msg>` — because the console finds the row by
+ * (conversation external_id, wa_message_id) (dgx-messages#197). Personal
+ * stays bare, byte-identical to before. `conversation_id` stays in its
+ * external form (`tg_<chat>`): that is the `conversations.external_id` the
+ * console resolves, shared by both accounts.
+ */
+export function reactionSnapshotPayload(
+  msg: ReactionSnapshotMessage,
+  account: string
+): {
+  conversation_id: string;
+  wa_message_id: string;
+  snapshot: Record<string, { count: number; mine: boolean }>;
+} {
+  const rawWaMessageId = `tg_${msg.chat?.id}_${msg.id}`;
+  const waMessageId =
+    account === 'personal' ? rawWaMessageId : `${account}:${rawWaMessageId}`;
+  const snapshot: Record<string, { count: number; mine: boolean }> = {};
+  for (const rc of msg.reactions?.reactions ?? []) {
+    const emoji = typeof rc.emoji === 'string' ? rc.emoji : String(rc.emoji);
+    snapshot[emoji] = { count: rc.count ?? 0, mine: rc.order != null };
+  }
+  return { conversation_id: `tg_${msg.chat?.id}`, wa_message_id: waMessageId, snapshot };
+}
+
 /**
  * Coerce a chatId received as string (HTTP path param) to the right type for mtcute.
  * mtcute resolves strings as usernames, so numeric IDs must be passed as `number`.
@@ -473,18 +514,10 @@ export class TelegramClientWrapper extends EventEmitter {
       const msg: any = upd.data;
       if (!msg || !msg.reactions) return;
       try {
-        const chatId = `tg_${msg.chat?.id}`;
-        const waMessageId = `tg_${msg.chat?.id}_${msg.id}`;
-        const snapshot: Record<string, { count: number; mine: boolean }> = {};
-        for (const rc of msg.reactions.reactions as any[]) {
-          const emoji = typeof rc.emoji === 'string' ? rc.emoji : String(rc.emoji);
-          snapshot[emoji] = { count: rc.count, mine: rc.order != null };
-        }
-        await dashboardNotify('/_connector/reaction-snapshot', {
-          conversation_id: chatId,
-          wa_message_id: waMessageId,
-          snapshot,
-        });
+        await dashboardNotify(
+          '/_connector/reaction-snapshot',
+          reactionSnapshotPayload(msg, CONNECTOR_ACCOUNT)
+        );
       } catch (e) {
         this.logger.warn(`reaction snapshot forward failed: ${(e as Error).message}`);
       }
