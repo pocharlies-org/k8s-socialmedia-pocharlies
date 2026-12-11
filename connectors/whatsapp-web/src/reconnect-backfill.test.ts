@@ -10,7 +10,8 @@
  *     publishEvent=false, and only while the history window is armed.
  *  D. a cut longer than the old 6h window pages forward until "now"
  *     (INFRA-1665 defect 2/3).
- *  E. connected but silent forces a reconnect (INFRA-1665 defect 4).
+ *  E. connected but silent sends a probe; only an unanswered probe forces a
+ *     reconnect (INFRA-1665 defect 4, INFRA-1740).
  *  F. downtime gate (DGX-2122): only a real cut asks for catch-up; the
  *     watchdog's silent-session reconnect still gets its catch-up.
  *
@@ -194,41 +195,101 @@ test('a cut longer than the old 6h window pages forward until the chat is caught
 });
 
 // ---------------------------------------------------------------------------
-// E. Connected but silent forces a reconnect (defect 4)
+// E. Connected but silent: probe first, reconnect only if unanswered
+//    (INFRA-1665 defect 4, INFRA-1740)
 // ---------------------------------------------------------------------------
 
-test('connected but silent: no live message for the stale window forces a reconnect, bounded; 0 disables it', async () => {
+const probeAnchor: Rows = [
+  {
+    conversation_id: 'professional:34600000001@s.whatsapp.net',
+    wa_message_id: 'professional:NEWEST',
+    remote_jid: '34600000001@s.whatsapp.net',
+    from_me: false,
+    participant_jid: null,
+    message_timestamp_ms: '1796990000000',
+  },
+];
+
+function silentClient(fetchCalls: FetchCall[], phoneAnswers: boolean) {
+  const { client } = makeClientWithSock(fetchCalls);
+  const reconnects: string[] = [];
+  priv(client).reconnectNow = async (reason: string) => {
+    reconnects.push(reason);
+  };
+  if (phoneAnswers) {
+    // The phone's messaging-history.set lands through the stream: settle the waiter.
+    priv(client).sock.fetchMessageHistory = async (count: number, key: any, ts: number) => {
+      fetchCalls.push({ count, key, oldestTimestamp: ts });
+      setImmediate(() => priv(client).settleHistoryBatch(new Map([['chat', 1]])));
+    };
+  }
+  return { client, reconnects };
+}
+
+test('connected but silent: an answered probe keeps the session, an unanswered one reconnects; one check per window; 0 disables it', async () => {
   const restoreEnv = useBackfillEnv({
     CONNECTOR_ACCOUNT: 'professional',
     WA_RECONNECT_STALE_MESSAGES_MINUTES: '120',
+    WA_RECONNECT_BACKFILL_BATCH_TIMEOUT_MS: '5',
   });
   resetDurableStoreStateForTests();
-  const fetchCalls: FetchCall[] = [];
-  const { restore } = stubPool();
+  const { restore } = stubPool(sql => (isAnchorSelect(sql) ? probeAnchor : []));
   try {
-    const { client } = makeClientWithSock(fetchCalls);
-    const reconnects: string[] = [];
-    priv(client).reconnectNow = async (reason: string) => {
-      reconnects.push(reason);
-    };
+    // Live traffic: the socket is delivering, nothing is asked.
+    const quiet: FetchCall[] = [];
+    const live = silentClient(quiet, true);
+    priv(live.client).lastLiveMessageAt = Date.now() - 60_000;
+    await priv(live.client).runWatchdog();
+    assert.deepEqual(live.reconnects, [], 'a socket with live traffic is left alone');
+    assert.equal(quiet.length, 0, 'no probe while live traffic flows');
 
-    // Live traffic: the socket is delivering, leave it alone.
-    priv(client).lastLiveMessageAt = Date.now() - 60_000;
-    await priv(client).runWatchdog();
-    assert.deepEqual(reconnects, [], 'a socket with live traffic is left alone');
+    // A quiet account, 3h without a live upsert, phone answers the probe.
+    const answered: FetchCall[] = [];
+    const kept = silentClient(answered, true);
+    priv(kept.client).lastLiveMessageAt = Date.now() - 3 * 60 * 60 * 1000;
+    await priv(kept.client).runWatchdog();
+    assert.equal(answered.length, 1, 'silence sends exactly one probe');
+    assert.equal(answered[0].count, 1, 'the probe asks for a single message');
+    assert.equal(answered[0].key.id, 'NEWEST', 'anchored on the most active chat');
+    assert.deepEqual(kept.reconnects, [], 'an answered probe keeps the session');
+    assert.equal(priv(kept.client).forceBackfillOnNextOpen, false, 'and asks for no catch-up');
 
-    // CONNECTED for 3h without a single live upsert (the 01-12 incident).
-    priv(client).lastLiveMessageAt = Date.now() - 3 * 60 * 60 * 1000;
-    await priv(client).runWatchdog();
-    assert.equal(reconnects.length, 1, 'a silent connected session is forced to reconnect');
-    assert.match(reconnects[0], /no live messages/);
+    // The 01-12 incident: CONNECTED, silent, the probe never comes back.
+    const lost: FetchCall[] = [];
+    const dead = silentClient(lost, false);
+    priv(dead.client).lastLiveMessageAt = Date.now() - 3 * 60 * 60 * 1000;
+    await priv(dead.client).runWatchdog();
+    assert.equal(dead.reconnects.length, 1, 'an unanswered probe forces a reconnect');
+    assert.match(dead.reconnects[0], /no live messages/);
+    assert.equal(priv(dead.client).forceBackfillOnNextOpen, true, 'with its catch-up');
 
-    // Bounded: a second tick inside the same stale window does not loop.
-    await priv(client).runWatchdog();
-    assert.equal(reconnects.length, 1, 'at most one forced reconnect per stale window');
+    // Bounded: a second tick inside the same stale window neither probes nor loops.
+    await priv(dead.client).runWatchdog();
+    await priv(kept.client).runWatchdog();
+    assert.equal(dead.reconnects.length, 1, 'at most one forced reconnect per stale window');
+    assert.equal(answered.length, 1, 'at most one probe per stale window');
   } finally {
     restore();
     restoreEnv();
+  }
+
+  // A probe that throws (socket gone) is a failed probe, not a crash.
+  const restoreThrow = useBackfillEnv({
+    CONNECTOR_ACCOUNT: 'professional',
+    WA_RECONNECT_STALE_MESSAGES_MINUTES: '120',
+  });
+  const { restore: restorePool } = stubPool(sql => (isAnchorSelect(sql) ? probeAnchor : []));
+  try {
+    const failing = silentClient([], false);
+    priv(failing.client).sock.fetchMessageHistory = async () => {
+      throw new Error('Connection Closed');
+    };
+    priv(failing.client).lastLiveMessageAt = Date.now() - 3 * 60 * 60 * 1000;
+    await priv(failing.client).runWatchdog();
+    assert.equal(failing.reconnects.length, 1, 'a probe error forces the reconnect');
+  } finally {
+    restorePool();
+    restoreThrow();
   }
 
   const restoreOff = useBackfillEnv({
@@ -236,14 +297,12 @@ test('connected but silent: no live message for the stale window forces a reconn
     WA_RECONNECT_STALE_MESSAGES_MINUTES: '0',
   });
   try {
-    const { client } = makeClientWithSock([]);
-    const reconnects: string[] = [];
-    priv(client).reconnectNow = async (reason: string) => {
-      reconnects.push(reason);
-    };
+    const off: FetchCall[] = [];
+    const { client, reconnects } = silentClient(off, true);
     priv(client).lastLiveMessageAt = Date.now() - 10 * 60 * 60 * 1000;
     await priv(client).runWatchdog();
     assert.deepEqual(reconnects, [], '0 disables the silent-session detection');
+    assert.equal(off.length, 0, '0 sends no probe either');
   } finally {
     restoreOff();
   }
@@ -435,9 +494,10 @@ test('DGX-2122: the silent-session watchdog keeps its catch-up despite the secon
     priv(h.client).lastLiveMessageAt = Date.now() - 3 * 60 * 60 * 1000;
     await priv(h.client).runWatchdog();
     await fireOpenAwaitBackfill(h.client, h.handlers);
-    assert.equal(
-      h.fetchCalls.length,
-      1,
+    // INFRA-1740: first the unanswered one-message probe, then the catch-up.
+    assert.deepEqual(
+      h.fetchCalls.map(c => c.count),
+      [1, 50],
       'the watchdog declares the hole; the gate does not eat it'
     );
   } finally {

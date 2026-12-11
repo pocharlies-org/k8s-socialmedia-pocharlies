@@ -135,7 +135,9 @@ Tres piezas, todas por GitOps (rama `feat/infra-112-p6-integration` → PR → `
   defaults seguros: `WA_RECONNECT_BACKFILL_MAX_MESSAGES` (prod: `2000`; 0/negativo = OFF),
   `WA_RECONNECT_BACKFILL_MAX_MINUTES` (prod: `15`; 0/negativo = sin tope de tiempo) y, para la sesión
   muda, `WA_RECONNECT_STALE_MESSAGES_MINUTES` (prod: `120`; conectado sin ningún `messages.upsert` en
-  directo durante ese tiempo → reconexión forzada, que relanza el catch-up; 0/negativo = OFF).
+  directo durante ese tiempo → sonda: pide 1 mensaje de historial del chat más activo (INFRA-1740); si el
+  móvil contesta, la sesión entrega y no se toca; sin respuesta en `WA_RECONNECT_BACKFILL_BATCH_TIMEOUT_MS`
+  → reconexión forzada, que relanza el catch-up; 0/negativo = OFF).
   **Gate de downtime (DGX-2122)**: `WA_RECONNECT_BACKFILL_MIN_DOWNTIME_MINUTES` (prod: `15`; techo
   defensivo 120; 0/negativo = sin gate) — un `open` solo pide catch-up si el socket llevaba caído
   ese tiempo: WhatsApp reentrega los microcortes de segundos al reenganchar, y pedir 2000 mensajes
