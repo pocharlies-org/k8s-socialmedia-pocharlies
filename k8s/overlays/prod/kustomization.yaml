@@ -339,9 +339,10 @@ images:
   # (año de fileName/mimeType); la ruta WhatsApp y el resto intactas. Mueve con ella a
   # los demás consumidores del mismo nombre (mcp-sse, social-api, brain-windows, voice-*,
   # migrate), el patrón de la casa para esta imagen. Digest comprobado en Harbor (crane digest).
+  # DGX-2172: run 48668156675, pin de mcp-server a v1.3.255 (el workflow no escribe los pines). Digest en Harbor (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.254
-    digest: sha256:a553a3ff20a104bd88646349c0ecbf342c13492ba355c663c871b64650d86c16
+    newTag: v1.3.255
+    digest: sha256:a87a0895907a189a3e898e17948bc7e10d72a5c314c1f82ece52b72d83323e66
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).
