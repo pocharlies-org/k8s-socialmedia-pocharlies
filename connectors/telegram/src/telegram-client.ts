@@ -28,7 +28,7 @@ import {
 import { EventEmitter } from 'events';
 import { randomBytes } from 'crypto';
 import pino from 'pino';
-import { notifyDashboard as dashboardNotify } from './dashboard-notifier';
+import { notifyDashboard as dashboardNotify, notifyReactionSnapshot } from './dashboard-notifier';
 import { isSessionInvalidatedError } from './credential-session';
 import {
   ADMIN_RIGHT_NAMES,
@@ -327,8 +327,7 @@ export function reactionSnapshotPayload(
   snapshot: Record<string, { count: number; mine: boolean }>;
 } {
   const rawWaMessageId = `tg_${msg.chat?.id}_${msg.id}`;
-  const waMessageId =
-    account === 'personal' ? rawWaMessageId : `${account}:${rawWaMessageId}`;
+  const waMessageId = account === 'personal' ? rawWaMessageId : `${account}:${rawWaMessageId}`;
   const snapshot: Record<string, { count: number; mine: boolean }> = {};
   for (const rc of msg.reactions?.reactions ?? []) {
     const emoji = typeof rc.emoji === 'string' ? rc.emoji : String(rc.emoji);
@@ -514,10 +513,7 @@ export class TelegramClientWrapper extends EventEmitter {
       const msg: any = upd.data;
       if (!msg || !msg.reactions) return;
       try {
-        await dashboardNotify(
-          '/_connector/reaction-snapshot',
-          reactionSnapshotPayload(msg, CONNECTOR_ACCOUNT)
-        );
+        await notifyReactionSnapshot(reactionSnapshotPayload(msg, CONNECTOR_ACCOUNT));
       } catch (e) {
         this.logger.warn(`reaction snapshot forward failed: ${(e as Error).message}`);
       }

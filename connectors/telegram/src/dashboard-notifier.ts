@@ -7,14 +7,12 @@ import { postDashboardEvent } from '@mcp-socialmedia/shared';
 
 const SECRET = process.env.CONNECTOR_SHARED_SECRET ?? '';
 
-export function dashboardUrl(): string | undefined {
-  const value = process.env.DASHBOARD_URL?.trim();
-  if (!value) return undefined;
+function validatedBaseUrl(rawValue: string, envName: string): string {
   let url: URL;
   try {
-    url = new URL(value);
+    url = new URL(rawValue);
   } catch {
-    throw new Error('DASHBOARD_URL must be an absolute HTTP(S) URL');
+    throw new Error(`${envName} must be an absolute HTTP(S) URL`);
   }
   if (
     !['http:', 'https:'].includes(url.protocol) ||
@@ -23,9 +21,22 @@ export function dashboardUrl(): string | undefined {
     url.search ||
     url.hash
   ) {
-    throw new Error('DASHBOARD_URL must use HTTP(S) without credentials, query or fragment');
+    throw new Error(`${envName} must use HTTP(S) without credentials, query or fragment`);
   }
   return url.toString().replace(/\/$/, '');
+}
+
+export function dashboardUrl(): string | undefined {
+  const value = process.env.DASHBOARD_URL?.trim();
+  return value ? validatedBaseUrl(value, 'DASHBOARD_URL') : undefined;
+}
+
+// DGX-2187: the reaction snapshot may go to its own listener (dgx-messages'
+// private port 8001, dgx-messages#201). Unset = the general DASHBOARD_URL,
+// byte-identical to before; no other callback reads this variable.
+export function reactionSnapshotUrl(): string | undefined {
+  const value = process.env.DASHBOARD_REACTION_URL?.trim();
+  return value ? validatedBaseUrl(value, 'DASHBOARD_REACTION_URL') : undefined;
 }
 
 export async function notifyDashboard(
@@ -33,4 +44,13 @@ export async function notifyDashboard(
   payload: Record<string, unknown>
 ): Promise<void> {
   return postDashboardEvent(dashboardUrl(), SECRET, path, payload);
+}
+
+export async function notifyReactionSnapshot(payload: Record<string, unknown>): Promise<void> {
+  return postDashboardEvent(
+    reactionSnapshotUrl() ?? dashboardUrl(),
+    SECRET,
+    '/_connector/reaction-snapshot',
+    payload
+  );
 }
