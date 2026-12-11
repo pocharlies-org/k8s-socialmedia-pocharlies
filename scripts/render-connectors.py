@@ -106,6 +106,14 @@ SYNAPSE_EVENTOS_URL_ENV = _env(
 # whatsapp-mcp-secrets, sourced from 1Password Connect). DGX-291 repointed the
 # consumers: the dashboard serves no /api/messages anymore and is not a proxy.
 DASHBOARD_URL_ENV = _env("DASHBOARD_URL", "http://dgx-messages.messages.svc.cluster.local")
+# DGX-2187: the reaction-snapshot callback goes to dgx-messages' private listener
+# (service dgx-messages, port 8001 — dgx-messages#201), which serves ONLY
+# POST /api/messages/_connector/reaction-snapshot. Only the telegram connectors
+# read it; every other callback keeps DASHBOARD_URL. Needs connector >= v1.3.259
+# (the 258 image ignores the variable).
+DASHBOARD_REACTION_URL_ENV = _env(
+    "DASHBOARD_REACTION_URL", "http://dgx-messages.messages.svc.cluster.local:8001"
+)
 DB_ENV = _env(
     "DATABASE_URL",
     "postgresql://$(DB_USER):$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp",
@@ -358,7 +366,7 @@ def render_telegram(account):
 
     # DGX-1235 B2: DATABASE_URL for telegram_send_attempts (send-idempotency.ts);
     # a keyed send without it is refused (503), an unkeyed one never opens it.
-    c_env = [NATS_ENV, DASHBOARD_URL_ENV, DB_ENV]
+    c_env = [NATS_ENV, DASHBOARD_URL_ENV, DASHBOARD_REACTION_URL_ENV, DB_ENV]
     if d["connectorAccountEnv"]:
         c_env.append(_env("CONNECTOR_ACCOUNT", aid))
     if d["sessionSecretKey"]:
