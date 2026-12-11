@@ -152,8 +152,9 @@ spec:
         # de la casa: un conector por PR); leila y pairing no se tocan. Digest en Harbor (crane digest).
         # DGX-2106 07-12: v1.3.243 -> v1.3.245 (Release Production run 47872189368, deploy/prod@8be07f26): los audios replayed por el backfill de reconexion publican ahora su evento voice.pending (PR #638). Digest comprobado en el log del run.
         # DGX-2119: v1.3.245 a v1.3.246 (run 47946720540, merge 6d4a5cf)
+        # INFRA-1740 11-12: v1.3.247 -> v1.3.256 (Release Production run 48818123634, merge af27a04): la sesion muda se sondea (1 mensaje de historial) antes de forzar la reconexion. Digest por crane.
         - name: whatsapp-connector-professional
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.247@sha256:cdc57c9141a66cdcb87c99825ce6f7b4bf63ed4799d585a1056c7a489f933013
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.256@sha256:76d8980a6570f89831d3b82ae8235c2f74e372e6b09d82f183270d012cf74d1a
 ---
 # SC-4613 04-11: instagram-connector advances v1.3.106 -> instagram-33e39d5
 # (release-instagram run 41927395010, deploy/prod@33e39d5: #436 strips the Graph
