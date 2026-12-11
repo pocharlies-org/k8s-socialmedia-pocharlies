@@ -37,7 +37,9 @@ Tool inventory (49 tools across the 3 platforms): see [MCP.md](./MCP.md).
 On WhatsApp reconnect the Baileys connector catches up chat by chat: it starts from
 each chat's newest known message (freshest chats first) and keeps paging forward until
 a batch brings nothing newer, so no fixed lookback window leaves a hole. A connected
-socket that receives no live message for the stale window is forced to reconnect.
+socket that receives no live message for the stale window is probed with a one-message
+history request to its most active chat (INFRA-1740): an answer means the stream still
+delivers and nothing happens; no answer forces a reconnect with its catch-up.
 `WA_RECONNECT_BACKFILL_MAX_MESSAGES` (prod: 2000), `WA_RECONNECT_BACKFILL_MAX_MINUTES`
 (prod: 15) and `WA_RECONNECT_STALE_MESSAGES_MINUTES` (prod: 120) bound it; ingested
 rows carry the existing `source=baileys_history_sync` marker. The envs are declared in

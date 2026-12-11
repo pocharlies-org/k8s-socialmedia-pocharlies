@@ -1743,12 +1743,13 @@ export class BaileysClient extends EventEmitter {
     10
   );
   // INFRA-1665 defect 4: Baileys can keep a socket "open" while delivering
-  // nothing. A connected session with no live upsert for this long is forced to
-  // reconnect (whose open branch re-runs the catch-up). 0/negative = off.
+  // nothing. A connected session with no live upsert for this long is probed
+  // (INFRA-1740) and, only if the probe gets no answer, forced to reconnect
+  // (whose open branch re-runs the catch-up). 0/negative = off.
   private readonly staleMessagesMs =
     Math.max(0, parseInt(process.env.WA_RECONNECT_STALE_MESSAGES_MINUTES || '120', 10)) * 60_000;
   private lastLiveMessageAt = 0;
-  private lastStaleReconnectAt = 0;
+  private lastStaleCheckAt = 0;
   // F1.7 honest voice — OFF by default. Enabled (with S3_PUBLIC_ENDPOINT) only
   // on the professional deployment: awaits the voice-note upload before the
   // NATS emit so the event carries a presigned audio URL synapse can
@@ -2756,21 +2757,25 @@ export class BaileysClient extends EventEmitter {
 
     if (this.ready) {
       // INFRA-1665: "open" is not "receiving" — on 01-12 the socket stayed
-      // CONNECTED from 02:00 while nothing arrived. No live upsert for a whole
-      // stale window ⇒ force a reconnect, whose open branch re-runs the
-      // catch-up. At most once per stale window.
+      // CONNECTED from 02:00 while nothing arrived. INFRA-1740: but a quiet
+      // account is silent for hours too, so silence only triggers a probe; a
+      // reconnect (whose open branch re-runs the catch-up) needs the probe to
+      // go unanswered. At most one check per stale window.
       if (
         this.ingest &&
         this.staleMessagesMs > 0 &&
         this.lastLiveMessageAt > 0 &&
         now - this.lastLiveMessageAt >= this.staleMessagesMs &&
-        now - this.lastStaleReconnectAt >= this.staleMessagesMs
+        now - this.lastStaleCheckAt >= this.staleMessagesMs
       ) {
-        this.lastStaleReconnectAt = now;
+        this.lastStaleCheckAt = now;
+        const silentMin = Math.round((now - this.lastLiveMessageAt) / 60_000);
+        if (await this.probeLiveStream()) {
+          this.logger.info(`WhatsApp silent for ${silentMin}m but the stream answered — kept`);
+          return;
+        }
         this.logger.warn(
-          `WhatsApp connected but no live message for ${Math.round(
-            (now - this.lastLiveMessageAt) / 60_000
-          )}m — forcing reconnect`
+          `WhatsApp connected but no live message for ${silentMin}m and the probe got no answer — forcing reconnect`
         );
         // DGX-2122: the hole is the stale window, not the seconds the forced
         // close lasts — the downtime gate would otherwise skip this catch-up.
@@ -9304,6 +9309,59 @@ export class BaileysClient extends EventEmitter {
     return answer;
   }
 
+  /**
+   * INFRA-1740: does the message stream still deliver? Ask the phone for ONE
+   * message of the most active chat: the answer comes back through the same
+   * stream that stalled on 01-12 while pings still passed, so an answer proves
+   * delivery and a timeout or an error does not. A catch-up already in flight
+   * is the stream being exercised: leave it alone.
+   */
+  private async probeLiveStream(): Promise<boolean> {
+    if (this.reconnectBackfillInFlight || this.pendingHistoryBatch) return true;
+    try {
+      const [anchor] = await this.loadRecentChatAnchors(1);
+      if (!anchor) return false;
+      const batch = await this.requestHistoryBatch(
+        this.historyAnchorKey(anchor),
+        Number(anchor.message_timestamp_ms),
+        1
+      );
+      return batch.size > 0;
+    } catch (e: any) {
+      this.logger.warn(`stream probe failed: ${e?.message || e}`);
+      return false;
+    }
+  }
+
+  /**
+   * One anchor per chat: its NEWEST known message, chats ordered by that
+   * message so the freshest holes are closed first (a plain
+   * DISTINCT ON (conversation_id) returns chats alphabetically, which spent
+   * the whole budget on the first ten). whatsapp_message_keys has no account
+   * column and the DB is shared, so anchors are scoped through messages
+   * (m.account) — same pattern as the unread keys query in db-writer;
+   * unscoped, the budget would be spent on other accounts.
+   */
+  private async loadRecentChatAnchors(limit: number): Promise<any[]> {
+    await ensureHistoryTables();
+    return (
+      await getPool().query(
+        `SELECT * FROM (
+           SELECT DISTINCT ON (k.conversation_id)
+               k.conversation_id, k.wa_message_id, k.remote_jid, k.from_me,
+               k.participant_jid, k.message_timestamp_ms
+           FROM whatsapp_message_keys k
+           JOIN messages m ON m.wa_message_id = k.wa_message_id
+           WHERE m.account = $1
+           ORDER BY k.conversation_id, k.message_timestamp_ms DESC
+         ) latest
+         ORDER BY latest.message_timestamp_ms DESC
+         LIMIT $2`,
+        [connectorAccount(), limit]
+      )
+    ).rows;
+  }
+
   /** Resolve the in-flight catch-up waiter (empty batch = timeout). */
   private settleHistoryBatch(batch: Map<string, number>): void {
     const resolve = this.pendingHistoryBatch;
@@ -9365,31 +9423,7 @@ export class BaileysClient extends EventEmitter {
     try {
       const { maxMessages, maxRunMs, batchSize } = this.reconnectBackfillLimits;
       const deadline = maxRunMs > 0 ? now + maxRunMs : Infinity;
-      await ensureHistoryTables();
-
-      // One anchor per chat: its NEWEST known message, chats ordered by that
-      // message so the freshest holes are closed first (a plain
-      // DISTINCT ON (conversation_id) returns chats alphabetically, which spent
-      // the whole budget on the first ten). whatsapp_message_keys has no
-      // account column and the DB is shared, so anchors are scoped through
-      // messages (m.account) — same pattern as the unread keys query in
-      // db-writer; unscoped, the budget would be spent on other accounts.
-      const anchors = (
-        await getPool().query(
-          `SELECT * FROM (
-             SELECT DISTINCT ON (k.conversation_id)
-                 k.conversation_id, k.wa_message_id, k.remote_jid, k.from_me,
-                 k.participant_jid, k.message_timestamp_ms
-             FROM whatsapp_message_keys k
-             JOIN messages m ON m.wa_message_id = k.wa_message_id
-             WHERE m.account = $1
-             ORDER BY k.conversation_id, k.message_timestamp_ms DESC
-           ) latest
-           ORDER BY latest.message_timestamp_ms DESC
-           LIMIT $2`,
-          [connectorAccount(), 200]
-        )
-      ).rows;
+      const anchors = await this.loadRecentChatAnchors(200);
 
       let requested = 0;
       let chats = 0;
