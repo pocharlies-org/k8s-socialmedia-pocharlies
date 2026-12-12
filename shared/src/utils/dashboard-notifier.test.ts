@@ -88,8 +88,7 @@ test('con la variable puesta avisa con el id namespaced de DGX-2187', async () =
         );
         assert.deepEqual(sent[0].body, {
           account: 'whatsapp:professional',
-          channel: 'whatsapp',
-          state: 'connected',
+          connector: 'connected',
         });
       }
     );
@@ -119,8 +118,7 @@ test('arranca una vez y solo repite en el cambio (no reenvía el mismo estado)',
         assert.equal(sent.length, 2);
         assert.deepEqual(sent[1].body, {
           account: 'telegram:leila',
-          channel: 'telegram',
-          state: 'connected',
+          connector: 'connected',
         });
       }
     );
@@ -139,9 +137,60 @@ test('cuenta sin CONNECTOR_ACCOUNT = personal (default de la casa)', async () =>
         assert.equal(sent.length, 1);
         assert.deepEqual(sent[0].body, {
           account: 'whatsapp:personal',
-          channel: 'whatsapp',
-          state: 'qr',
+          connector: 'qr',
         });
+      }
+    );
+  } finally {
+    restore();
+  }
+});
+
+test('un fallo de envío no fija el dedupe: el siguiente ciclo reintenta', async () => {
+  const sent: Sent[] = [];
+  let healthy = false;
+  const original = globalThis.fetch;
+  // The four pods logged `fetch failed` at cold start: the first POSTs must not
+  // stick, so the same state is re-announced until one lands (2xx).
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    sent.push({
+      url: String(input),
+      body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>,
+    });
+    return new Response(null, { status: healthy ? 204 : 503 });
+  }) as typeof fetch;
+  try {
+    await withEnv(
+      { DASHBOARD_ACCOUNT_STATE_URL: 'http://dgx:8001', CONNECTOR_SHARED_SECRET: 's3cret', CONNECTOR_ACCOUNT: 'professional' },
+      async () => {
+        await notifyAccountState('whatsapp', 'connected'); // fails → no dedup
+        assert.equal(sent.length, 1);
+        await notifyAccountState('whatsapp', 'connected'); // same state, retried
+        assert.equal(sent.length, 2);
+        healthy = true;
+        await notifyAccountState('whatsapp', 'connected'); // lands → dedup fixed
+        assert.equal(sent.length, 3);
+        assert.deepEqual(sent[2].body, { account: 'whatsapp:professional', connector: 'connected' });
+        await notifyAccountState('whatsapp', 'connected'); // now deduped
+        assert.equal(sent.length, 3);
+      }
+    );
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('unknown (conexión aún no determinable) no se anuncia', async () => {
+  const { sent, restore } = fakeReceiver();
+  try {
+    await withEnv(
+      { DASHBOARD_ACCOUNT_STATE_URL: 'http://dgx:8001', CONNECTOR_SHARED_SECRET: 's3cret', CONNECTOR_ACCOUNT: 'personal' },
+      async () => {
+        await notifyAccountState('whatsapp', 'unknown');
+        assert.deepEqual(sent, []);
+        // once it becomes determinable it announces normally
+        await notifyAccountState('whatsapp', 'connected');
+        assert.equal(sent.length, 1);
       }
     );
   } finally {
