@@ -90,6 +90,7 @@ class RenderConnectorsTest(unittest.TestCase):
             [
                 ("Deployment", "telegram-connector-acme"),
                 ("Deployment", "telegram-sync-acme"),
+                ("PersistentVolumeClaim", "telegram-session-local-acme"),
                 ("Service", "telegram-connector-acme"),
                 ("Service", "telegram-sync-acme"),
             ],
@@ -98,6 +99,10 @@ class RenderConnectorsTest(unittest.TestCase):
         dep = next(d for d in yaml.safe_load_all(manifest) if d and d["metadata"]["name"] == "telegram-connector-acme")
         env = {e["name"]: e.get("value") for e in dep["spec"]["template"]["spec"]["containers"][0]["env"]}
         self.assertIn("postgres-shared-rw.databases.svc.cluster.local", env["DATABASE_URL"])
+        # DGX-2202: mtcute state on the account's own PVC, one pod at a time (C3).
+        self.assertEqual(env["TELEGRAM_STORAGE_PATH"], "/app/persistent-session/mtcute.sqlite")
+        self.assertEqual(dep["spec"]["strategy"], {"type": "Recreate"})
+        self.assertEqual(dep["spec"]["replicas"], 1)
 
     def test_disabled_and_instagram_render_nothing(self):
         manifest, _ = rc.render(
