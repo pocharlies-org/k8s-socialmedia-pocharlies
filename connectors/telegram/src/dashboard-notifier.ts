@@ -43,11 +43,11 @@ export async function notifyDashboard(
   path: string,
   payload: Record<string, unknown>
 ): Promise<void> {
-  return postDashboardEvent(dashboardUrl(), SECRET, path, payload);
+  await postDashboardEvent(dashboardUrl(), SECRET, path, payload);
 }
 
 export async function notifyReactionSnapshot(payload: Record<string, unknown>): Promise<void> {
-  return postDashboardEvent(
+  await postDashboardEvent(
     reactionSnapshotUrl() ?? dashboardUrl(),
     SECRET,
     '/_connector/reaction-snapshot',
