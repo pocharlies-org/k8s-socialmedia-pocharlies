@@ -186,10 +186,11 @@ export class PersistHookedStorage implements ITelegramStorageProvider {
 
 /**
  * Storage selection. A per-sub connector (credentialSessionKey set) gets the
- * persist hook; the house accounts (no key, flags OFF) get a plain driver.
- * SKIRM-443: both are bounded — the unbounded peers/ref-messages Maps are what
- * grew the pod to OOM, so the cap applies to every connector, not just the
- * per-sub ones.
+ * persist hook; the house accounts (no key, flags OFF) get a plain driver, or
+ * the SQLite file when a storage path is set (DGX-2202).
+ * SKIRM-443: both memory variants are bounded — the unbounded peers/ref-messages
+ * Maps are what grew the pod to OOM, so the cap applies to every memory-backed
+ * connector, not just the per-sub ones.
  */
 export function createTelegramStorage(
   credentialSessionKey: string | null | undefined,
