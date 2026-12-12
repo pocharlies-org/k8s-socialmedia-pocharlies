@@ -460,6 +460,8 @@ import {
 import { buildAudioAttachmentsBeforeEmit, StoredMediaInfo } from './audio-attachments';
 import {
   notifyDashboard as dashboardNotify,
+  notifyAccountState,
+  type ConnectorConnectionState,
   sanitizeBaileysAuthDir,
 } from '@mcp-socialmedia/shared';
 
@@ -2110,6 +2112,10 @@ export class BaileysClient extends EventEmitter {
         this.lastState = `CLOSED:${statusCode || 'unknown'}`;
         this.logger.warn(`WhatsApp socket closed: ${reason}`);
         this.emit('disconnected');
+        // DGX-2192 P2: announce the drop (any close is a state change; the
+        // loggedOut branch below keeps lastState distinct but the state class is
+        // still disconnected).
+        void notifyAccountState('whatsapp', 'disconnected');
         // SKIRM-815: a rejected WA version closes with exactly this; alert WhatsAppConnectionFailure.
         if (this.ingest && reason === 'Connection Failure') void this.connectionFailures.failed();
 
@@ -2704,6 +2710,9 @@ export class BaileysClient extends EventEmitter {
     this.ready = false;
     this.lastState = 'QR';
     this.lastQrAt = new Date();
+    // DGX-2192 P2: announce the QR wait (dedup in the notifier keeps the ~30s
+    // re-emits from spamming dgx-messages).
+    void notifyAccountState('whatsapp', 'qr');
     if (this.quietQr) {
       // SC-1225: the QR stays in memory; only the 'qr' event carries it.
       this.emit('qr', qr);
@@ -2728,6 +2737,8 @@ export class BaileysClient extends EventEmitter {
     if (!wasReady) {
       this.logger.info(`WhatsApp marked connected via ${source}`);
       this.emit('connected');
+      // DGX-2192 P2: announce the connection (only on the real transition).
+      void notifyAccountState('whatsapp', 'connected');
     }
   }
 
@@ -9676,6 +9687,19 @@ export class BaileysClient extends EventEmitter {
 
   getCachedState(): string | null {
     return this.lastState;
+  }
+
+  /** DGX-2192 P2: the connector's state in the classification dgx-messages uses
+   *  (accounts/connections): connected | qr | disconnected | unknown. */
+  deriveConnectionState(): ConnectorConnectionState {
+    const s = this.lastState;
+    if (s === 'CONNECTED') return 'connected';
+    if (s === 'QR') return 'qr';
+    if (s === 'DISCONNECTED' || s === 'LOGGED_OUT' || (s && s.startsWith('CLOSED:'))) {
+      return 'disconnected';
+    }
+    // null / INITIALIZING / CONNECTING / RECONNECTING — not yet determinable.
+    return 'unknown';
   }
 
   getStatus(): Record<string, unknown> {

@@ -15,6 +15,7 @@ import {
   EventType,
   PostgresCredentialStore,
   requireConnectorSecret,
+  notifyAccountState,
 } from '@mcp-socialmedia/shared';
 import { getPool } from './db-writer';
 import {
@@ -203,6 +204,11 @@ async function main(): Promise<void> {
   }
 
   await client.connect();
+
+  // DGX-2192 P2: announce the startup state once (no-op unless
+  // DASHBOARD_ACCOUNT_STATE_URL is set). Transitions are announced from the
+  // client; the notifier dedups, so this never double-sends an unchanged state.
+  void notifyAccountState('whatsapp', client.deriveConnectionState());
 
   const shutdown = (): void => {
     console.log('Shutting down...');
