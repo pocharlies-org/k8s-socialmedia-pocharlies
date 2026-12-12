@@ -114,6 +114,14 @@ DASHBOARD_URL_ENV = _env("DASHBOARD_URL", "http://dgx-messages.messages.svc.clus
 DASHBOARD_REACTION_URL_ENV = _env(
     "DASHBOARD_REACTION_URL", "http://dgx-messages.messages.svc.cluster.local:8001"
 )
+# DGX-2192 P5: cada conector anuncia su estado de conexión (arranque + cambio) a la
+# ruta privada account-state del mismo listener 8001 (dgx-messages#205), firmada con
+# CONNECTOR_SHARED_SECRET. Igual que DASHBOARD_REACTION_URL: solo la BASE — el código
+# (shared notifyAccountState → postDashboardEvent) añade /api/messages + la ruta, así
+# que poner la ruta aquí la duplicaría. Sin valor, cero llamadas (activación = este env).
+DASHBOARD_ACCOUNT_STATE_URL_ENV = _env(
+    "DASHBOARD_ACCOUNT_STATE_URL", "http://dgx-messages.messages.svc.cluster.local:8001"
+)
 DB_ENV = _env(
     "DATABASE_URL",
     "postgresql://$(DB_USER):$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp",
@@ -204,6 +212,8 @@ def render_whatsapp(account):
         # DGX-291: whatsapp-web forwards typing to the messaging service via
         # shared/notifyDashboard; without DASHBOARD_URL the notifier is a no-op.
         DASHBOARD_URL_ENV,
+        # DGX-2192 P5: announce connection state to the account-state callback (8001).
+        DASHBOARD_ACCOUNT_STATE_URL_ENV,
         DB_ENV,
         SYNAPSE_EVENTOS_URL_ENV,
         _env("ENABLE_SENDING", "true"),
@@ -366,7 +376,14 @@ def render_telegram(account):
 
     # DGX-1235 B2: DATABASE_URL for telegram_send_attempts (send-idempotency.ts);
     # a keyed send without it is refused (503), an unkeyed one never opens it.
-    c_env = [NATS_ENV, DASHBOARD_URL_ENV, DASHBOARD_REACTION_URL_ENV, DB_ENV]
+    c_env = [
+        NATS_ENV,
+        DASHBOARD_URL_ENV,
+        DASHBOARD_REACTION_URL_ENV,
+        # DGX-2192 P5: announce connection state to the account-state callback (8001).
+        DASHBOARD_ACCOUNT_STATE_URL_ENV,
+        DB_ENV,
+    ]
     if d["connectorAccountEnv"]:
         c_env.append(_env("CONNECTOR_ACCOUNT", aid))
     if d["sessionSecretKey"]:
