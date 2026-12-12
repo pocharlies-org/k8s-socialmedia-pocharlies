@@ -90,6 +90,15 @@ export function migrationLockTimeout(raw = process.env.MIGRATE_LOCK_TIMEOUT): st
 /** Files that must run even when their objects already exist (idempotent bodies). */
 const ALWAYS_RUN_MARKER = '-- migrate:always-run';
 
+/**
+ * DGX-2200: files whose statements cannot run in a transaction block (CREATE
+ * INDEX CONCURRENTLY). The runner commits the run, executes each statement on
+ * its own in autocommit and reopens the run. Such a file holds plain
+ * statements, one per `;` at end of line (no function bodies), and must be
+ * idempotent: a Job killed mid-file reruns it from the top.
+ */
+const NO_TRANSACTION_MARKER = '-- migrate:no-transaction';
+
 /** First CREATE TABLE in a file — its primary object, used for baseline detection. */
 function primaryTable(sql: string): string | null {
   const m = /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z_]\w*)/i.exec(sql);
@@ -163,16 +172,22 @@ export async function runMigrations(
       throw new Error(`Author migration ${file} requires 039_shared_author_compat.sql`);
   }
   const lockTimeout = migrationLockTimeout();
-  await client.query('BEGIN');
-  try {
+  // SKIRM-261: the run is ONE transaction, so every lock it takes is held
+  // until COMMIT. Never wait in the lock queue: a waiting DDL makes every
+  // later INSERT on that table wait behind it (prod ingest stalled ~20 min on
+  // 23-10). Fail fast and let the Job retry instead. A killed Job must not
+  // leave its backend running either.
+  const lockCaps = async (scope: 'LOCAL ' | ''): Promise<void> => {
+    await client.query(`SET ${scope}lock_timeout = '${lockTimeout}'`);
+    await client.query(`SET ${scope}client_connection_check_interval = '5s'`);
+  };
+  const openRun = async (): Promise<void> => {
+    await client.query('BEGIN');
     await client.query("SELECT pg_advisory_xact_lock(hashtext('socialmedia.schema-migrations'))");
-    // SKIRM-261: the run is ONE transaction, so every lock it takes is held
-    // until COMMIT. Never wait in the lock queue: a waiting DDL makes every
-    // later INSERT on that table wait behind it (prod ingest stalled ~20 min on
-    // 23-10). Fail fast and let the Job retry instead. A killed Job must not
-    // leave its backend running either.
-    await client.query(`SET LOCAL lock_timeout = '${lockTimeout}'`);
-    await client.query("SET LOCAL client_connection_check_interval = '5s'");
+    await lockCaps('LOCAL ');
+  };
+  await openRun();
+  try {
     await client.query(
       `CREATE TABLE IF NOT EXISTS ${LEDGER_TABLE} (version text PRIMARY KEY, checksum text NOT NULL, adopted boolean NOT NULL DEFAULT false, applied_at timestamptz NOT NULL DEFAULT now())`
     );
@@ -286,7 +301,21 @@ export async function runMigrations(
               'DROP TRIGGER IF EXISTS messages_realtime_update_hint ON public.messages'
             );
           }
-          await client.query(sql);
+          if (sql.includes(NO_TRANSACTION_MARKER)) {
+            // shortcut: the advisory lock is released until the run reopens;
+            // only the single PreSync Job migrates, so nobody races it.
+            await client.query('COMMIT');
+            await lockCaps('');
+            const statements = sql
+              .replace(/^\s*--.*$/gm, '')
+              .split(/;\s*$/m)
+              .map(statement => statement.trim())
+              .filter(Boolean);
+            for (const statement of statements) await client.query(statement);
+            await openRun();
+          } else {
+            await client.query(sql);
+          }
         } catch (error) {
           throw new Error(
             `Migration ${file} failed: ${error instanceof Error ? error.message : String(error)}`
