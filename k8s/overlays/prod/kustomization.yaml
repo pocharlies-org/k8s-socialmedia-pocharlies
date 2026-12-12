@@ -90,9 +90,12 @@ images:
   # no coge audio personal (502 "Peer not found") ni lo marca failed. Mueve telegram-sync y
   # telegram-sync-professional (mismo nombre de imagen); este bloque es el pinner efectivo, la línea de
   # telegram-sync en patch-image.yaml va al mismo pin. Digest comprobado en Harbor (crane digest).
+  # DGX-2202 12-12: v1.3.241 -> v1.3.263 (Release Production run 49023124327, deploy/prod@203235c, GREEN, #686):
+  # telegram-sync declara el stream JetStream `telegram` y consume con durables telegram-sync-<cuenta>(-edit);
+  # mueve telegram-sync y telegram-sync-professional. Digest comprobado en Harbor (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync
-    newTag: v1.3.241
-    digest: sha256:8b2612d9416d5a3ffd6adaefa5e67550c3c8725869a961643736ec6e9632b67a
+    newTag: v1.3.263
+    digest: sha256:1b446a85eb068a1e6df4832fe4ee72ef32959fc60851a73c4a3b388e8a124b36
   # SC-1214 C4 re-pin: v1.3.55 (run 36075936408, deploy/prod@7d6c030 — after
   # ee71b15, the SC-1143/P1 merge) carries the IG pairing flow + credential
   # resolution (resolveCredential) + the oauth callback route, still dark:
