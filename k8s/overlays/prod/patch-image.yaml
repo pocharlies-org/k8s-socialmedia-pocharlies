@@ -269,7 +269,8 @@ spec:
         # DASHBOARD_ACCOUNT_STATE_URL activa. Digest del run publicado (no recalculado).
         # DGX-2192 12-12: v1.3.260 -> v1.3.261 (Release Production run 48930242962, GREEN): el cuerpo del aviso account-state conforme al contrato vivo del dashboard (PR #680). Digest por crane.
         - name: telegram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.261@sha256:32e136c84c251dec12ada663aa971093db83c581b2948f33119f50a7d2dbfacc
+          # DGX-2202 12-12: -> v1.3.263 (Release Production run 49023124327, deploy/prod@203235c, GREEN): estado mtcute en SQLite sobre el PVC telegram-session-local-<cuenta> + updates.catchUp (#686). Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.263@sha256:3df7271b4ee3cef516ca778646e046693c63f3bfe3dd5457bb31c29d7856adae
 ---
 # telegram-connector-professional was pinned ONLY by the `images:` block
 # (generated/connectors.yaml ships it `:latest`); explicit pin, same digest
@@ -307,7 +308,8 @@ spec:
         # el aviso de estado de cuenta (account-state, #677).
         # DGX-2192 12-12: avanza a v1.3.261 con la casa personal (mismo run 48930242962 y digest): cuerpo del aviso account-state conforme al contrato vivo (PR #680).
         - name: telegram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.261@sha256:32e136c84c251dec12ada663aa971093db83c581b2948f33119f50a7d2dbfacc
+          # DGX-2202 12-12: -> v1.3.263 (Release Production run 49023124327, deploy/prod@203235c, GREEN): estado mtcute en SQLite sobre el PVC telegram-session-local-<cuenta> + updates.catchUp (#686). Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.263@sha256:3df7271b4ee3cef516ca778646e046693c63f3bfe3dd5457bb31c29d7856adae
 ---
 # SC-1197 encendido — the pairing pools ran v1.3.57 (run 36135670213,
 # deploy/prod@115c066, the tip carrying #70..#85: the pairing entrypoints
@@ -369,7 +371,8 @@ spec:
           # el audio se transcribe en stt-turbo (whisper large-v3-turbo, GPU) en vez del `small` local.
           # DGX-2080 06-12: v1.3.230 -> v1.3.241 (run 47647681013, deploy/prod@54ab844 = #619). El pinner
           # efectivo es el bloque `images:` de kustomization.yaml; esta línea solo se mantiene igual.
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync:v1.3.241@sha256:8b2612d9416d5a3ffd6adaefa5e67550c3c8725869a961643736ec6e9632b67a
+          # DGX-2202 12-12: -> v1.3.263 (Release Production run 49023124327, deploy/prod@203235c, GREEN): consume telegram.MessageReceived/MessageEdited del stream JetStream `telegram` con durables por cuenta; el pinner efectivo es el bloque images de kustomization.yaml (#686). Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync:v1.3.263@sha256:1b446a85eb068a1e6df4832fe4ee72ef32959fc60851a73c4a3b388e8a124b36
 ---
 apiVersion: apps/v1
 kind: Deployment
