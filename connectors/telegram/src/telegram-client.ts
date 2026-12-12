@@ -25,6 +25,7 @@ import {
   cacheLimits,
   capDialogs,
 } from './bounded-storage';
+import { NodeSqliteStorage } from './mtcute-node-sqlite-storage';
 import { EventEmitter } from 'events';
 import { randomBytes } from 'crypto';
 import pino from 'pino';
@@ -192,10 +193,29 @@ export class PersistHookedStorage implements ITelegramStorageProvider {
  */
 export function createTelegramStorage(
   credentialSessionKey: string | null | undefined,
-  onPersist: () => void
+  onPersist: () => void,
+  storagePath?: string | null
 ): ITelegramStorageProvider {
   if (credentialSessionKey) return new PersistHookedStorage(onPersist);
+  // DGX-2202: a house account with a persistent path keeps its mtcute state
+  // (update pts/qts/date, auth keys, peers) in SQLite across restarts, which is
+  // what makes `updates: { catchUp: true }` recover what arrived while down.
+  // Peers live in the file, not in RAM, so SKIRM-443's cap is moot here.
+  if (storagePath) return new NodeSqliteStorage(storagePath);
   return new BoundedMemoryStorage(cacheLimits.peersMax(), cacheLimits.refMessagesMax());
+}
+
+/**
+ * DGX-2202: `catchUp` re-fetches the updates Telegram held while the client was
+ * offline, but ONLY from stored state — enabling it without persistence is a
+ * green that lies (mtcute docs, updates guide). So it rides on the persistent
+ * storage being in use.
+ */
+export function telegramUpdatesOptions(persistent: boolean): {
+  disableNoDispatch: true;
+  catchUp?: true;
+} {
+  return persistent ? { disableNoDispatch: true, catchUp: true } : { disableNoDispatch: true };
 }
 
 export interface TelegramMessage {
@@ -300,6 +320,8 @@ export interface TelegramClientConfig {
   sessionString?: string;
   /** SC-1145: set only on a per-sub connector; unset = house account, legacy path. */
   credentialSessionKey?: string | null;
+  /** DGX-2202: house-account mtcute state file (persistent volume). Unset = memory, legacy. */
+  storagePath?: string | null;
 }
 
 /** The mtcute `edit_message` update that carries a reaction snapshot (minimal shape). */
@@ -449,18 +471,24 @@ export class TelegramClientWrapper extends EventEmitter {
       transport: { target: 'pino-pretty', options: { colorize: true } },
     });
 
+    // DGX-2202: catchUp only with the persistent (SQLite) storage in use; the
+    // per-sub pool keeps its memory storage and the legacy options.
+    const persistent = !config.credentialSessionKey && !!config.storagePath;
     this.client = new TelegramClient({
       apiId: config.apiId,
       apiHash: config.apiHash,
       // Per-sub connector → hooked driver whose save() fires the persist hook;
-      // house account (no key) → plain MemoryStorage, exactly as before.
-      storage: createTelegramStorage(config.credentialSessionKey, () =>
-        this.sessionPersistHook?.()
+      // house account with a storage path → SQLite on the volume; else plain
+      // MemoryStorage, exactly as before.
+      storage: createTelegramStorage(
+        config.credentialSessionKey,
+        () => this.sessionPersistHook?.(),
+        config.storagePath
       ),
       // Dispatch outgoing messages we send to the event handler too. mtcute
       // defaults to no-dispatch on self-sent messages; we want them on NATS
       // for parity with the previous gramjs behavior (incoming + outgoing).
-      updates: { disableNoDispatch: true },
+      updates: telegramUpdatesOptions(persistent),
     });
   }
 

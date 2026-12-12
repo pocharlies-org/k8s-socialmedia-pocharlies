@@ -461,6 +461,8 @@ spec:
           value: http://dgx-messages.messages.svc.cluster.local:8001
         - name: DATABASE_URL
           value: postgresql://$(DB_USER):$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp
+        - name: TELEGRAM_STORAGE_PATH
+          value: /app/persistent-session/mtcute.sqlite
         envFrom:
         - secretRef:
             name: whatsapp-mcp-secrets
@@ -470,6 +472,13 @@ spec:
             memory: 256Mi
           limits:
             memory: 3Gi
+        volumeMounts:
+        - name: telegram-session-local-personal
+          mountPath: /app/persistent-session
+      volumes:
+      - name: telegram-session-local-personal
+        persistentVolumeClaim:
+          claimName: telegram-session-local-personal
       tolerations:
       - key: role
         operator: Equal
@@ -488,6 +497,21 @@ spec:
   - name: http
     port: 3002
     targetPort: 3002
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: telegram-session-local-personal
+  namespace: whatsapp-mcp
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+  storageClassName: local-path-retain
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -657,6 +681,8 @@ spec:
             secretKeyRef:
               name: whatsapp-mcp-secrets
               key: TELEGRAM_SESSION_STRING_PROFESSIONAL
+        - name: TELEGRAM_STORAGE_PATH
+          value: /app/persistent-session/mtcute.sqlite
         envFrom:
         - secretRef:
             name: whatsapp-mcp-secrets
@@ -666,6 +692,13 @@ spec:
             memory: 256Mi
           limits:
             memory: 3Gi
+        volumeMounts:
+        - name: telegram-session-local-professional
+          mountPath: /app/persistent-session
+      volumes:
+      - name: telegram-session-local-professional
+        persistentVolumeClaim:
+          claimName: telegram-session-local-professional
       tolerations:
       - key: role
         operator: Equal
@@ -684,6 +717,21 @@ spec:
   - name: http
     port: 3002
     targetPort: 3002
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: telegram-session-local-professional
+  namespace: whatsapp-mcp
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+  storageClassName: local-path-retain
 ---
 apiVersion: apps/v1
 kind: Deployment

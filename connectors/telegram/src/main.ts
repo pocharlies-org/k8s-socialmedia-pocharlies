@@ -19,6 +19,8 @@ import {
 const TELEGRAM_API_ID = parseInt(process.env.TELEGRAM_API_ID || '0', 10);
 const TELEGRAM_API_HASH = process.env.TELEGRAM_API_HASH || '';
 const TELEGRAM_SESSION_STRING = process.env.TELEGRAM_SESSION_STRING || '';
+// DGX-2202: mtcute state file on the connector's volume; unset = memory (legacy).
+const TELEGRAM_STORAGE_PATH = process.env.TELEGRAM_STORAGE_PATH || '';
 const NATS_URL = process.env.NATS_URL || 'nats://localhost:4222';
 const NATS_CA_CERT = process.env.NATS_CA_CERT;
 const PORT = parseInt(process.env.PORT || '3002', 10);
@@ -73,6 +75,7 @@ async function main() {
     apiHash: TELEGRAM_API_HASH,
     sessionString,
     credentialSessionKey,
+    storagePath: TELEGRAM_STORAGE_PATH,
   });
 
   if (credentialSessionKey && credentialStore) {
