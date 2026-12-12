@@ -1,4 +1,4 @@
-import { retainedWalBytes, waitForWal } from './backfill-ingest-seq';
+import { retainedWalBytes, waitForWal } from './backfill-sync-seq';
 
 const MB16 = 16 * 1024 * 1024;
 
