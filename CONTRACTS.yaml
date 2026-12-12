@@ -770,6 +770,21 @@ contracts:
       on VOICE/AUDIO rows (their content is the transcription). The pairing pool (telegram-pairing) never
       publishes it. The subject, the field names and the source values are contract: changing any is breaking
       — a new `.v2` entry beside this one.'
+  - id: nats.telegram-sync.jetstream-stream.v1
+    kind: queue
+    value: telegram
+    role: consumer
+    files:
+      - connectors/telegram-sync/sync/nats_consumer.py
+    status: active
+    note: 'DGX-2202. JetStream stream `telegram` (file storage, limits retention, discard old, max_age 72 h,
+      max_bytes 256 MiB) over the core subjects telegram.MessageReceived and telegram.MessageEdited, declared
+      idempotently by telegram-sync on start (the publisher is unchanged: a stream also stores plain core
+      publishes, and core subscribers keep receiving them). Read through durable push consumers
+      telegram-sync-<account> (MessageReceived) and telegram-sync-<account>-edit (MessageEdited), auto-ack
+      after the handler, max_deliver 5: what the connector publishes while the sync is down is delivered when
+      it returns. The stream name and the durable names are contract: renaming either orphans the stored
+      backlog — a new `.v2` entry beside this one.'
   - id: http.telegram-connector.send-idempotency.v1
     kind: http-route
     value: Idempotency-Key

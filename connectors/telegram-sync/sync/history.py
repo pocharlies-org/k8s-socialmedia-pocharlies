@@ -1,6 +1,7 @@
 """History importer / backfill — pulls Telegram history through the connector
-into PostgreSQL. This is the SAFETY NET for the at-most-once NATS realtime path:
-anything the live consumer missed (consumer downtime, connector restart) is
+into PostgreSQL. This is the SAFETY NET for the NATS realtime path (JetStream
+durable since DGX-2202; core at-most-once if JetStream is unavailable): anything
+the live consumer missed (downtime past the stream's 72 h, connector restart) is
 recovered here within one cycle.
 
 Session-less: enumerates chats via GET /api/v1/dialogs and pages each chat's

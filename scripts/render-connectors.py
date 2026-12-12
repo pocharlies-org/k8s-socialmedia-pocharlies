@@ -353,9 +353,18 @@ def telegram_defaults(account_id):
         # del whatsappmcp, no tamaño.
         "connectorMemoryLimit": "3Gi",
         "syncMemoryLimit": "3Gi",
-        # INFRA-1103 (03-11): el conector también va a sauvage. Su sesión gramjs vive en el
-        # Secret (sin PVC) y Recreate suelta el authkey antes de que conecte el pod nuevo, así
-        # que nunca la usan dos IPs a la vez (lo que dio AuthKeyDuplicated en el intento de ks5).
+        # DGX-2202: mtcute's update state (pts/qts/date/seq) + peers in SQLite on
+        # a node-local PVC → `catchUp` recovers what arrived while the pod was
+        # down instead of waiting for the 30-min history backfill. Same
+        # local-path-retain + WaitForFirstConsumer pattern as the Baileys
+        # sessions; the pod is pinned to sauvage, so the volume lands there.
+        "sessionPvc": f"telegram-session-local-{account_id}",
+        "sessionPvcSize": "1Gi",
+        "storageClassName": "local-path-retain",
+        # INFRA-1103 (03-11): el conector también va a sauvage. Recreate suelta el
+        # authkey antes de que conecte el pod nuevo, así que nunca la usan dos IPs a
+        # la vez (lo que dio AuthKeyDuplicated en el intento de ks5). DGX-2202: el
+        # estado mtcute (auth keys incluidas) pasa a un PVC local en el mismo nodo.
         "connectorNodeSelector": {"kubernetes.io/hostname": "sauvage", "kubernetes.io/arch": "amd64"},
         "connectorTolerations": [
             {"key": "role", "operator": "Equal", "value": "edge", "effect": "NoSchedule"}
@@ -390,6 +399,9 @@ def render_telegram(account):
         c_env.append(
             _secret_env("TELEGRAM_SESSION_STRING", "whatsapp-mcp-secrets", d["sessionSecretKey"])
         )
+    # DGX-2202: mtcute state on the PVC (see telegram_defaults); unset in code =
+    # memory storage, so this env is what turns catchUp on for the house accounts.
+    c_env.append(_env("TELEGRAM_STORAGE_PATH", "/app/persistent-session/mtcute.sqlite"))
     connector_spec = {
         "enableServiceLinks": False,
         "nodeSelector": d["connectorNodeSelector"],
@@ -411,12 +423,35 @@ def render_telegram(account):
                     "requests": {"cpu": "30m", "memory": "256Mi"},
                     "limits": {"memory": d["connectorMemoryLimit"]},
                 },
+                "volumeMounts": [
+                    {"name": d["sessionPvc"], "mountPath": "/app/persistent-session"}
+                ],
             }
+        ],
+        "volumes": [
+            {"name": d["sessionPvc"], "persistentVolumeClaim": {"claimName": d["sessionPvc"]}}
         ],
     }
     if d["connectorTolerations"]:
         connector_spec["tolerations"] = d["connectorTolerations"]
     connector = _deployment(cname, connector_spec)
+
+    pvc = {
+        "apiVersion": "v1",
+        "kind": "PersistentVolumeClaim",
+        "metadata": {
+            **_meta(d["sessionPvc"]),
+            # Losing the volume = losing the update state: catchUp would start
+            # from zero (Telegram answers updatesState and the loop jumps to
+            # now), so the gap protection dies with it. Keep it like the session.
+            "annotations": {"argocd.argoproj.io/sync-options": "Prune=false,Delete=false"},
+        },
+        "spec": {
+            "accessModes": ["ReadWriteOnce"],
+            "resources": {"requests": {"storage": d["sessionPvcSize"]}},
+            "storageClassName": d["storageClassName"],
+        },
+    }
 
     s_env = [NATS_ENV, DB_ENV]
     if d["connectorAccountEnv"]:
@@ -454,7 +489,7 @@ def render_telegram(account):
 
     _expect_url(account, "connectorUrl", f"http://{cname}.{SVC}:3002")
     _expect_url(account, "bridgeUrl", f"http://{sname}.{SVC}:3080")
-    return [connector, _service(cname, 3002), sync, _service(sname, 3080)]
+    return [connector, _service(cname, 3002), pvc, sync, _service(sname, 3080)]
 
 
 RENDERERS = {"whatsapp": render_whatsapp, "telegram": render_telegram}
