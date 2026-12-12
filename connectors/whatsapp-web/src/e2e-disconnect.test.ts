@@ -15,49 +15,22 @@
 import './test-env';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import pg from 'pg';
 import type { WAMessage } from '@whiskeysockets/baileys';
 import { BaileysClient } from './baileys-client';
 import { resetDurableStoreStateForTests } from './durable-message-store';
+import {
+  fireOpenAwaitBackfill,
+  isAnchorSelect,
+  makeClientWithSock,
+  makeSock,
+  priv,
+  stubPool,
+  useBackfillEnv,
+  type FetchCall,
+  type Rows,
+} from './test-support/backfill';
 
 process.env.WA_DIRECT_PRIVACY_PREFLIGHT = 'false';
-
-interface QueryCall {
-  sql: string;
-  params: unknown[];
-}
-
-interface FetchCall {
-  count: number;
-  key: { remoteJid: string; id: string; fromMe?: boolean };
-  oldestTimestamp: number;
-}
-
-type Rows = Record<string, unknown>[];
-
-/** Stub pg.Pool#query: `route` picks the rows by SQL; every call is captured. */
-function stubPool(route: (sql: string, params: unknown[]) => Rows = () => []): {
-  calls: QueryCall[];
-  restore: () => void;
-} {
-  const calls: QueryCall[] = [];
-  const original = pg.Pool.prototype.query;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  (pg.Pool.prototype as any).query = function (sql: string, params: unknown[] = []) {
-    calls.push({ sql, params });
-    return Promise.resolve({ rows: route(sql, params) });
-  };
-  return {
-    calls,
-    restore: () => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (pg.Pool.prototype as any).query = original;
-    },
-  };
-}
-
-const isAnchorSelect = (sql: string): boolean =>
-  /FROM whatsapp_message_keys/i.test(sql) && !/INSERT/i.test(sql);
 
 /** The one anchor of the chat '34600@s.whatsapp.net', newest-known at tsMs. */
 function singleAnchor(tsMs: number): Rows {
@@ -73,41 +46,6 @@ function singleAnchor(tsMs: number): Rows {
   ];
 }
 
-/** A fake sock whose ev.on captures the socket-event handlers. */
-function makeSock(fetchCalls: FetchCall[]): {
-  sock: any;
-  handlers: Record<string, (update: any) => unknown>;
-} {
-  const handlers: Record<string, (update: any) => unknown> = {};
-  const sock = {
-    ev: {
-      on: (event: string, fn: (update: any) => unknown) => {
-        handlers[event] = fn;
-      },
-    },
-    fetchMessageHistory: async (count: number, key: any, oldestTimestamp: number) => {
-      fetchCalls.push({ count, key, oldestTimestamp });
-      return 'stub';
-    },
-    end: () => {},
-  };
-  return { sock, handlers };
-}
-
-/** Client already holding sock A, with the real handlers bound to it. */
-function makeClientWithSock(fetchCalls: FetchCall[]): {
-  client: BaileysClient;
-  handlers: Record<string, (update: any) => unknown>;
-} {
-  const client = new BaileysClient('/tmp/unused-session', 'k'.repeat(16));
-  const { sock, handlers } = makeSock(fetchCalls);
-  const internals = client as unknown as { sock: unknown; ready: boolean };
-  internals.sock = sock;
-  internals.ready = true;
-  priv(client).bindSocketEvents(async () => {});
-  return { client, handlers };
-}
-
 /** Capture logger.info/warn/error into an array (the prod log lines are evidence). */
 function captureLogger(client: BaileysClient): string[] {
   const logs: string[] = [];
@@ -118,44 +56,19 @@ function captureLogger(client: BaileysClient): string[] {
   return logs;
 }
 
-function priv(client: BaileysClient): any {
-  return client as any;
-}
-
-/** Set the reconnect-backfill env for one test, restoring it afterwards. */
-function useBackfillEnv(env: Record<string, string | undefined>): () => void {
-  const saved: Record<string, string | undefined> = {};
-  for (const [k, v] of Object.entries(env)) {
-    saved[k] = process.env[k];
-    if (v === undefined) delete process.env[k];
-    else process.env[k] = v;
-  }
-  return () => {
-    for (const [k, v] of Object.entries(saved)) {
-      if (v === undefined) delete process.env[k];
-      else process.env[k] = v;
-    }
-  };
-}
-
-/** Fire connection.update "open" and await the fire-and-forget backfill it starts. */
-async function fireOpenAwaitBackfill(
-  client: BaileysClient,
-  handlers: Record<string, (update: any) => unknown>
-): Promise<void> {
-  const orig = priv(client).backfillReconnectWindow.bind(client);
-  let started: Promise<unknown> | null = null;
-  priv(client).backfillReconnectWindow = () => {
-    started = orig();
-    return started;
-  };
-  try {
-    await handlers['connection.update']({ connection: 'open' });
-    assert.ok(started, 'connection.update open must start the backfill');
-    await started;
-  } finally {
-    delete priv(client).backfillReconnectWindow;
-  }
+/**
+ * Env both cases share: the professional account, a 500-message budget and a
+ * 5 ms batch timeout — the phone's answer arrives after the open burst has
+ * returned, so the short timeout ends the run as a silent phone would.
+ */
+function useProfessionalBackfillEnv(): () => void {
+  const restore = useBackfillEnv({
+    CONNECTOR_ACCOUNT: 'professional',
+    WA_RECONNECT_BACKFILL_MAX_MESSAGES: '500',
+    WA_RECONNECT_BACKFILL_BATCH_TIMEOUT_MS: '5',
+  });
+  resetDurableStoreStateForTests();
+  return restore;
 }
 
 /** Poll until condition, no fixed sleeps; throws past the deadline. */
@@ -177,12 +90,7 @@ async function waitUntil(
 // ---------------------------------------------------------------------------
 
 test('E2E: socket drops, a message arrives during the outage, the reconnect backfill ingests it as baileys_history_sync', async () => {
-  const restoreEnv = useBackfillEnv({
-    CONNECTOR_ACCOUNT: 'professional',
-    WA_RECONNECT_BACKFILL_WINDOW_HOURS: '6',
-    WA_RECONNECT_BACKFILL_MAX_MESSAGES: '500',
-  });
-  resetDurableStoreStateForTests();
+  const restoreEnv = useProfessionalBackfillEnv();
 
   // Phase 1: client with sock A, capturing logger, counting NATS publishes.
   const fetchCalls: FetchCall[] = [];
@@ -221,6 +129,9 @@ test('E2E: socket drops, a message arrives during the outage, the reconnect back
     assert.equal(priv(client).ready, false, 'close clears ready');
     assert.match(String(priv(client).lastState), /^CLOSED:/, 'lastState is CLOSED:<code>');
     assert.ok(priv(client).reconnectTimer != null, 'scheduleReconnect armed a retry');
+    // DGX-2122: the downtime gate only catches up after a real cut; this case
+    // models one 20 minutes long (the test's reconnect itself takes seconds).
+    priv(client).lastDisconnectedAt = new Date(Date.now() - 20 * 60_000);
 
     // Phase 6: the reconnect happens FOR REAL through the timer. Only
     // connect() is stubbed: it installs a brand-new sock B and runs the real
@@ -238,21 +149,17 @@ test('E2E: socket drops, a message arrives during the outage, the reconnect back
     assert.equal(fetchCalls.length, 0, 'sock A never asked for history');
     assert.equal(priv(client).sock, sockB.sock, 'reconnectNow replaced the socket');
 
-    // Phase 7: sock B opens → the bounded window is asked from the anchor.
-    const beforeOpen = Date.now();
+    // Phase 7: sock B opens → the catch-up asks from the chat's own newest
+    // known message (there is no `now - window` start any more).
     await fireOpenAwaitBackfill(client, sockB.handlers);
     assert.equal(fetchCalls.length, 1, 'exactly one fetchMessageHistory burst per reconnect');
     const fetch = fetchCalls[0];
     assert.ok(fetch.count <= 50, `batch stays <= 50 (got ${fetch.count})`);
     assert.equal(fetch.key.id, 'MSG-OLD', 'wire key is bare, no account prefix');
     assert.equal(fetch.key.remoteJid, '34600@s.whatsapp.net');
-    assert.equal(fetch.oldestTimestamp, Math.floor(anchorTsMs / 1000));
+    assert.equal(fetch.oldestTimestamp, anchorTsMs);
     const anchorQuery = calls.find(c => isAnchorSelect(c.sql))!;
-    assert.ok(
-      Math.abs((anchorQuery.params[0] as number) - (beforeOpen - 6 * 60 * 60 * 1000)) < 10_000,
-      `anchors asked from now - 6h (got ${anchorQuery.params[0]})`
-    );
-    assert.equal(anchorQuery.params[1], 'professional', 'anchors scoped to this account');
+    assert.equal(anchorQuery.params[0], 'professional', 'anchors scoped to this account');
 
     // Phase 8: the phone answers with the message that arrived during the
     // outage, via messaging-history.set on sock B.
@@ -295,12 +202,7 @@ test('E2E: socket drops, a message arrives during the outage, the reconnect back
 // ---------------------------------------------------------------------------
 
 test('E2E: a reconnect flap inside the 60s cooldown asks for history once, never twice', async () => {
-  const restoreEnv = useBackfillEnv({
-    CONNECTOR_ACCOUNT: 'professional',
-    WA_RECONNECT_BACKFILL_WINDOW_HOURS: '6',
-    WA_RECONNECT_BACKFILL_MAX_MESSAGES: '500',
-  });
-  resetDurableStoreStateForTests();
+  const restoreEnv = useProfessionalBackfillEnv();
   const fetchCalls: FetchCall[] = [];
   const anchorTsMs = Date.now() - 9 * 60_000;
   const { restore } = stubPool(sql => (isAnchorSelect(sql) ? singleAnchor(anchorTsMs) : []));
@@ -327,8 +229,11 @@ test('E2E: a reconnect flap inside the 60s cooldown asks for history once, never
       'cooldown: the burst is a no-op'
     );
 
-    // Cooldown expires: the same window is asked again.
+    // Cooldown expires: the same window is asked again. DGX-2122: the flap
+    // left the socket down only seconds, and this case is about the cooldown,
+    // so the cut is modelled long enough to pass the downtime gate.
     priv(client).lastReconnectBackfillAt = Date.now() - 61_000;
+    priv(client).lastDisconnectedAt = new Date(Date.now() - 20 * 60_000);
     const again = await client.backfillReconnectWindow();
     assert.equal(again.requested, 50);
     assert.equal(fetchCalls.length, 2, 'past the cooldown the window is asked again');

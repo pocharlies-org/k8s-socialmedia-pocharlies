@@ -52,7 +52,10 @@ spec:
             - { name: SOCIAL_API_JWT_ISSUER, value: "https://auth-next.e-dani.com/realms/edani" }
             - { name: SOCIAL_API_JWKS_URL, value: "http://keycloak.keycloak.svc.cluster.local/realms/edani/protocol/openid-connect/certs" }
             - { name: SOCIAL_API_JWT_AUDIENCE, value: "social-api" }
-            - { name: SOCIAL_API_ALLOWED_AZP, value: "dgx-messages" }
+            # DGX-2013: /social enmarcado en dgx.e-dani.com llega con el token de
+            # sso-chain (cliente oauth2-proxy con el mapper social-api; ver
+            # k8s-infra platform/keycloak-next/oauth2-proxy-social-audience.yaml).
+            - { name: SOCIAL_API_ALLOWED_AZP, value: "dgx-messages,oauth2-proxy" }
             - { name: WHATSAPP_PAIRING_URL, value: "http://whatsapp-pairing.whatsapp-mcp.svc.cluster.local:3001" }
             - { name: TELEGRAM_PAIRING_URL, value: "http://telegram-pairing.whatsapp-mcp.svc.cluster.local:3002" }
             # Solo las claves que usa este pod (nunca envFrom: el secreto lleva las
@@ -171,8 +174,9 @@ spec:
     metadata: { labels: { app: telegram-pairing } }
     spec:
       enableServiceLinks: false
-      # Mismo sitio que telegram-connector en prod (patch-telegram-dgx.yaml no esta activo).
-      nodeSelector: { topology: lan, kubernetes.io/arch: amd64 }
+      # Mismo sitio que telegram-connector (sauvage desde INFRA-1103): sesiones en memoria y en la BD.
+      nodeSelector: { kubernetes.io/hostname: sauvage, kubernetes.io/arch: amd64 }
+      tolerations: [{ key: role, operator: Equal, value: edge, effect: NoSchedule }]
       containers:
         - name: telegram-pairing
           image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:latest

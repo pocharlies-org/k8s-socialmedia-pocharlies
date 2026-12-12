@@ -1,3 +1,29 @@
+import { readContactBlocked } from './contact-block';
+import { directReceiptStatus } from './receipt-status';
+import { chatPinState } from './chat-pin-state';
+import {
+  AppStateKeyRequestSocket,
+  extractMissingKeyIds,
+  requestMissingAppStateKeys,
+} from './app-state-key-request';
+import { qrPageUrl, whatsappSocketOptions } from './url-config';
+import { CommunityService, CommunityError } from './novedades-communities';
+import {
+  ingestNovedadesMessage,
+  ingestNovedadesUpdate,
+  type NovedadesIngestStore,
+} from './novedades-ingest';
+import {
+  ensureNovedadesTables,
+  novedadesKind,
+  novedadesStatusAuthor,
+  getNovedadesMessage,
+  storeNovedadesMessage,
+  storeNovedadesStatus,
+  markNovedadesMessageDeleted,
+  markNovedadesStatusDeleted,
+} from './novedades-store';
+import { SendAlreadyClaimedError } from './send-idempotency';
 /**
  * WhatsApp connector client backed by @whiskeysockets/baileys.
  *
@@ -13,7 +39,6 @@
 import {
   default as makeWASocket,
   useMultiFileAuthState,
-  fetchLatestBaileysVersion,
   DisconnectReason,
   downloadMediaMessage,
   WASocket,
@@ -24,6 +49,8 @@ import {
   isJidGroup,
   jidEncode,
   jidNormalizedUser,
+  getBinaryNodeChild,
+  getBinaryNodeChildren,
   makeCacheableSignalKeyStore,
   AnyMessageContent,
   CacheStore,
@@ -36,8 +63,14 @@ import {
   Browsers,
   generateMessageIDV2,
   generateWAMessageFromContent,
-  normalizeMessageContent,
 } from '@whiskeysockets/baileys';
+import { normalizeMessageContent } from '@whiskeysockets/baileys/lib/Utils/messages.js';
+import {
+  hasUserMessageContent,
+  isViewOnceContent,
+  UNAVAILABLE_MESSAGE_TYPES,
+  RECOVERABLE_MESSAGE_TYPES,
+} from './message-preservation';
 import {
   isTcTokenExpired,
   resolveIssuanceJid,
@@ -46,6 +79,19 @@ import {
 } from '@whiskeysockets/baileys/lib/Utils/tc-token-utils.js';
 import { Boom } from '@hapi/boom';
 import { EventEmitter } from 'events';
+import {
+  ensureMessageReceiptTables,
+  getMessageReceiptInfo,
+  receiptRecoveryTarget,
+  receiptRecoveryAnchor,
+  recordAggregateStatus,
+  recordMessageReceipt,
+  recordRecipientSnapshot,
+  receiptJid,
+  receiptTime,
+  type ReceiptIdentity,
+} from './message-receipts';
+import { ReceiptHistoryRecovery } from './receipt-history-recovery';
 import { promises as fsp } from 'fs';
 import { join } from 'path';
 import QRCode from 'qrcode';
@@ -53,13 +99,14 @@ import qrcodeTerminal from 'qrcode-terminal';
 import pino from 'pino';
 import {
   accountKey,
+  canonicalConversationId,
   stripAccountKey,
   connectorAccount,
   storeMessage,
   ensureConversation,
+  ensureEmptyConversation,
   ensureParticipant,
   linkParticipantToConversation,
-  storeAttachment,
   getPool,
   MessageData,
   ensureHistoryTables,
@@ -71,24 +118,37 @@ import {
   getParticipantAvatar,
   setConversationAvatar,
   setParticipantAvatar,
-  setMessageStatus,
+  applyArchiveSnapshot,
   setConversationWaChatId,
+  setConversationName,
+  setParticipantName,
   getUnreadMessageKeysForChat,
   markMessagesRead,
   participantDisplayName,
 } from './db-writer';
+import { publishVoicePendingBestEffort, voiceEventsConfigFromEnv } from './voice-events';
 import {
   appendMediaEligible,
   documentFileName,
   isOfficialWhatsAppJid,
   linksSenderToChat,
   OFFICIAL_WHATSAPP_NAME,
+  messageContextInfo,
   quotedReply,
 } from './ingest-extras';
+import { businessMessageText } from './business-message-text';
 import {
   DurablePayloadSource,
+  ensureDurableTables,
+  adoptPayloadTimestampShape,
+  applyPinnedChatSnapshot,
+  getMessageKeysForChat,
   getRawWAMessage,
-  MessageUnavailableError,
+  getRawWAMessagesByIds,
+  listCapturedPollUpdates,
+  listStoredContacts,
+  markMessageDeletedForMe as markCapabilityMessageDeletedForMe,
+  storeContact,
   storeRawWAMessage,
   unixSeconds,
 } from './durable-message-store';
@@ -209,6 +269,7 @@ import {
   normalizeGroupJid,
   normalizeGroupParticipantAction,
   ownParticipant,
+  parseGroupInvite,
   parseGroupJid,
   parseGroupParticipants,
   parseGroupSubject,
@@ -283,12 +344,14 @@ import {
   applyProfileUpdates,
   OwnProfilePhotoProvider,
   ProfileIo,
+  ProfilePhotoOutcome,
   ProfileUpdateInput,
   ProfileUpdateResult,
   readOwnProfile,
   readOwnProfilePhotoBytes,
   removeOwnProfilePhoto,
   setOwnProfilePhoto,
+  setPhotoForJid,
 } from './profile-service';
 import {
   buildPrivacyUpdate,
@@ -343,6 +406,40 @@ import {
   personId,
   phoneOfJid,
 } from './blocked-contacts';
+import { upsertChatState, MessageUnavailableError } from './durable-message-store';
+import {
+  buildChatModification as buildCapabilityChatModification,
+  buildContactMessage,
+  buildEventMessage,
+  buildPollMessage,
+  buildPresenceSnapshot,
+  buildPrivacyUpdate as buildCapabilityPrivacyUpdate,
+  CapabilityError,
+} from './whatsapp-capabilities';
+import {
+  aggregateCapturedPollVotes,
+  buildPollVoteContent as buildCapturedPollVoteContent,
+  decryptCapturedPollVotes,
+  parsePollCreationContent,
+  pollEncKeyFromStoredMessage,
+  validatePollVoteSelection,
+  type PollResultsEntry,
+  type StoredPollUpdate,
+} from './poll-votes';
+import { readEventResults } from './event-results';
+import { readPinnedMessages } from './pinned-store';
+import { pinMessageContent } from './pinned-messages';
+import { PinSendError, type PinSendInput } from './pinned-send';
+import { generateWAMessageContent } from '@whiskeysockets/baileys';
+import { buildEventResponse } from './event-responses';
+import { EventSendError, type EventSendInput } from './event-send';
+import {
+  NOVEDADES_MEDIA_MAX_BYTES,
+  NovedadesReaderError,
+  readNovedadesMediaStream,
+} from './novedades-reader';
+import type { ChannelSocketLike } from './novedades-channels';
+import { PreparedEvent, PreparedPoll, StructuredSendError } from './structured-send';
 import {
   appendCompanyToDisplayName,
   displayNameOrPhone,
@@ -361,7 +458,17 @@ import {
   presignExpirySeconds,
 } from './media-storage';
 import { buildAudioAttachmentsBeforeEmit, StoredMediaInfo } from './audio-attachments';
-import { notifyDashboard as dashboardNotify } from '@mcp-socialmedia/shared';
+import {
+  notifyDashboard as dashboardNotify,
+  notifyAccountState,
+  type ConnectorConnectionState,
+  sanitizeBaileysAuthDir,
+} from '@mcp-socialmedia/shared';
+
+import { readArchiveSnapshot, readCurrentArchiveSnapshot } from './archive-snapshot';
+import { enrichArchiveGroupNames } from './archive-group-names';
+import { streamLivenessOk } from './liveness';
+import { ConnectionFailureMetric, resolveWaVersion, vmImport } from './wa-version-guard';
 
 // WhatsApp Web message status enum → human/dashboard strings.
 // proto.WebMessageInfo.Status: ERROR=0, PENDING=1, SERVER_ACK=2, DELIVERY_ACK=3, READ=4, PLAYED=5
@@ -409,6 +516,8 @@ export interface WhatsAppMessage {
    * `{event}`, merged into messages.metadata. Never key material.
    */
   structured?: Record<string, unknown>;
+  /** Structured provider data for polls, events, and received reactions. */
+  metadata?: Record<string, unknown>;
   attachments?: Array<{
     type: string;
     url: string;
@@ -423,6 +532,10 @@ interface CachedChat {
   isGroup: boolean;
   unreadCount: number;
   timestamp: number;
+  archived?: boolean;
+  pinned?: boolean;
+  muteUntil?: number | null;
+  starred?: boolean;
 }
 
 type IngestSource = 'live' | 'baileys_history_sync';
@@ -436,6 +549,7 @@ interface IngestOptions {
    * offline) is new too — before 02-10 its media was never stored.
    */
   storeMedia?: boolean;
+  skipMediaDownload?: boolean;
   syncType?: string;
   isLatest?: boolean;
 }
@@ -443,6 +557,15 @@ interface IngestOptions {
 interface IngestResult {
   inserted: boolean;
   waMessage?: WhatsAppMessage;
+}
+
+export interface ChatHistoryRecoveryResult {
+  chatId: string;
+  status: 'requested' | 'recovered' | 'no_anchor' | 'cooldown';
+  requested: number;
+  placeholderRequests: number;
+  recovered: number;
+  retryAfterMs?: number;
 }
 
 export type WhatsAppSendFailureClass =
@@ -534,6 +657,17 @@ class TtlCache implements CacheStore {
   flushAll(): void {
     this.entries.clear();
   }
+}
+
+/**
+ * The status of a Baileys Boom. An IQ refusal from WhatsApp comes as
+ * `new Boom(text, { data: <code> })` (`assertNodeErrorFree`): its output says
+ * 500 and the real code (400, 403, 404…) is the number in `data`.
+ */
+export function boomStatus(e: any): number {
+  return Number(
+    typeof e?.data === 'number' ? e.data : (e?.output?.statusCode ?? e?.data?.statusCode)
+  );
 }
 
 export class WhatsAppSendError extends Error {
@@ -628,6 +762,46 @@ function actionableForFailure(failureClass: WhatsAppSendFailureClass, isGroup: b
     : 'The direct send failed. Check connector logs for the raw Baileys error.';
 }
 
+function numericProviderValue(value: unknown): number | undefined {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
+  if (
+    value &&
+    typeof value === 'object' &&
+    typeof (value as { toNumber?: unknown }).toNumber === 'function'
+  ) {
+    const numberValue = Number((value as { toNumber: () => number }).toNumber());
+    return Number.isFinite(numberValue) ? numberValue : undefined;
+  }
+  return undefined;
+}
+
+function unescapeVCardValue(value: string): string {
+  return value
+    .replace(/\\n/gi, '\n')
+    .replace(/\\([\\;,])/g, '$1')
+    .trim();
+}
+
+function parseVCardFields(vcard: unknown): {
+  phone?: string;
+  organization?: string;
+  email?: string;
+} {
+  if (typeof vcard !== 'string') return {};
+  const fields: { phone?: string; organization?: string; email?: string } = {};
+  for (const line of vcard.replace(/\\n/gi, '\n').split(/\r?\n/)) {
+    const separator = line.indexOf(':');
+    if (separator < 0) continue;
+    const property = line.slice(0, separator).toUpperCase();
+    const value = unescapeVCardValue(line.slice(separator + 1));
+    if (!value) continue;
+    if (property.startsWith('TEL')) fields.phone ||= value;
+    else if (property === 'ORG') fields.organization ||= value;
+    else if (property.startsWith('EMAIL')) fields.email ||= value;
+  }
+  return fields;
+}
+
 // LRU-ish cache mapping our exported waMessageId → full WAMessageKey (+ owning
 // chat) so we can react/forward/delete/download without keeping every message
 // in memory.
@@ -639,6 +813,32 @@ const KEY_CACHE_MAX = 2000;
  * explicit call persists it, after WhatsApp accepted it.
  */
 const OWN_MUTATION_ECHO_MS = 30_000;
+
+/**
+ * Cap for one inbound media download. WhatsApp documents reach 2 GB and
+ * buffering one OOM-killed this pod (SC-6631, MCPBackendOOMKilled 2026-11-25);
+ * oversized media is skipped, never downloaded.
+ */
+const WA_INBOUND_MEDIA_DEFAULT_MAX_BYTES = 512 * 1024 * 1024;
+
+export function inboundMediaMaxBytes(): number {
+  // CONTRACT: env.whatsapp-connector.max-inbound-media.v1
+  const raw = parseInt(process.env.WA_MAX_INBOUND_MEDIA_BYTES || '', 10);
+  return Number.isSafeInteger(raw) && raw > 0 ? raw : WA_INBOUND_MEDIA_DEFAULT_MAX_BYTES;
+}
+
+/** The sender's declared media size (attacker-controlled metadata — the
+ * stream cap in `readNovedadesMediaStream` is the real guard). */
+export function declaredMediaBytes(msg: WAMessage): number {
+  const c = normalizeMessageContent(msg.message);
+  const media =
+    c?.imageMessage ||
+    c?.videoMessage ||
+    c?.audioMessage ||
+    c?.documentMessage ||
+    c?.stickerMessage;
+  return Number(media?.fileLength ?? 0) || 0;
+}
 
 /** Options of the outbound edit/delete calls. */
 export interface MessageMutationRequest {
@@ -690,6 +890,17 @@ export interface GroupCreateResult {
   succeeded: number;
   failed: number;
   group: GroupStateView;
+}
+
+/** POST /groups/join. */
+export interface GroupJoinResult {
+  /** `…@g.us` of the group WhatsApp put this account in. */
+  groupId: string;
+  /** conversations.id written (ingest only), else null. */
+  conversationId: string | null;
+  subject: string;
+  persisted: boolean;
+  group: GroupStateView | null;
 }
 
 /** POST /groups/update. */
@@ -1210,6 +1421,97 @@ export interface LidPnInfo {
   e164: string;
 }
 
+/** Return true when a value is an identifier fallback rather than a name. */
+export function isWhatsAppJidLikeName(
+  value: string | null | undefined,
+  id?: string | null
+): boolean {
+  const name = typeof value === 'string' ? value.trim() : '';
+  if (!name) return true;
+  const bareId = typeof id === 'string' ? id.replace(/^[^:]+:/, '') : '';
+  return (
+    name === id ||
+    (!!bareId && name === bareId) ||
+    /@(lid|c\.us|s\.whatsapp\.net|g\.us|broadcast|newsletter)$/.test(name)
+  );
+}
+
+export interface WhatsAppContactIdentity {
+  ids: string[];
+  /** Address-book/business name when Baileys provides one. */
+  name?: string;
+  /** Remote user's profile/push name (`notify` in Baileys contacts). */
+  pushName?: string;
+}
+
+export type WhatsAppContactNameSource = 'saved' | 'push';
+
+export interface WhatsAppContactNameRecord {
+  name: string;
+  source: WhatsAppContactNameSource;
+}
+
+/** Saved/address-book names outrank the remote profile name. */
+export function preferWhatsAppContactName(
+  current: WhatsAppContactNameRecord | undefined,
+  incoming: WhatsAppContactNameRecord
+): WhatsAppContactNameRecord {
+  if (current?.source === 'saved' && incoming.source === 'push') return current;
+  return incoming;
+}
+
+/** Extract contact aliases and names without logging or exposing their values. */
+export function whatsappContactIdentity(contact: unknown): WhatsAppContactIdentity {
+  const value = (contact && typeof contact === 'object' ? contact : {}) as Record<string, unknown>;
+  const ids = Array.from(
+    new Set(
+      ['id', 'jid', 'lid', 'phoneNumber']
+        .filter(key => typeof value[key] === 'string')
+        .map(key => String(value[key]).trim())
+        .filter(Boolean)
+    )
+  );
+  const id = ids[0];
+  const candidate = (...keys: string[]): string | undefined => {
+    for (const key of keys) {
+      const candidate = value[key];
+      if (typeof candidate !== 'string') continue;
+      const clean = candidate.trim();
+      if (clean && !isWhatsAppJidLikeName(clean, id)) return clean;
+    }
+    return undefined;
+  };
+  const pushCandidate = (...keys: string[]): string | undefined => {
+    for (const key of keys) {
+      const candidate = value[key];
+      if (typeof candidate !== 'string') continue;
+      const clean = candidate.trim();
+      if (clean && !isWhatsAppJidLikeName(clean, id)) return clean;
+    }
+    return undefined;
+  };
+  return {
+    ids,
+    name: candidate('name'),
+    pushName: pushCandidate('notify', 'pushName', 'push_name', 'verifiedName'),
+  };
+}
+
+/** Pick a chat title while keeping group subjects separate from participant names. */
+export function chooseWhatsAppConversationName(options: {
+  id: string;
+  isGroup: boolean;
+  existingName?: string | null;
+  contactName?: string | null;
+  pushName?: string | null;
+  groupSubject?: string | null;
+}): string {
+  const candidates = options.isGroup
+    ? [options.groupSubject, options.existingName, options.id]
+    : [options.existingName, options.contactName, options.pushName, options.id];
+  return candidates.find(value => !isWhatsAppJidLikeName(value, options.id))?.trim() || options.id;
+}
+
 /**
  * If (and only if) the message's chat/sender is LID-addressed and Baileys
  * provided the alternate phone-number jid, return that PN jid + its E.164 form.
@@ -1250,35 +1552,100 @@ export function pnFromLidMessage(msg: WAMessage | undefined | null): LidPnInfo |
   return undefined;
 }
 
+/** Baileys 7's alternate direct-chat address can identify a PN echo as LID. */
+export function lidFromPnMessage(msg: WAMessage | undefined | null): string | undefined {
+  if (!pnJidToE164(msg?.key?.remoteJid)) return undefined;
+  const alternate = msg?.key?.remoteJidAlt;
+  if (typeof alternate !== 'string' || !/^\d+(?::\d+)?@lid$/.test(alternate)) return undefined;
+  return jidNormalizedUser(alternate);
+}
+
+/** Hard cap for one status media payload once decoded from base64: 10 MiB. */
+export const NOVEDADES_STATUS_MEDIA_MAX_BYTES = 10 * 1024 * 1024;
+export const NOVEDADES_STATUS_RECIPIENTS_MAX = 256;
+export const NOVEDADES_STATUS_IMAGE_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+export const NOVEDADES_STATUS_VIDEO_MIME_TYPES = new Set([
+  'video/mp4',
+  'video/3gpp',
+  'video/quicktime',
+]);
+const NOVEDADES_STATUS_TEXT_MAX_CHARS = 4096;
+// WhatsApp offers play-once for these media kinds only; the app proxy enforces
+// the same list in front of the connector, so a direct connector call cannot
+// smuggle a MIME the provider would refuse or, worse, silently downgrade.
+export { MEDIA_VIEW_ONCE_MIME_TYPES } from './media-quality';
+// Media captions are capped at the same width the app composer enforces, so a
+// direct connector call cannot smuggle a caption the UI would never allow.
+export const NOVEDADES_STATUS_CAPTION_MAX_CHARS = 1024;
+// rc13 exposes the font as a bare number; the WhatsApp text-status fonts are 1..5.
+export const NOVEDADES_STATUS_FONT_MIN = 1;
+export const NOVEDADES_STATUS_FONT_MAX = 5;
+
+export type NovedadesStatusType = 'text' | 'image' | 'video';
+
+export interface NovedadesStatusPublishInput {
+  type: NovedadesStatusType;
+  text?: string;
+  data?: Buffer;
+  mimeType?: string;
+  recipients: string[];
+  backgroundColor?: string;
+  font?: number;
+}
+
 /**
- * INFRA-288 (P1 of INFRA-112): limits for the reconnect history backfill.
+ * WhatsApp answered a status send without a message id. The connector cannot
+ * claim success, and the route must not retry automatically: the original
+ * dispatch may already have reached the audience.
+ */
+export class StatusSendUncertainError extends Error {
+  constructor() {
+    super(
+      'WhatsApp returned no message id for the status send; the outcome is uncertain and will not be retried automatically'
+    );
+    this.name = 'StatusSendUncertainError';
+  }
+}
+/**
+ * INFRA-288 (P1 of INFRA-112) + INFRA-1665: limits for the reconnect catch-up.
  *
  * When a Baileys socket drops, WhatsApp keeps the messages that arrived while
  * offline only in the phone; the reconnect itself replays nothing. So on every
- * `connection.update: open` we ask for the dropped window — bounded, never
- * unbounded history. Pure function of env so the constructor and the tests
- * share one reading of the flags:
+ * `connection.update: open` we walk each chat FORWARD from its newest known
+ * message until a batch brings nothing newer — no fixed lookback window, so a
+ * cut longer than any hour cap still closes. Pure function of env so the
+ * constructor and the tests share one reading of the flags:
  *
- * - WA_RECONNECT_BACKFILL_WINDOW_HOURS (default 6): how far back the dropped
- *   window reaches. Hard defensive ceiling 24h.
- * - WA_RECONNECT_BACKFILL_MAX_MESSAGES (default 500): total messages asked for
- *   per burst. Hard defensive ceiling 1000.
+ * - WA_RECONNECT_BACKFILL_MAX_MESSAGES (default 2000): total messages asked for
+ *   per run. Hard defensive ceiling 20000. `0` or negative = feature OFF.
+ * - WA_RECONNECT_BACKFILL_MAX_MINUTES (default 15): wall-clock ceiling for one
+ *   run. Hard defensive ceiling 120. `0` or negative = no time cap.
+ * - WA_RECONNECT_BACKFILL_MIN_DOWNTIME_MINUTES (default 15, DGX-2122): how long
+ *   the socket must have been DOWN before an `open` asks for catch-up at all —
+ *   the downtime decides WHEN, never how much (the ceilings above stay Dani's).
+ *   A seconds-long blip is re-delivered by WhatsApp on resume; asking for 2000
+ *   messages over 40 chats after every one is what the phone shows as a
+ *   permanent "sincronizándose". Hard defensive ceiling 120. `0` or negative =
+ *   no gate (catch up on every open, the pre-DGX-2122 behaviour).
  *
- * `0` or negative on either flag disables the feature entirely (zero fetches).
  * Batch per chat is 50 — the maximum the Postgres-side history machinery
- * (backfillHistory / messaging-history.set) handles per request.
+ * (backfillHistory / messaging-history.set) handles per request; the phone
+ * usually answers a whole contiguous chunk regardless.
  */
 export function reconnectBackfillLimitsFromEnv(
   env: NodeJS.ProcessEnv = process.env
-): { windowMs: number; maxMessages: number; batchSize: number } | null {
-  const rawHours = parseInt(env.WA_RECONNECT_BACKFILL_WINDOW_HOURS ?? '', 10);
+): { maxMessages: number; maxRunMs: number; minDowntimeMs: number; batchSize: number } | null {
   const rawMax = parseInt(env.WA_RECONNECT_BACKFILL_MAX_MESSAGES ?? '', 10);
-  const hours = Number.isNaN(rawHours) ? 6 : rawHours;
-  const max = Number.isNaN(rawMax) ? 500 : rawMax;
-  if (hours <= 0 || max <= 0) return null;
+  const rawMinutes = parseInt(env.WA_RECONNECT_BACKFILL_MAX_MINUTES ?? '', 10);
+  const rawMinDowntime = parseInt(env.WA_RECONNECT_BACKFILL_MIN_DOWNTIME_MINUTES ?? '', 10);
+  const max = Number.isNaN(rawMax) ? 2000 : rawMax;
+  if (max <= 0) return null;
+  const minutes = Number.isNaN(rawMinutes) ? 15 : rawMinutes;
+  const minDowntime = Number.isNaN(rawMinDowntime) ? 15 : rawMinDowntime;
   return {
-    windowMs: Math.min(hours, 24) * 60 * 60 * 1000,
-    maxMessages: Math.min(max, 1000),
+    maxMessages: Math.min(max, 20000),
+    maxRunMs: minutes > 0 ? Math.min(minutes, 120) * 60_000 : 0,
+    minDowntimeMs: minDowntime > 0 ? Math.min(minDowntime, 120) * 60_000 : 0,
     batchSize: 50,
   };
 }
@@ -1305,6 +1672,16 @@ export interface BaileysClientOptions {
 
 export class BaileysClient extends EventEmitter {
   private sock: WASocket | null = null;
+  private archiveSnapshotSync: {
+    socket: WASocket;
+    promise: Promise<{
+      version: number;
+      records: number;
+      chats: number;
+      archived: number;
+      created: number;
+    }>;
+  } | null = null;
   private readonly quietQr: boolean;
   private readonly ingest: boolean;
   private sessionPath: string;
@@ -1314,6 +1691,7 @@ export class BaileysClient extends EventEmitter {
   private credsSavedHook: (() => void) | null = null;
   private sessionInvalidatedHook: (() => Promise<void> | void) | null = null;
   private logger: pino.Logger;
+  private readonly connectionFailures: ConnectionFailureMetric;
 
   // State exposed via getStatus()/getCachedState()/isConnected()
   private ready = false;
@@ -1334,6 +1712,9 @@ export class BaileysClient extends EventEmitter {
     10
   );
   private readonly initializeMaxMs = parseInt(process.env.WA_INITIALIZE_MAX_MS || '180000', 10);
+  // INFRA-1662: gracia antes de que el health anónimo dé 503 y kubelet reinicie el pod.
+  private readonly livenessGraceMs =
+    parseInt(process.env.WA_LIVENESS_GRACE_MINUTES || '30', 10) * 60_000;
   private readonly retryMessageCacheTtlMs = parseInt(
     process.env.WA_RETRY_MESSAGE_CACHE_TTL_MS || String(24 * 60 * 60 * 1000),
     10
@@ -1346,12 +1727,31 @@ export class BaileysClient extends EventEmitter {
   // import source; this flag lets Baileys fill whatever WhatsApp sends during
   // a fresh device link without treating those messages as live events.
   private readonly historySyncOnLogin = process.env.WA_HISTORY_SYNC_ON_LOGIN === 'true';
-  // INFRA-288: bounded backfill of the window dropped between a disconnect and
-  // the reconnect. null = feature off (a 0/negative flag). Read once at
+  // INFRA-288 / INFRA-1665: bounded catch-up of the gap between a disconnect
+  // and the reconnect. null = feature off (a 0/negative flag). Read once at
   // construction like the other WA_* knobs.
   private readonly reconnectBackfillLimits = reconnectBackfillLimitsFromEnv();
   private lastReconnectBackfillAt = 0;
   private reconnectBackfillInFlight = false;
+  // DGX-2122: the silent-session watchdog closes a stream that was dead for
+  // hours, but the socket itself is only down seconds — the downtime gate
+  // cannot see that hole, so the watchdog declares it here for the next open.
+  private forceBackfillOnNextOpen = false;
+  // The phone answers an on-demand history request with `messaging-history.set`;
+  // this holds the loop's waiter so batch N+1 only goes out after batch N landed.
+  private pendingHistoryBatch: ((batch: Map<string, number>) => void) | null = null;
+  private readonly historyBatchTimeoutMs = parseInt(
+    process.env.WA_RECONNECT_BACKFILL_BATCH_TIMEOUT_MS || '20000',
+    10
+  );
+  // INFRA-1665 defect 4: Baileys can keep a socket "open" while delivering
+  // nothing. A connected session with no live upsert for this long is probed
+  // (INFRA-1740) and, only if the probe gets no answer, forced to reconnect
+  // (whose open branch re-runs the catch-up). 0/negative = off.
+  private readonly staleMessagesMs =
+    Math.max(0, parseInt(process.env.WA_RECONNECT_STALE_MESSAGES_MINUTES || '120', 10)) * 60_000;
+  private lastLiveMessageAt = 0;
+  private lastStaleCheckAt = 0;
   // F1.7 honest voice — OFF by default. Enabled (with S3_PUBLIC_ENDPOINT) only
   // on the professional deployment: awaits the voice-note upload before the
   // NATS emit so the event carries a presigned audio URL synapse can
@@ -1361,6 +1761,12 @@ export class BaileysClient extends EventEmitter {
     process.env.WA_AUDIO_PREEMIT_TIMEOUT_MS || '15000',
     10
   );
+  // DGX-1640: after an AUDIO/PTT row lands pending, publish eventos.whatsapp.voice.pending
+  // to Synapse so the resident worker transcribes it (replaces the 5-min CronJob). Env-gated:
+  // null (no SYNAPSE_EVENTOS_URL / secret) = no traffic, with a warning per
+  // voice note (DGX-2106: a stored audio with no queued event is visible).
+  private readonly voiceEvents = voiceEventsConfigFromEnv();
+  private mediaPersistenceLocks = new Map<string, Promise<void>>();
 
   // me — populated on `connection.update { connection: 'open' }`
   private meJid: string | null = null;
@@ -1371,7 +1777,8 @@ export class BaileysClient extends EventEmitter {
   private chatStore = new Map<string, CachedChat>(); // by normalised JID
   // Display names indexed by raw participant JID — populated when we ingest
   // a message; used by the presence.update handler to label "X is typing…".
-  private contactNames = new Map<string, string>();
+  private contactNames = new Map<string, WhatsAppContactNameRecord>();
+  private contactAliasGroups = new Map<string, Set<string>>();
   // Track which JIDs we've already presenceSubscribed to so we don't spam.
   // Subscriptions belong to a socket: cleared on every open / close.
   private presenceSubscribed = new Set<string>();
@@ -1384,6 +1791,10 @@ export class BaileysClient extends EventEmitter {
   private blocklistCache = new BlocklistCache();
   // Last forced re-subscribe per chat (a read refreshes an expired presence).
   private presenceRefreshedAt = new Map<string, number>();
+  private presenceState = new Map<
+    string,
+    { status: string; lastSeen?: number; participantId?: string; observedAt: number }
+  >();
   private groupMetaCache = new Map<string, GroupMetadata>(); // by raw JID
   /**
    * Private invites WhatsApp handed back with a refused add (403), by
@@ -1412,6 +1823,28 @@ export class BaileysClient extends EventEmitter {
   private userDevicesCache: CacheStore;
   private placeholderResendCache: CacheStore;
   private historyBackfillRequestedUntil = 0;
+  private readonly historyRecoveryAnchors = new Map<string, WAMessage>();
+  private readonly historyRecoveryRequestedAt = new Map<string, number>();
+  private readonly historyRecoveryInFlight = new Map<string, Promise<ChatHistoryRecoveryResult>>();
+  private readonly receiptHistoryRecovery = new ReceiptHistoryRecovery({
+    anchor: receiptRecoveryAnchor,
+    fetch: (count, key, timestampMs) => {
+      if (!this.sock || !this.isConnected())
+        return Promise.reject(new Error('WhatsApp disconnected'));
+      return this.sock.fetchMessageHistory(count, key, timestampMs);
+    },
+    persist: async (target, message) => {
+      if (!this.ingest || target.account !== connectorAccount())
+        throw new Error('Receipt recovery account changed');
+      // Only captured provider receipt fields are written. This never ingests
+      // the content, discovers today's members, or opens a full backfill window.
+      for (const receipt of message.userReceipt || []) {
+        await this.persistParticipantReceipt(target.chatId, target.messageId, receipt);
+      }
+      const status = typeof message.status === 'number' ? mapWaStatus(message.status) : null;
+      if (status) await recordAggregateStatus(target.chatId, target.messageId, status);
+    },
+  });
 
   constructor(sessionPath: string, encryptionKey: string, options: BaileysClientOptions = {}) {
     super();
@@ -1425,6 +1858,7 @@ export class BaileysClient extends EventEmitter {
         options: { colorize: true },
       },
     });
+    this.connectionFailures = new ConnectionFailureMetric(vmImport(line => this.logger.warn(line)));
     this.retryMessageCache = new TtlCache(this.retryMessageCacheTtlMs, this.retryMessageCacheMax);
     this.msgRetryCounterCache = new TtlCache(60 * 60 * 1000, 10000);
     this.userDevicesCache = new TtlCache(5 * 60 * 1000, 10000);
@@ -1465,28 +1899,53 @@ export class BaileysClient extends EventEmitter {
           );
         }
         await ensureHistoryTables();
+        await ensureDurableTables();
+        await ensureMessageReceiptTables();
+        await adoptPayloadTimestampShape();
+        await ensureNovedadesTables();
       }
 
       const authDir = this.authDir();
       await fsp.mkdir(authDir, { recursive: true });
+      // DGX-2128: a truncated auth file (relic of the pre-atomic writes on the
+      // long-lived PVC) makes useMultiFileAuthState throw AuthFileCorruptError
+      // on every access to that identity. Drop the unrecoverable ones first so
+      // the session loads clean and Baileys rebuilds them; creds.json is left
+      // untouched so a corrupt pairing state stays a loud failure.
+      await sanitizeBaileysAuthDir(authDir, msg => this.logger.warn(msg));
       const { state, saveCreds } = await useMultiFileAuthState(authDir);
-      const { version, isLatest } = await fetchLatestBaileysVersion().catch(() => ({
-        version: [2, 3000, 1015901307] as [number, number, number],
-        isLatest: false,
-      }));
-      this.logger.info(`Baileys WA version=${version.join('.')} latest=${isLatest}`);
+      const version = await resolveWaVersion(this.sessionPath, this.logger);
       const baileysLogger = pino({ level: 'warn' }) as any;
+      // Baileys parks an app-state collection on a missing sync key and waits for the phone
+      // to push the key — it never asks for it. Ask once per socket (app-state-key-request.ts);
+      // a skipped ask (no meJid yet) is retried on the next park, ~10 min later.
+      const requestedAppStateKeys = new Set<string>();
+      const rawBaileysWarn = baileysLogger.warn.bind(baileysLogger);
+      baileysLogger.warn = (...args: unknown[]) => {
+        rawBaileysWarn(...args);
+        const keyIds = extractMissingKeyIds(args);
+        if (!keyIds.length || !this.sock || !this.meJid) return;
+        void requestMissingAppStateKeys(
+          this.sock as unknown as AppStateKeyRequestSocket,
+          this.meJid,
+          keyIds,
+          requestedAppStateKeys,
+          line => this.logger.warn(line)
+        );
+      };
 
       this.sock = makeWASocket({
+        ...whatsappSocketOptions(),
         version,
         auth: {
           creds: state.creds,
           keys: makeCacheableSignalKeyStore(state.keys, baileysLogger),
         },
         printQRInTerminal: false,
-        browser: this.historySyncOnLogin
-          ? Browsers.macOS('Desktop')
-          : ['mcp-socialmedia', 'Chrome', '1.0.0'],
+        browser:
+          this.historySyncOnLogin && !state.creds.me
+            ? Browsers.macOS('Desktop')
+            : ['mcp-socialmedia', 'Chrome', '1.0.0'],
         // Use a dedicated pino logger silencing inner noise; bumping to info
         // is too chatty.
         logger: baileysLogger,
@@ -1559,6 +2018,7 @@ export class BaileysClient extends EventEmitter {
   }
 
   private async destroyCurrentSocket(reason: string): Promise<void> {
+    this.receiptHistoryRecovery.stop();
     const sock = this.sock;
     this.sock = null;
     if (!sock) return;
@@ -1613,7 +2073,13 @@ export class BaileysClient extends EventEmitter {
         // emits chats.update events whose handler persists unread_count +
         // archived to the DB, so the dashboard shows the real badges without
         // waiting for new traffic. Fire-and-forget; safe if it fails.
-        void this.resyncChatState('connection-open');
+        void this.resyncChatState('connection-open')
+          .then(() => this.syncArchiveSnapshot())
+          .catch(error => {
+            this.logger.warn(
+              `Archive snapshot sync failed: ${error instanceof Error ? error.message : String(error)}`
+            );
+          });
         // Subscribe to presence for the most-recently-active chats so we
         // receive "composing"/"recording" updates and can forward typing
         // indicators to the dashboard. baileys auto-renews subscriptions
@@ -1625,6 +2091,13 @@ export class BaileysClient extends EventEmitter {
         // history there. Fire-and-forget; must never break this handler.
         void this.backfillReconnectWindow().catch(e =>
           this.logger.warn(`reconnect backfill failed: ${e?.message || e}`)
+        );
+        // DGX-2119: a community's announcement group is reported with the
+        // community, not among the account's chats, and only admins write to
+        // it, so a silent one never reaches ingestMessage and the dashboard
+        // has no conversation to open. Register it from the community itself.
+        void this.registerCommunityAnnouncementConversations().catch(e =>
+          this.logger.warn(`community announcement registration failed: ${e?.message || e}`)
         );
         return;
       }
@@ -1639,6 +2112,12 @@ export class BaileysClient extends EventEmitter {
         this.lastState = `CLOSED:${statusCode || 'unknown'}`;
         this.logger.warn(`WhatsApp socket closed: ${reason}`);
         this.emit('disconnected');
+        // DGX-2192 P2: announce the drop (any close is a state change; the
+        // loggedOut branch below keeps lastState distinct but the state class is
+        // still disconnected).
+        void notifyAccountState('whatsapp', 'disconnected');
+        // SKIRM-815: a rejected WA version closes with exactly this; alert WhatsAppConnectionFailure.
+        if (this.ingest && reason === 'Connection Failure') void this.connectionFailures.failed();
 
         if (this.intentionalDisconnect) {
           return;
@@ -1673,8 +2152,26 @@ export class BaileysClient extends EventEmitter {
     sock.ev.on('messages.upsert', async ({ messages, type }) => {
       if (type !== 'notify' && type !== 'append') return;
       const isLive = type === 'notify';
+      // INFRA-1665: live traffic is the proof that the socket delivers, not
+      // just that its state says CONNECTED.
+      if (isLive) this.lastLiveMessageAt = Date.now();
       for (const msg of responsesLast(messages)) {
-        if (!msg.message) continue;
+        if (
+          !msg.message &&
+          msg.messageStubType !== proto.WebMessageInfo.StubType.CIPHERTEXT &&
+          !novedadesKind(msg.key)
+        )
+          continue;
+        // DGX-1587: sending from any device (the phone) means that chat was opened —
+        // WhatsApp clears its badge there and the linked session never hears about
+        // it (read state is per-device). Zero it here, store and DB, so the
+        // dashboard does not keep a phantom "1" after the owner replies.
+        if (msg.key?.fromMe && msg.key.remoteJid) {
+          const sentNorm = this.normalizeJid(msg.key.remoteJid);
+          const sentChat = this.chatStore.get(sentNorm);
+          if (sentChat) sentChat.unreadCount = 0;
+          void setCanonicalChatState(sentNorm, { unreadCount: 0 });
+        }
         try {
           await this.ingestMessage(msg, {
             source: isLive ? 'live' : 'baileys_history_sync',
@@ -1688,7 +2185,10 @@ export class BaileysClient extends EventEmitter {
     });
 
     sock.ev.on('messaging-history.set', async update => {
-      const { chats, messages, isLatest, syncType } = update;
+      // Own on-demand replies are receipt-only, including when the ordinary
+      // history ingest gate is closed. Their other messages stay untouched.
+      if (await this.receiptHistoryRecovery.consume(update)) return;
+      const { chats, contacts, messages, isLatest, syncType } = update;
       // The patched Baileys carries HistorySync field 19 (NCT salt) here. It is
       // logged before the ingest gate: the INITIAL_BOOTSTRAP of a pairing
       // brings it even when message history is not ingested.
@@ -1697,10 +2197,36 @@ export class BaileysClient extends EventEmitter {
         this.logger.info(`NCT salt received in history sync (syncType=${syncType})`);
       }
       // chats: Chat[] (Baileys type). Refresh in-memory chat store.
+      const chatNameWrites: Promise<unknown>[] = [];
       for (const c of chats) {
         if (!c.id) continue;
-        this.rememberChatSnapshot(c);
+        if (novedadesKind({ remoteJid: c.id })) continue;
+        const isGroup = !!isJidGroup(c.id);
+        const norm = this.normalizeJid(c.id);
+        this.rememberHistorySnapshotMessages((c as any).messages);
+        const pinned = chatPinState(c);
+        this.chatStore.set(norm, {
+          id: norm,
+          rawJid: c.id,
+          name: !isGroup ? this.savedContactNameFor(c.id, norm) || c.name || c.id : c.name || c.id,
+          isGroup,
+          unreadCount: c.unreadCount || 0,
+          timestamp: Number(c.conversationTimestamp || 0),
+          archived: typeof (c as any).archived === 'boolean' ? (c as any).archived : undefined,
+          pinned,
+        });
+        if (c.name && !isWhatsAppJidLikeName(c.name, norm)) {
+          chatNameWrites.push(
+            setConversationName(norm, c.name, { authoritative: isGroup }).catch(() => {})
+          );
+        }
+        this.persistChatSnapshotState(norm, c, pinned);
       }
+      // A history snapshot carries saved contact names independently of chat
+      // titles. Persist them before messages can recreate an older title.
+      await Promise.all(chatNameWrites);
+      await this.applyHistoryContacts(contacts || []);
+      for (const message of messages) this.rememberHistoryRecoveryAnchor(message);
       if (!this.historySyncOnLogin && Date.now() > this.historyBackfillRequestedUntil) return;
       this.logger.info(
         `history.set received chats=${chats.length} messages=${messages.length} isLatest=${isLatest}`
@@ -1728,7 +2254,9 @@ export class BaileysClient extends EventEmitter {
           this.logger.warn(`history ingest failed for ${m.key?.id}: ${e?.message || e}`);
         }
       }
+      const newestByChat = new Map<string, number>();
       for (const [conversationId, state] of Array.from(byChat.entries())) {
+        if (state.newest) newestByChat.set(conversationId, state.newest.waTimestamp.getTime());
         await recordHistorySyncProgress({
           conversationId,
           oldestMessageId: state.oldest?.waMessageId,
@@ -1740,12 +2268,17 @@ export class BaileysClient extends EventEmitter {
           this.logger.warn(`history state update failed for ${conversationId}: ${e?.message || e}`)
         );
       }
+      // INFRA-1665: this batch is the answer the reconnect catch-up is waiting
+      // on; its newest timestamp per chat tells the loop where to page next.
+      if (this.pendingHistoryBatch) this.settleHistoryBatch(newestByChat);
     });
 
     sock.ev.on('chats.update', updates => {
       for (const u of updates) {
         if (!u.id) continue;
+        if (novedadesKind({ remoteJid: u.id })) continue;
         const norm = this.normalizeJid(u.id);
+        const pinned = chatPinState(u);
         const prev = this.chatStore.get(norm);
         if (prev) {
           if (typeof u.unreadCount === 'number') {
@@ -1753,7 +2286,19 @@ export class BaileysClient extends EventEmitter {
             prev.unreadCount = u.unreadCount < 0 ? Math.max(prev.unreadCount, 1) : u.unreadCount;
           }
           if (u.conversationTimestamp) prev.timestamp = Number(u.conversationTimestamp);
-          if ((u as any).name) prev.name = (u as any).name;
+          if (typeof (u as any).archived === 'boolean') prev.archived = (u as any).archived;
+          if (pinned !== undefined) prev.pinned = pinned;
+          if (typeof (u as any).mute === 'number') prev.muteUntil = Number((u as any).mute);
+          if ((u as any).name) {
+            prev.name = !prev.isGroup
+              ? this.savedContactNameFor(u.id, norm) || (u as any).name
+              : (u as any).name;
+            if (!isWhatsAppJidLikeName(prev.name, norm)) {
+              void setConversationName(norm, prev.name, {
+                authoritative: prev.isGroup || !!this.savedContactNameFor(u.id, norm),
+              }).catch(() => {});
+            }
+          }
           this.emit('chat-update', {
             waChatId: prev.id,
             updateType: 'NAME_CHANGED',
@@ -1776,16 +2321,54 @@ export class BaileysClient extends EventEmitter {
         // A timer change of either side (EPHEMERAL_SETTING, also the echo of
         // our own POST /chats/disappearing) arrives as this delta.
         void recordInboundEphemeral(norm, ephemeralFromBaileys(u, 'change'));
+        void upsertChatState(norm, {
+          ...(arch === undefined ? {} : { archived: arch }),
+          ...(typeof u.unreadCount === 'number' ? { unreadCount: uc } : {}),
+          ...(pinned === undefined ? {} : { pinned }),
+          ...(typeof (u as any).mute === 'number' ? { muteUntil: Number((u as any).mute) } : {}),
+        }).catch(() => {});
       }
     });
 
     sock.ev.on('chats.upsert', upserts => {
       for (const c of upserts) {
         if (!c.id) continue;
-        this.rememberChatSnapshot(c);
+        if (novedadesKind({ remoteJid: c.id })) continue;
+        const norm = this.normalizeJid(c.id);
+        this.rememberHistorySnapshotMessages((c as any).messages);
+        const pinned = chatPinState(c);
+        this.chatStore.set(norm, {
+          id: norm,
+          rawJid: c.id,
+          name: !isJidGroup(c.id)
+            ? this.savedContactNameFor(c.id, norm) || c.name || c.id
+            : c.name || c.id,
+          isGroup: !!isJidGroup(c.id),
+          unreadCount: c.unreadCount || 0,
+          timestamp: Number(c.conversationTimestamp || 0),
+          archived: typeof (c as any).archived === 'boolean' ? (c as any).archived : undefined,
+          pinned,
+        });
+        if (c.name && !isWhatsAppJidLikeName(c.name, norm)) {
+          void setConversationName(norm, this.savedContactNameFor(c.id, norm) || c.name, {
+            authoritative: !!isJidGroup(c.id) || !!this.savedContactNameFor(c.id, norm),
+          }).catch(() => {});
+        }
+        this.persistChatSnapshotState(norm, c, pinned);
         // Subscribe to presence so we get typing updates for this chat.
         void this.presenceSubscribeSilent(c.id);
       }
+    });
+
+    // Baileys may deliver an address-book name as `name`, but many versions
+    // only provide `notify` (the contact's push name). Keep both aliases so a
+    // LID-addressed message can still resolve a PN contact, and persist the
+    // best name per account without mixing the two connector instances.
+    sock.ev.on('contacts.upsert' as any, (contacts: unknown[]) => {
+      for (const contact of contacts || []) this.applyContactIdentity(contact);
+    });
+    sock.ev.on('contacts.update' as any, (contacts: unknown[]) => {
+      for (const contact of contacts || []) this.applyContactIdentity(contact);
     });
 
     // Presence updates → typing indicator. Payload shape:
@@ -1805,12 +2388,19 @@ export class BaileysClient extends EventEmitter {
             p
           );
           const status = p?.lastKnownPresence;
+          const participantId = this.normalizeJid(participantJid);
+          const presenceKey = `${convId}:${participantId}`;
+          this.presenceState.set(presenceKey, {
+            status: typeof status === 'string' ? status : 'unknown',
+            ...(typeof p?.lastSeen === 'number' ? { lastSeen: p.lastSeen } : {}),
+            participantId,
+            observedAt: Date.now(),
+          });
+          this.emit('presence-update', buildPresenceSnapshot(convId, p, participantId));
           if (status !== 'composing' && status !== 'recording') continue;
           // Lookup display name from the participants we've seen
           const name =
-            this.contactNames.get(participantJid) ||
-            this.contactNames.get(this.normalizeJid(participantJid)) ||
-            null;
+            this.contactNameFor(participantJid, this.normalizeJid(participantJid)) || null;
           void dashboardNotify('/_connector/typing', {
             conversation_id: convId,
             sender_id: participantJid,
@@ -1840,6 +2430,12 @@ export class BaileysClient extends EventEmitter {
     sock.ev.on('messages.update', updates => {
       for (const u of updates) {
         if (!u.key?.id) continue;
+        if (novedadesKind(u.key)) {
+          void ingestNovedadesUpdate(u.key, u.update, this.novedadesIngestStore()).catch(error =>
+            this.logger.warn(`Novedades update persistence failed: ${error?.message || error}`)
+          );
+          continue;
+        }
         const waMessageId = u.key.id;
         const stubParams = (u.update as any)?.messageStubParameters;
         const ackErrorCode = Array.isArray(stubParams) ? String(stubParams[0] || '') : undefined;
@@ -1852,7 +2448,28 @@ export class BaileysClient extends EventEmitter {
         if (typeof st === 'number') {
           const mapped = mapWaStatus(st);
           if (mapped) {
-            void setMessageStatus(waMessageId, mapped).catch(() => {});
+            if (u.key.remoteJid && u.key.fromMe !== false) {
+              void this.recordProviderStatus(u.key.remoteJid, waMessageId, mapped).catch(error =>
+                this.logger.warn(`Message status persistence failed: ${error?.message || error}`)
+              );
+              // rc13 direct receipt updates carry attrs.t in update.messageTimestamp
+              // (messages-recv.js). Groups use their separate participant event.
+              const at = receiptTime(u.update.messageTimestamp);
+              if (
+                !this.isGroupJid(u.key.remoteJid) &&
+                at &&
+                (mapped === 'delivered' || mapped === 'read')
+              ) {
+                void this.persistParticipantReceipt(u.key.remoteJid, waMessageId, {
+                  userJid: u.key.remoteJid,
+                  ...(mapped === 'delivered'
+                    ? { receiptTimestamp: u.update.messageTimestamp }
+                    : { readTimestamp: u.update.messageTimestamp }),
+                }).catch(error =>
+                  this.logger.warn(`Direct receipt persistence failed: ${error?.message || error}`)
+                );
+              }
+            }
             if (mapped === 'failed') {
               const failureClass: WhatsAppSendFailureClass =
                 ackErrorCode === '463' ? 'account_restricted' : 'unknown';
@@ -1877,16 +2494,18 @@ export class BaileysClient extends EventEmitter {
     });
 
     // Receipts from individual recipients (group "✓✓ for everyone" or read).
-    sock.ev.on('message-receipt.update' as any, (updates: any[]) => {
+    sock.ev.on('message-receipt.update', updates => {
       for (const u of updates || []) {
         const waMessageId = u?.key?.id;
-        const t: 'read' | 'delivered' | null = u?.receipt?.readTimestamp
-          ? 'read'
-          : u?.receipt?.receiptTimestamp
-            ? 'delivered'
-            : null;
+        if (waMessageId && u.key.remoteJid && u.key.fromMe !== false && !novedadesKind(u.key)) {
+          void this.persistParticipantReceipt(u.key.remoteJid, waMessageId, u.receipt).catch(
+            error =>
+              this.logger.warn(`Message receipt persistence failed: ${error?.message || error}`)
+          );
+        }
+        const t = directReceiptStatus(u);
         if (waMessageId && t) {
-          void setMessageStatus(waMessageId, t).catch(() => {});
+          void this.recordProviderStatus(u.key.remoteJid!, waMessageId, t).catch(() => {});
         }
       }
     });
@@ -1935,10 +2554,165 @@ export class BaileysClient extends EventEmitter {
     });
   }
 
+  private persistChatSnapshotState(
+    normalizedId: string,
+    chat: { unreadCount?: number | null; archived?: unknown },
+    pinned: boolean | undefined
+  ): void {
+    const archived = typeof chat.archived === 'boolean' ? chat.archived : undefined;
+    const unreadCount = chat.unreadCount || 0;
+    void upsertChatState(normalizedId, {
+      ...(archived === undefined ? {} : { archived }),
+      ...(pinned === undefined ? {} : { pinned }),
+      unreadCount,
+    }).catch(() => {});
+    void setCanonicalChatState(normalizedId, {
+      unreadCount,
+      archived,
+      pinnedAt: pinFromBaileys(chat),
+      mute: muteFromBaileys(chat, 'snapshot'),
+    });
+    void recordInboundEphemeral(normalizedId, ephemeralFromBaileys(chat, 'snapshot'));
+  }
+
+  private mergeContactAliases(ids: string[]): Set<string> {
+    const aliases = new Set(ids.filter(Boolean));
+    for (const id of Array.from(aliases)) {
+      const existing = this.contactAliasGroups.get(id);
+      if (!existing) continue;
+      for (const alias of existing) aliases.add(alias);
+    }
+    for (const alias of aliases) this.contactAliasGroups.set(alias, aliases);
+    return aliases;
+  }
+
+  private rememberContactName(
+    ids: string[],
+    name: string,
+    source: WhatsAppContactNameSource
+  ): WhatsAppContactNameRecord | undefined {
+    const cleanName = name.trim();
+    if (!cleanName || !ids.length) return undefined;
+    const aliases = this.mergeContactAliases(ids);
+    const incoming = { name: cleanName, source } satisfies WhatsAppContactNameRecord;
+    let effective = incoming;
+    if (source === 'push') {
+      effective =
+        Array.from(aliases)
+          .map(alias => this.contactNames.get(alias))
+          .find(record => record?.source === 'saved') || incoming;
+    }
+    for (const alias of aliases) {
+      const current = this.contactNames.get(alias);
+      this.contactNames.set(alias, preferWhatsAppContactName(current, effective));
+    }
+    const effectiveName = this.contactNameFor(...Array.from(aliases));
+    if (!effectiveName) return undefined;
+    const saved = Array.from(aliases).some(
+      alias => this.contactNames.get(alias)?.source === 'saved'
+    );
+    return { name: effectiveName, source: saved ? 'saved' : 'push' };
+  }
+
+  private contactNameFor(...ids: string[]): string | undefined {
+    const aliases = this.mergeContactAliases(ids);
+    const records = Array.from(aliases)
+      .map(alias => this.contactNames.get(alias))
+      .filter((record): record is WhatsAppContactNameRecord => !!record);
+    return records.find(record => record.source === 'saved')?.name || records[0]?.name;
+  }
+
+  private savedContactNameFor(...ids: string[]): string | undefined {
+    const aliases = this.mergeContactAliases(ids);
+    return Array.from(aliases)
+      .map(alias => this.contactNames.get(alias))
+      .find(record => record?.source === 'saved')?.name;
+  }
+
+  private async applyHistoryContacts(contacts: unknown[]): Promise<void> {
+    await Promise.all(contacts.map(contact => this.applyContactIdentity(contact)));
+  }
+
+  private applyContactIdentity(contact: unknown): Promise<void> {
+    const identity = whatsappContactIdentity(contact);
+    const displayName = identity.name || identity.pushName;
+    if (!displayName || !identity.ids.length) return Promise.resolve();
+
+    const source: WhatsAppContactNameSource = identity.name ? 'saved' : 'push';
+    const prepared = identity.ids.map(originalId =>
+      /^\d{6,15}$/.test(originalId) ? `${originalId}@s.whatsapp.net` : originalId
+    );
+    const normalizedIds = prepared.map(id => this.normalizeJid(id));
+    const effective = this.rememberContactName(
+      [...prepared, ...normalizedIds],
+      displayName,
+      source
+    );
+    if (!effective) return Promise.resolve();
+
+    const writes: Promise<unknown>[] = [];
+
+    for (let index = 0; index < prepared.length; index += 1) {
+      const rawId = prepared[index];
+      const normalizedId = normalizedIds[index];
+      const effectiveName = effective.name;
+
+      const chat = this.chatStore.get(normalizedId);
+      if (!isJidGroup(normalizedId)) {
+        // Contact events can arrive before the chat snapshot after a restart.
+        // Persist the candidate independently so an authoritative rename is
+        // not lost when the in-memory chat store is still empty.
+        writes.push(
+          setConversationName(normalizedId, displayName, {
+            authoritative: source === 'saved',
+          }).catch(() => {})
+        );
+      }
+      if (chat && !chat.isGroup) {
+        if (source === 'saved' || isWhatsAppJidLikeName(chat.name, normalizedId)) {
+          chat.name = effectiveName;
+        }
+      }
+
+      writes.push(
+        ensureParticipant({
+          id: normalizedId,
+          // INFRA-1611: same rule as preferWhatsAppContactName — a push-only
+          // contact event must not clobber a saved name already on the row.
+          name: source === 'saved' ? effectiveName : undefined,
+          pushName: identity.pushName,
+          phone: this.phoneFromJid(rawId),
+        })
+          .then(() =>
+            source === 'saved'
+              ? setParticipantName(normalizedId, effectiveName, identity.pushName)
+              : undefined
+          )
+          .catch(error => {
+            this.logger.debug?.(`contact name persist failed: ${error?.message || error}`);
+          })
+      );
+      writes.push(
+        storeContact({
+          jid: rawId,
+          phone: this.phoneFromJid(rawId),
+          name: identity.name,
+          pushName: identity.pushName,
+        }).catch(error => {
+          this.logger.debug?.(`contact durable persist failed: ${error?.message || error}`);
+        })
+      );
+    }
+    return Promise.all(writes).then(() => undefined);
+  }
+
   private handleQR(qr: string): void {
     this.ready = false;
     this.lastState = 'QR';
     this.lastQrAt = new Date();
+    // DGX-2192 P2: announce the QR wait (dedup in the notifier keeps the ~30s
+    // re-emits from spamming dgx-messages).
+    void notifyAccountState('whatsapp', 'qr');
     if (this.quietQr) {
       // SC-1225: the QR stays in memory; only the 'qr' event carries it.
       this.emit('qr', qr);
@@ -1946,22 +2720,25 @@ export class BaileysClient extends EventEmitter {
     }
     qrcodeTerminal.generate(qr, { small: true });
     QRCode.toFile(join(this.sessionPath, 'qr.png'), qr, { width: 400 }).catch(() => {});
-    this.logger.warn(
-      `WhatsApp requires QR scan at ${process.env.WA_QR_PUBLIC_URL || 'https://whatsapp.e-dani.com/'}`
-    );
+    this.logger.warn(`WhatsApp requires QR scan at ${qrPageUrl()}`);
     this.emit('qr', qr);
   }
 
   private markConnected(source: string): void {
     const wasReady = this.ready;
     this.ready = true;
+    // INFRA-1665: a fresh connection counts as alive until proven silent.
+    this.lastLiveMessageAt = Date.now();
     this.lastState = 'CONNECTED';
     this.connectedAt = this.connectedAt || new Date();
     this.initializeStartedAt = null;
     this.reconnectAttempts = 0;
+    void this.connectionFailures.connected();
     if (!wasReady) {
       this.logger.info(`WhatsApp marked connected via ${source}`);
       this.emit('connected');
+      // DGX-2192 P2: announce the connection (only on the real transition).
+      void notifyAccountState('whatsapp', 'connected');
     }
   }
 
@@ -1989,7 +2766,35 @@ export class BaileysClient extends EventEmitter {
     if (this.connecting || this.intentionalDisconnect) return;
     const now = Date.now();
 
-    if (this.ready) return;
+    if (this.ready) {
+      // INFRA-1665: "open" is not "receiving" — on 01-12 the socket stayed
+      // CONNECTED from 02:00 while nothing arrived. INFRA-1740: but a quiet
+      // account is silent for hours too, so silence only triggers a probe; a
+      // reconnect (whose open branch re-runs the catch-up) needs the probe to
+      // go unanswered. At most one check per stale window.
+      if (
+        this.ingest &&
+        this.staleMessagesMs > 0 &&
+        this.lastLiveMessageAt > 0 &&
+        now - this.lastLiveMessageAt >= this.staleMessagesMs &&
+        now - this.lastStaleCheckAt >= this.staleMessagesMs
+      ) {
+        this.lastStaleCheckAt = now;
+        const silentMin = Math.round((now - this.lastLiveMessageAt) / 60_000);
+        if (await this.probeLiveStream()) {
+          this.logger.info(`WhatsApp silent for ${silentMin}m but the stream answered — kept`);
+          return;
+        }
+        this.logger.warn(
+          `WhatsApp connected but no live message for ${silentMin}m and the probe got no answer — forcing reconnect`
+        );
+        // DGX-2122: the hole is the stale window, not the seconds the forced
+        // close lasts — the downtime gate would otherwise skip this catch-up.
+        this.forceBackfillOnNextOpen = true;
+        await this.reconnectNow('no live messages');
+      }
+      return;
+    }
 
     if (
       this.lastState === 'QR' ||
@@ -1998,9 +2803,7 @@ export class BaileysClient extends EventEmitter {
     ) {
       if (now - this.lastQrReminderAt > 10 * 60 * 1000) {
         this.lastQrReminderAt = now;
-        this.logger.warn(
-          `WhatsApp is waiting for manual QR scan: ${process.env.WA_QR_PUBLIC_URL || 'https://whatsapp.e-dani.com/'}`
-        );
+        this.logger.warn(`WhatsApp is waiting for manual QR scan: ${qrPageUrl()}`);
       }
       return;
     }
@@ -2041,7 +2844,34 @@ export class BaileysClient extends EventEmitter {
   // Message ingest (live events + history-on-login)
   // ---------------------------------------------------------------------------
 
+  private novedadesIngestStore(): NovedadesIngestStore {
+    return {
+      post: storeNovedadesMessage,
+      status: storeNovedadesStatus,
+      deletePost: markNovedadesMessageDeleted,
+      deleteStatus: key =>
+        markNovedadesStatusDeleted({
+          authorJid: novedadesStatusAuthor(key, { ownJid: this.sock?.user?.id }),
+          messageId: key.id!,
+        }),
+    };
+  }
+
   private async ingestMessage(msg: WAMessage, options: IngestOptions = {}): Promise<IngestResult> {
+    if (!this.ingest) return { inserted: false };
+    this.rememberHistoryRecoveryAnchor(msg);
+    const novedades = novedadesKind(msg.key);
+    if (novedades) {
+      try {
+        await ingestNovedadesMessage(msg, this.novedadesIngestStore(), {
+          ownJid: this.sock?.user?.id,
+          source: options.source,
+        });
+      } catch (error: any) {
+        this.logger.warn(`Novedades message persistence failed: ${error?.message || error}`);
+      }
+      if (novedades === 'channel') return { inserted: false };
+    }
     if (msg.key?.id && msg.message) {
       this.rememberMessageForRetry(msg.key, msg.message);
     }
@@ -2065,6 +2895,24 @@ export class BaileysClient extends EventEmitter {
 
     const waMessage = this.convertMessage(msg);
     if (!waMessage) return { inserted: false };
+    const normalizedChatId = waMessage.conversationId;
+    waMessage.conversationId = await canonicalConversationId(normalizedChatId);
+    // Preserve a trusted PN/LID alias if its DB update races this message.
+    if (waMessage.conversationId === normalizedChatId && pnJidToE164(msg.key.remoteJid)) {
+      let lid = lidFromPnMessage(msg);
+      if (!lid) {
+        try {
+          const mapped = await this.sock?.signalRepository?.lidMapping?.getLIDForPN?.(
+            msg.key.remoteJid || ''
+          );
+          if (typeof mapped === 'string' && /^\d+(?::\d+)?@lid$/.test(mapped))
+            lid = jidNormalizedUser(mapped);
+        } catch {
+          // An unavailable provider mapping leaves the PN unchanged.
+        }
+      }
+      if (lid) waMessage.conversationId = lid;
+    }
     if (isChannelJid(msg.key.remoteJid)) {
       waMessage.waMessageId = await channelPostMessageId(
         waMessage.conversationId,
@@ -2077,29 +2925,43 @@ export class BaileysClient extends EventEmitter {
     const rawChatJid = msg.key.remoteJid || '';
     const isGroup = !!isJidGroup(rawChatJid);
 
-    const chatName = isOfficialWhatsAppJid(rawChatJid)
-      ? OFFICIAL_WHATSAPP_NAME
-      : this.chatStore.get(waMessage.conversationId)?.name || waMessage.conversationId;
+    let groupSubject: string | undefined;
     let participantCount = 2;
     if (isGroup) {
       const meta = await this.fetchGroupMetadata(rawChatJid).catch(() => null);
       participantCount = meta?.participants?.length || 0;
+      groupSubject = meta?.subject || undefined;
     }
+
+    const cachedChat = this.chatStore.get(waMessage.conversationId);
+    const contactName = this.contactNameFor(rawChatJid, waMessage.conversationId);
+    const chatName = isOfficialWhatsAppJid(rawChatJid)
+      ? OFFICIAL_WHATSAPP_NAME
+      : chooseWhatsAppConversationName({
+          id: waMessage.conversationId,
+          isGroup,
+          existingName: cachedChat?.name,
+          contactName,
+          pushName: !msg.key.fromMe ? msg.pushName : undefined,
+          groupSubject,
+        });
 
     await ensureConversation({
       id: waMessage.conversationId,
       name: chatName,
       isGroup,
       participantCount,
+      lastMessageAt: waMessage.waTimestamp,
     });
 
-    // WhatsApp privacy migration: when the chat/sender is LID-addressed
+    // WhatsApp privacy migration: when a direct chat is LID-addressed
     // (`…@lid`), the LID is NOT a phone number, so neither the conversation id
     // nor `phoneFromJid(senderRaw)` yields the real MSISDN that downstream
     // consumers (skirmshop-labels opt-in poller) require. If Baileys attached
     // the alternate phone-number jid, capture it here ONCE and (a) ride it into
     // the message metadata as `senderPnE164`, (b) backfill the long-empty
-    // `conversations.wa_chat_id` with the PN jid. Both are best-effort and must
+    // `conversations.wa_chat_id` with the PN jid. Group participant PN belongs
+    // to the sender, never to the group conversation. Both are best-effort and must
     // never block or abort the message persist. The conversation PK stays the
     // LID (namespaced) — we do not re-key anything.
     const lidPn = pnFromLidMessage(msg);
@@ -2112,13 +2974,22 @@ export class BaileysClient extends EventEmitter {
     waMessage.fromMe = !!msg.key.fromMe;
     if (lidPn) {
       waMessage.senderPnE164 = lidPn.e164;
-      // (b) wa_chat_id backfill — fire-and-forget; a failure here must never
-      // drop the message (the metadata field is the load-bearing path).
-      void setConversationWaChatId(waMessage.conversationId, lidPn.pnJid).catch(e =>
+      // Establish the PN alias before a subsequent PN-addressed echo arrives.
+      // A mapping failure must not drop the message.
+      if (!isGroup && waMessage.conversationId.endsWith('@lid')) {
+        await setConversationWaChatId(waMessage.conversationId, lidPn.pnJid).catch(e =>
+          this.logger.warn(
+            `wa_chat_id backfill failed for conversation=${waMessage.conversationId}: ${
+              e?.message || e
+            }`
+          )
+        );
+      }
+    }
+    if (!isGroup && pnJidToE164(rawChatJid) && waMessage.conversationId.endsWith('@lid')) {
+      await setConversationWaChatId(waMessage.conversationId, rawChatJid).catch(e =>
         this.logger.warn(
-          `wa_chat_id backfill failed for conversation=${waMessage.conversationId}: ${
-            e?.message || e
-          }`
+          `wa_chat_id backfill failed for conversation=${waMessage.conversationId}: ${e?.message || e}`
         )
       );
     }
@@ -2131,12 +3002,14 @@ export class BaileysClient extends EventEmitter {
     // Cache the display name keyed by the raw participant JID so the
     // presence.update handler can label "Manu está escribiendo…".
     if (pushName) {
-      this.contactNames.set(senderRaw, pushName);
-      this.contactNames.set(waMessage.senderWaId, pushName);
+      this.rememberContactName([senderRaw, waMessage.senderWaId], pushName, 'push');
     }
+    // INFRA-1611: a push name is never the alias. `participants.name` holds the
+    // saved name (recordContactName / a 'saved' contact event); writing pushName
+    // here clobbered it on every inbound message (the upsert prefers the new
+    // value). The readers fall back to push_name when name is NULL.
     await ensureParticipant({
       id: waMessage.senderWaId,
-      name: pushName,
       pushName,
       phone: this.phoneFromJid(senderRaw),
     });
@@ -2186,11 +3059,34 @@ export class BaileysClient extends EventEmitter {
         // The quote of a reply (QA 02-10): what dgx-messages shows above the
         // bubble, also when the quoted message is not in the DB.
         ...(await this.replyMetadata(msg)),
+        ...(waMessage.metadata || {}),
       },
     };
+    // Persist once before the searchable row is visible, including replays.
+    // A channel's composed row id is not its provider key: never overwrite another post's payload.
+    if (waMessage.waMessageId === msg.key.id) {
+      await this.persistDurablePayload(
+        msg,
+        waMessage.conversationId,
+        options.source === 'baileys_history_sync' && !waMessage.structured ? 'history' : 'live'
+      );
+    }
     const msgId = await storeMessage(data);
-    // A revoke of this channel post or status arrived before it: the row is stored
-    // (the content stays, like any revoke) and marked deleted at once.
+    if (msg.key.fromMe && !novedadesKind(msg.key)) {
+      // Reapply provider receipts to close the receipt-before-message-row race.
+      const status = typeof msg.status === 'number' ? mapWaStatus(msg.status) : null;
+      await recordAggregateStatus(
+        waMessage.conversationId,
+        waMessage.waMessageId,
+        status || 'sent'
+      );
+      for (const receipt of msg.userReceipt || [])
+        await this.persistParticipantReceipt(
+          waMessage.conversationId,
+          waMessage.waMessageId,
+          receipt
+        );
+    }
     if (
       msgId &&
       msg.key.id &&
@@ -2218,18 +3114,6 @@ export class BaileysClient extends EventEmitter {
         this.logger.warn(
           `message key persist failed for ${waMessage.waMessageId}: ${e?.message || e}`
         )
-      );
-    }
-    // Also for an already-stored row (msgId null): a history replay after a
-    // relink backfills the payloads of the recent window. A poll / event is
-    // kept whatever its age: its secret is what decrypts the votes / responses.
-    // Not a channel post stored under a composed id: the copy is one per id and
-    // would replace the first channel's, and its key.id is not the composed one.
-    if (waMessage.waMessageId === msg.key.id) {
-      await this.persistDurablePayload(
-        msg,
-        waMessage.conversationId,
-        options.source === 'baileys_history_sync' && !waMessage.structured ? 'history' : 'live'
       );
     }
     // Before the msgId check: prod folds REACTION inserts into the target's
@@ -2274,10 +3158,25 @@ export class BaileysClient extends EventEmitter {
     this.logger.info(`Stored message ${waMessage.waMessageId} from ${waMessage.senderWaId}`);
 
     const isLiveMedia =
-      (options.storeMedia ?? (options.source || 'live') === 'live') &&
-      waMessage.messageType !== 'TEXT' &&
-      waMessage.messageType !== 'REACTION';
-    if (
+      !options.skipMediaDownload &&
+      (waMessage.metadata?.viewOnce === true ||
+        Date.now() - (this.historyRecoveryRequestedAt.get(waMessage.conversationId) || 0) <
+          5 * 60 * 1000 ||
+        (options.storeMedia ?? (options.source || 'live') === 'live')) &&
+      ['IMAGE', 'VIDEO', 'AUDIO', 'PTT', 'DOCUMENT', 'STICKER'].includes(waMessage.messageType);
+    if (isLiveMedia && waMessage.metadata?.viewOnce === true) {
+      // Capture while the received payload is still available, before publishing.
+      await this.downloadAndStoreMedia(
+        msg,
+        msgId,
+        waMessage.messageType,
+        waMessage.content || undefined
+      ).catch(error =>
+        this.logger.warn(
+          `View-once media capture failed for ${waMessage.waMessageId}: ${error?.message || error}`
+        )
+      );
+    } else if (
       isLiveMedia &&
       waMessage.messageType === 'AUDIO' &&
       this.emitAudioAttachments &&
@@ -2316,6 +3215,27 @@ export class BaileysClient extends EventEmitter {
 
     if (options.publishEvent !== false) {
       this.emit('message', waMessage);
+      if (waMessage.messageType === 'REACTION' || waMessage.messageType === 'POLL_VOTE') {
+        this.emit('reaction', waMessage);
+      }
+    }
+    // DGX-1640/DGX-2106: voice note landed pending → tell Synapse (durable
+    // outbox) so the resident worker transcribes it. Fire-and-forget; never
+    // blocks ingest. Gated on `isLiveMedia` (the bytes are stored), not on
+    // `publishEvent`: db-writer marks EVERY AUDIO/PTT row pending, including
+    // those replayed by a reconnect backfill (publishEvent=false), and those
+    // used to sit "en cola" forever because nobody published their event. An
+    // already-stored row returns no msgId above, so a replay does not republish.
+    if (isLiveMedia && (waMessage.messageType === 'AUDIO' || waMessage.messageType === 'PTT')) {
+      publishVoicePendingBestEffort(
+        this.voiceEvents,
+        {
+          messageId: msgId,
+          account: connectorAccount(),
+          waMessageId: waMessage.waMessageId,
+        },
+        this.logger
+      );
     }
     return { inserted: true, waMessage };
   }
@@ -2346,8 +3266,8 @@ export class BaileysClient extends EventEmitter {
       );
       const name = own.has(authorId)
         ? 'Tú'
-        : this.contactNames.get(quote.participant) ||
-          this.contactNames.get(authorId) ||
+        : this.contactNames.get(quote.participant)?.name ||
+          this.contactNames.get(authorId)?.name ||
           (this.ingest ? await participantDisplayName(out.reply_from_id).catch(() => null) : null);
       if (name) out.reply_from = name;
     }
@@ -2357,7 +3277,11 @@ export class BaileysClient extends EventEmitter {
   private convertMessage(msg: WAMessage): WhatsAppMessage | null {
     if (!msg.key?.id || !msg.key.remoteJid) return null;
 
-    const content = msg.message;
+    const content =
+      normalizeMessageContent(msg.message) ||
+      (msg.messageStubType === proto.WebMessageInfo.StubType.CIPHERTEXT
+        ? { secretEncryptedMessage: {} }
+        : undefined);
     if (!content) return null;
 
     // Determine type + body
@@ -2368,6 +3292,8 @@ export class BaileysClient extends EventEmitter {
     let poll: ReturnType<typeof parsePollDefinition> = null;
     let event: ReturnType<typeof parseEventDefinition> = null;
     let structured: Record<string, unknown> | undefined;
+    let metadata: Record<string, unknown> | undefined;
+    const business = businessMessageText(content);
 
     const text = content.conversation;
     const ext = content.extendedTextMessage;
@@ -2375,11 +3301,6 @@ export class BaileysClient extends EventEmitter {
       body = text;
     } else if (ext) {
       body = ext.text || null;
-      const ctx = ext.contextInfo;
-      if (ctx) {
-        isForwarded = !!ctx.isForwarded || (ctx.forwardingScore || 0) > 0;
-        if (ctx.stanzaId) replyToWaId = ctx.stanzaId;
-      }
     } else if (content.imageMessage) {
       messageType = 'IMAGE';
       body = content.imageMessage.caption || null;
@@ -2396,10 +3317,82 @@ export class BaileysClient extends EventEmitter {
       body = content.documentMessage.caption || content.documentMessage.fileName || null;
     } else if (content.stickerMessage) {
       messageType = 'STICKER';
+      metadata = {
+        kind: 'sticker',
+        isAnimated: !!content.stickerMessage.isAnimated,
+        mimetype: content.stickerMessage.mimetype || 'image/webp',
+      };
     } else if (content.reactionMessage) {
       messageType = 'REACTION';
       body = content.reactionMessage.text || null;
       if (content.reactionMessage.key?.id) replyToWaId = content.reactionMessage.key.id;
+      metadata = {
+        kind: 'reaction',
+        emoji: content.reactionMessage.text || '',
+        targetMessageId: content.reactionMessage.key?.id || null,
+      };
+    } else if (
+      content.pollCreationMessage ||
+      (content as any).pollCreationMessageV2 ||
+      (content as any).pollCreationMessageV3 ||
+      (content as any).pollCreationMessageV5
+    ) {
+      const poll =
+        content.pollCreationMessage ||
+        (content as any).pollCreationMessageV2 ||
+        (content as any).pollCreationMessageV3 ||
+        (content as any).pollCreationMessageV5;
+      messageType = 'POLL';
+      body = poll?.name || null;
+      const definition = parsePollDefinition(content);
+      if (definition) structured = { poll: definition };
+      metadata = {
+        kind: 'poll',
+        options: Array.isArray(poll?.options)
+          ? poll.options.map((option: any) => option?.optionName || option?.name).filter(Boolean)
+          : [],
+        selectableCount: poll?.selectableOptionsCount ?? poll?.selectableCount ?? null,
+      };
+    } else if (content.pollUpdateMessage) {
+      messageType = 'POLL_VOTE';
+      metadata = {
+        kind: 'poll_vote',
+        pollMessageId: content.pollUpdateMessage.pollCreationMessageKey?.id || null,
+      };
+    } else if ((content as any).pollResultSnapshotMessage) {
+      messageType = 'POLL_RESULT';
+      metadata = { kind: 'poll_result' };
+    } else if ((content as any).eventMessage) {
+      const event = (content as any).eventMessage;
+      messageType = 'EVENT';
+      body = event?.name || null;
+      const definition = parseEventDefinition(content);
+      if (definition) structured = { event: definition };
+      const startTime = numericProviderValue(event?.startTime);
+      const endTime = numericProviderValue(event?.endTime);
+      const location =
+        event?.location && typeof event.location === 'object'
+          ? {
+              ...(numericProviderValue(event.location.degreesLatitude) === undefined
+                ? {}
+                : { degreesLatitude: numericProviderValue(event.location.degreesLatitude) }),
+              ...(numericProviderValue(event.location.degreesLongitude) === undefined
+                ? {}
+                : { degreesLongitude: numericProviderValue(event.location.degreesLongitude) }),
+              ...(typeof event.location.name === 'string' && event.location.name.trim()
+                ? { name: event.location.name.trim() }
+                : {}),
+            }
+          : undefined;
+      metadata = {
+        kind: 'event',
+        description: event?.description || null,
+        startTime: startTime ?? null,
+        endTime: endTime ?? null,
+        location: location && Object.keys(location).length ? location : null,
+        isCancelled: !!(event?.isCanceled ?? event?.isCancelled),
+        extraGuestsAllowed: event?.extraGuestsAllowed === true,
+      };
     } else if (content.locationMessage) {
       messageType = 'LOCATION';
       const loc = content.locationMessage;
@@ -2411,6 +3404,16 @@ export class BaileysClient extends EventEmitter {
       const shared = sharedContactsFromMessage(content);
       body = shared?.displayName || null;
       if (shared) structured = { contact: shared };
+      const cards =
+        content.contactsArrayMessage?.contacts ||
+        (content.contactMessage ? [content.contactMessage] : []);
+      metadata = {
+        kind: 'contact',
+        contacts: cards.map(contact => ({
+          displayName: contact.displayName || null,
+          ...parseVCardFields(contact.vcard),
+        })),
+      };
     } else if ((poll = parsePollDefinition(content))) {
       // Fase 3 / PR-7: a proper POLL row (was MESSAGECONTEXTINFO or
       // POLLCREATIONMESSAGEV3 with no content). The secret stays in the payload.
@@ -2421,12 +3424,45 @@ export class BaileysClient extends EventEmitter {
       messageType = 'EVENT';
       body = event.name || null;
       structured = { event };
-    } else if (content.protocolMessage) {
+    } else if (business) {
+      messageType = business.type;
+      body = business.text;
+    } else if (content.placeholderMessage && !hasUserMessageContent(content)) {
+      messageType = 'UNAVAILABLE';
+      metadata = { contentUnavailable: true, unavailableReason: 'provider_placeholder' };
+    } else if ((content as any).secretEncryptedMessage && !hasUserMessageContent(content)) {
+      messageType = 'UNAVAILABLE';
+      metadata = { contentUnavailable: true, unavailableReason: 'encrypted_provider_payload' };
+    } else if (content.protocolMessage || !hasUserMessageContent(content)) {
       // ignore key updates etc.
       return null;
     } else {
-      const k = Object.keys(content).find(k => !!(content as any)[k]);
-      messageType = (k || 'UNKNOWN').toUpperCase();
+      const k = Object.keys(content).find(
+        k =>
+          k !== 'messageContextInfo' &&
+          k !== 'senderKeyDistributionMessage' &&
+          !!(content as any)[k]
+      );
+      if (!k) return null;
+      messageType = k.toUpperCase();
+    }
+
+    const context =
+      [
+        ext,
+        content.imageMessage,
+        content.videoMessage,
+        content.audioMessage,
+        content.documentMessage,
+        content.stickerMessage,
+        content.locationMessage,
+        content.contactMessage,
+      ]
+        .map(item => item?.contextInfo)
+        .find(Boolean) || messageContextInfo(content);
+    if (context) {
+      isForwarded = !!context.isForwarded || (context.forwardingScore || 0) > 0;
+      if (!replyToWaId && context.stanzaId) replyToWaId = context.stanzaId;
     }
 
     // A reply quoted from a photo, document, sticker… (not only a text) keeps
@@ -2437,6 +3473,10 @@ export class BaileysClient extends EventEmitter {
       ? this.meJid || msg.key.remoteJid
       : msg.key.participant || msg.key.remoteJid;
 
+    if (isViewOnceContent(msg.message)) {
+      metadata = { ...metadata, viewOnce: true };
+    }
+
     return {
       waMessageId: msg.key.id,
       waTimestamp: new Date(Number(msg.messageTimestamp || 0) * 1000),
@@ -2446,6 +3486,7 @@ export class BaileysClient extends EventEmitter {
       messageType,
       isForwarded,
       replyToWaId,
+      metadata,
       // Sender display name (attacker-controlled + PII; do NOT log).
       // Omitted when absent (e.g. history sync).
       pushName: msg.pushName || undefined,
@@ -2459,27 +3500,159 @@ export class BaileysClient extends EventEmitter {
    * it on the NATS event) or null when the download failed/was empty — the
    * historical fire-and-forget callers simply ignore the return value.
    */
+  private async withMediaPersistenceLock<T>(key: string, task: () => Promise<T>): Promise<T> {
+    this.mediaPersistenceLocks ??= new Map();
+    const previous = this.mediaPersistenceLocks.get(key);
+    let release!: () => void;
+    const current = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    this.mediaPersistenceLocks.set(key, current);
+    if (previous) await previous;
+    try {
+      return await task();
+    } finally {
+      release();
+      if (this.mediaPersistenceLocks.get(key) === current) this.mediaPersistenceLocks.delete(key);
+    }
+  }
+
+  private async storeMediaBytesOnce(
+    messageId: string,
+    bytes: Buffer,
+    fileType: string,
+    mimeType?: string,
+    fileName?: string,
+    caption?: string,
+    durationSeconds?: number
+  ): Promise<StoredMediaInfo> {
+    const db = await getPool().connect();
+    try {
+      await db.query('BEGIN');
+      const message = await db.query(
+        `SELECT id FROM messages WHERE id=$1 AND account=$2 AND platform='whatsapp' FOR UPDATE`,
+        [messageId, connectorAccount()]
+      );
+      if (!message.rows.length) throw new Error('Sent media message row unavailable');
+      const existing = await db.query(
+        `SELECT file_url, file_size, mime_type, file_name FROM attachments
+          WHERE message_id=$1 ORDER BY id DESC LIMIT 1`,
+        [messageId]
+      );
+      if (existing.rows[0]?.file_url) {
+        await db.query('COMMIT');
+        return {
+          storageKey: existing.rows[0].file_url,
+          fileSize: Number(existing.rows[0].file_size || 0),
+          mimeType: existing.rows[0].mime_type,
+          fileName: existing.rows[0].file_name,
+        };
+      }
+      const stored = await uploadMedia(messageId, bytes, mimeType, fileName);
+      await db.query(
+        `INSERT INTO attachments (message_id, file_type, mime_type, file_name, file_size, file_url, caption, duration_seconds)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [
+          messageId,
+          fileType,
+          mimeType,
+          fileName,
+          stored.fileSize,
+          stored.storageKey,
+          caption,
+          durationSeconds || null,
+        ]
+      );
+      await db.query('COMMIT');
+      // The message hint can precede the upload. Refresh only after its
+      // attachment is committed, using the same account-scoped read path.
+      try {
+        await db.query(
+          `SELECT pg_notify('socialmedia_changes', jsonb_build_object(
+             'kind', 'message', 'account', account,
+             'conversation_id', left(conversation_id::text, 512),
+             'message_id', id::text, 'wa_message_id', left(wa_message_id::text, 512),
+             'reason', 'attachment'
+           )::text)
+           FROM messages WHERE id=$1 AND account=$2 AND platform='whatsapp'`,
+          [messageId, connectorAccount()]
+        );
+      } catch (error: any) {
+        this.logger.warn(`Attachment refresh hint failed: ${error?.code || 'unknown'}`);
+      }
+      return { ...stored, mimeType, fileName };
+    } catch (error) {
+      await db.query('ROLLBACK');
+      throw error;
+    } finally {
+      db.release();
+    }
+  }
+
   private async downloadAndStoreMedia(
     msg: WAMessage,
-    messageId: bigint,
+    messageId: string,
+    messageType: string,
+    caption?: string
+  ): Promise<StoredMediaInfo | null> {
+    return this.withMediaPersistenceLock(msg.key?.id || messageId, async () => {
+      const existing = await getPool().query(
+        `SELECT file_url, file_size, mime_type, file_name FROM attachments
+          WHERE message_id=$1 ORDER BY id DESC LIMIT 1`,
+        [messageId]
+      );
+      if (existing.rows[0]?.file_url) {
+        const rawDuration = Number(
+          msg.message?.videoMessage?.seconds ?? msg.message?.audioMessage?.seconds
+        );
+        if (Number.isSafeInteger(rawDuration) && rawDuration > 0 && rawDuration <= 2147483647) {
+          await getPool().query(
+            'UPDATE attachments SET duration_seconds=COALESCE(duration_seconds, $2) WHERE message_id=$1',
+            [messageId, rawDuration]
+          );
+        }
+        return {
+          storageKey: existing.rows[0].file_url,
+          fileSize: Number(existing.rows[0].file_size || 0),
+          mimeType: existing.rows[0].mime_type,
+          fileName: existing.rows[0].file_name,
+        };
+      }
+      return this.downloadAndStoreMediaUnlocked(msg, messageId, messageType, caption);
+    });
+  }
+
+  private async downloadAndStoreMediaUnlocked(
+    msg: WAMessage,
+    messageId: string,
     messageType: string,
     caption?: string
   ): Promise<StoredMediaInfo | null> {
     const timeoutMs = parseInt(process.env.WA_MEDIA_DOWNLOAD_TIMEOUT_MS || '30000', 10);
+    const maxBytes = inboundMediaMaxBytes();
+    const declared = declaredMediaBytes(msg);
+    if (declared > maxBytes) {
+      this.logger.warn(
+        `Skipping oversized media ${msg.key?.id} (${declared} bytes > cap ${maxBytes})`
+      );
+      return null;
+    }
 
     let buffer: Buffer;
     try {
-      buffer = await Promise.race([
-        downloadMediaMessage(
-          msg,
-          'buffer',
-          {},
-          { logger: this.logger as any, reuploadRequest: this.sock!.updateMediaMessage }
-        ),
-        new Promise<Buffer>((_, rej) =>
-          setTimeout(() => rej(new Error('downloadMedia timeout')), timeoutMs)
-        ),
-      ]);
+      // Bounded stream read: an oversized media (lying or honest metadata) is
+      // cut off at `maxBytes` instead of OOM-killing the pod (SC-6631).
+      buffer = await readNovedadesMediaStream(
+        () =>
+          downloadMediaMessage(
+            msg,
+            'stream',
+            {},
+            { logger: this.logger as any, reuploadRequest: this.sock!.updateMediaMessage }
+          ),
+        timeoutMs,
+        maxBytes
+      );
     } catch (e: any) {
       this.logger.warn(`downloadMedia failed for ${msg.key?.id}: ${e?.message || e}`);
       return null;
@@ -2490,24 +3663,31 @@ export class BaileysClient extends EventEmitter {
     }
 
     const { mimeType, fileName } = this.mediaMetaFromMessage(msg);
+    const rawDuration = Number(
+      msg.message?.videoMessage?.seconds ?? msg.message?.audioMessage?.seconds
+    );
+    const durationSeconds =
+      Number.isSafeInteger(rawDuration) && rawDuration > 0 && rawDuration <= 2147483647
+        ? rawDuration
+        : undefined;
 
-    const { storageKey, fileSize } = await uploadMedia(messageId, buffer, mimeType, fileName);
-
-    await storeAttachment(messageId, {
-      fileType: messageType,
+    const stored = await this.storeMediaBytesOnce(
+      messageId,
+      buffer,
+      messageType,
       mimeType,
       fileName,
-      fileSize,
-      fileUrl: storageKey,
       caption,
-    });
-
-    this.logger.info(`Stored media ${storageKey} (${fileSize} bytes) for msg ${messageId}`);
-    return { storageKey, fileSize, mimeType, fileName };
+      durationSeconds
+    );
+    this.logger.info(
+      `Stored media ${stored.storageKey} (${stored.fileSize} bytes) for msg ${messageId}`
+    );
+    return stored;
   }
 
   private mediaMetaFromMessage(msg: WAMessage): { mimeType?: string; fileName?: string } {
-    const c = msg.message;
+    const c = normalizeMessageContent(msg.message);
     if (!c) return {};
     if (c.imageMessage)
       return { mimeType: c.imageMessage.mimetype || 'image/jpeg', fileName: undefined };
@@ -2625,9 +3805,136 @@ export class BaileysClient extends EventEmitter {
     source: DurablePayloadSource
   ): Promise<void> {
     if (!this.ingest || !msg?.key?.id) return;
-    // Hourly, in the background: purge expired payloads and send attempts.
     void maybeRunRetention();
-    await storeRawWAMessage(msg, conversationId, source);
+    try {
+      await storeRawWAMessage(msg, conversationId, source);
+    } catch (error: any) {
+      this.logger.warn(
+        `durable message persistence failed for ${msg.key.id}: ${error?.message || error}`
+      );
+    }
+  }
+
+  async getMessageInfo(chatId: string, messageId: string, options: { refresh?: boolean } = {}) {
+    const info = await getMessageReceiptInfo(chatId, messageId);
+    const target = await receiptRecoveryTarget(chatId, messageId);
+    const evidence = info.receipts.some(
+      receipt => receipt.deliveredAt || receipt.readAt || receipt.playedAt
+    );
+    const current = this.receiptHistoryRecovery.current(target);
+    if (
+      !this.ingest ||
+      !this.sock ||
+      !this.isConnected() ||
+      !/^\d+(?:-\d+)?@(?:lid|c\.us|s\.whatsapp\.net|g\.us)$/.test(target.chatId)
+    ) {
+      const captured =
+        current?.state === 'complete' ? await getMessageReceiptInfo(chatId, messageId) : info;
+      return { ...captured, recovery: current || { state: 'unsupported' as const } };
+    }
+    const recovery =
+      options.refresh === true || !evidence ? this.receiptHistoryRecovery.request(target) : current;
+    // Completion may have raced the first DB read; never report complete with
+    // the stale pre-recovery snapshot or the UI would stop polling too early.
+    const captured =
+      recovery?.state === 'complete' ? await getMessageReceiptInfo(chatId, messageId) : info;
+    return { ...captured, ...(recovery ? { recovery } : {}) };
+  }
+
+  private async receiptIdentity(
+    jid: string,
+    contact?: Partial<GroupParticipant>
+  ): Promise<ReceiptIdentity> {
+    const aliases = [
+      ...new Set(
+        (await this.jidAliases(receiptJid(jid)))
+          .concat(contact?.lid || [], contact?.phoneNumber || [])
+          .map(receiptJid)
+      ),
+    ];
+    return {
+      participantId: aliases.find(id => id.endsWith('@s.whatsapp.net')) || aliases[0],
+      aliases,
+      name:
+        contact?.name ||
+        contact?.notify ||
+        this.contactNameFor(jid, this.normalizeJid(jid)) ||
+        null,
+    };
+  }
+
+  private async persistParticipantReceipt(
+    chatId: string,
+    messageId: string,
+    receipt: proto.IUserReceipt
+  ): Promise<void> {
+    if (!this.ingest || !receipt.userJid) return;
+    const identity = await this.receiptIdentity(receipt.userJid);
+    await recordMessageReceipt(await this.receiptScopeChat(chatId), messageId, {
+      ...identity,
+      deliveredAt: receiptTime(receipt.receiptTimestamp),
+      readAt: receiptTime(receipt.readTimestamp),
+      playedAt: receiptTime(receipt.playedTimestamp),
+    });
+  }
+
+  private async receiptScopeChat(jid: string): Promise<string> {
+    if (!this.isGroupJid(jid) && /@(c\.us|s\.whatsapp\.net)$/.test(jid)) {
+      const aliases = await this.jidAliases(receiptJid(jid));
+      const lid = aliases.find(id => id.endsWith('@lid'));
+      if (lid) return lid;
+    }
+    return this.normalizeJid(jid);
+  }
+
+  private async recordProviderStatus(
+    chatId: string,
+    messageId: string,
+    status: string
+  ): Promise<void> {
+    await recordAggregateStatus(await this.receiptScopeChat(chatId), messageId, status);
+  }
+
+  private async captureSendRecipients(
+    sock: WASocket,
+    jid: string
+  ): Promise<ReceiptIdentity[] | null> {
+    if (!this.ingest || !this.isGroupJid(jid)) return null;
+    try {
+      // Fetch immediately before sending. Cached or current membership on a later read
+      // cannot describe who a historical message was sent to.
+      const meta = await this.race(sock.groupMetadata(jid), 10_000, 'Recipient snapshot timeout');
+      const own = (await this.ownIds()).map(receiptJid);
+      if (!own.length || !Array.isArray(meta.participants)) return null;
+      const participants = await Promise.all(
+        meta.participants.map(p => this.receiptIdentity(p.id, p))
+      );
+      if (!participants.some(p => p.aliases.some(id => own.includes(id)))) return null;
+      return participants.filter(p => !p.aliases.some(id => own.includes(id)));
+    } catch (error: any) {
+      this.logger.warn(`Recipient snapshot unavailable: ${error?.message || error}`);
+      return null;
+    }
+  }
+
+  private async sendWithReceiptSnapshot(
+    sock: WASocket,
+    jid: string,
+    content: AnyMessageContent,
+    options?: Parameters<WASocket['sendMessage']>[2]
+  ): Promise<WAMessage | undefined> {
+    const control = content as any;
+    const recipients =
+      control.edit || control.delete || control.react || control.pin
+        ? null
+        : await this.captureSendRecipients(sock, jid);
+    const sent = await sock.sendMessage(jid, content, options);
+    if (sent?.key?.id && recipients !== null) {
+      void recordRecipientSnapshot(this.normalizeJid(jid), sent.key.id, recipients).catch(error =>
+        this.logger.warn(`Recipient snapshot persistence failed: ${error?.message || error}`)
+      );
+    }
+    return sent;
   }
 
   /**
@@ -2708,7 +4015,17 @@ export class BaileysClient extends EventEmitter {
 
     const timeoutMs = parseInt(process.env.WA_SEND_TIMEOUT_MS || '45000', 10);
     const started = Date.now();
-    const raw = this.toRawJid(chatId);
+    let target = chatId;
+    if (this.ingest) {
+      try {
+        target = await canonicalConversationId(chatId);
+      } catch (error: any) {
+        this.logger.warn(
+          `send conversation lookup failed for ${chatId}: ${error?.message || error}`
+        );
+      }
+    }
+    const raw = this.toRawJid(target);
     const normalized = this.normalizeJid(raw);
     const isGroup = this.isGroupJid(raw);
     let groupRepair: GroupSessionRefreshResult | undefined;
@@ -2733,7 +4050,7 @@ export class BaileysClient extends EventEmitter {
     await this.guardDirectSend(raw, started);
     const quoted = await this.buildQuotedFromId(options?.replyToMessageId, raw);
     const ephemeralExpiration = await this.outgoingEphemeral(raw);
-    await options?.beforeSend?.();
+    const ownJid = this.sock?.user?.id;
     try {
       const sent = await this.sendTextWithTimeout(raw, content, timeoutMs, {
         useCachedGroupMetadata: isGroup ? false : undefined,
@@ -2741,6 +4058,7 @@ export class BaileysClient extends EventEmitter {
         quoted,
         messageId: options?.messageId,
         ephemeralExpiration,
+        beforeSend: options?.beforeSend,
       });
       const messageId = sent?.key?.id;
       this.logger.info(
@@ -2761,6 +4079,7 @@ export class BaileysClient extends EventEmitter {
         );
       }
       if (sent?.key) {
+        if (await this.persistSentNovedades(sent, ownJid)) return messageId || undefined;
         this.rememberKey(messageId || '', sent.key, raw);
         this.rememberMessageForRetry(sent.key, sent.message);
         await this.persistDurablePayload(
@@ -2771,12 +4090,13 @@ export class BaileysClient extends EventEmitter {
       }
       return messageId || undefined;
     } catch (e: any) {
+      if (e instanceof SendAlreadyClaimedError) throw e;
       const failureClass = classifyWhatsAppSendFailure(e);
       this.logger.warn(
         `WhatsApp send attempt failed failureClass=${failureClass} rawJid=${raw} normalizedJid=${normalized} attempt=1 elapsedMs=${Date.now() - started}${groupRepair?.groupSubject ? ` groupSubject="${groupRepair.groupSubject}"` : ''}: ${e?.message || e}`
       );
 
-      if (isGroup && this.shouldRetryGroupSend(failureClass)) {
+      if (isGroup && !options?.messageId && this.shouldRetryGroupSend(failureClass)) {
         let repair: GroupSessionRefreshResult | undefined;
         try {
           repair = await this.refreshGroupSession(raw, {
@@ -2876,8 +4196,7 @@ export class BaileysClient extends EventEmitter {
       pnJid: phone.rawJid,
       saveOnPrimaryAddressbook: true,
     } satisfies proto.SyncActionValue.IContactAction);
-    this.contactNames.set(phone.rawJid, displayName);
-    this.contactNames.set(phone.waJid, displayName);
+    this.rememberContactName([phone.rawJid, phone.waJid], displayName, 'saved');
 
     let tokenStatus: WhatsAppCustomerTokenStatus = 'missing_token';
     let actionable: string | undefined;
@@ -2928,6 +4247,7 @@ export class BaileysClient extends EventEmitter {
     caption?: string,
     options?: {
       asSticker?: boolean;
+      asGif?: boolean;
       replyToMessageId?: string;
       /** Same contract as sendMessage's messageId / beforeSend. */
       messageId?: string;
@@ -2945,6 +4265,7 @@ export class BaileysClient extends EventEmitter {
     const quality = parseMediaQuality(options?.quality);
     const raw = this.toRawJid(chatId);
     await this.guardDirectSend(raw);
+    const ownJid = this.sock.user?.id;
     // A media reply whose quoted message is unknown is rejected (before the
     // file is fetched) instead of going out as an unrelated, unquoted media.
     const quoted = await this.buildQuotedFromId(options?.replyToMessageId, raw);
@@ -2965,22 +4286,49 @@ export class BaileysClient extends EventEmitter {
     } catch (e: any) {
       throw new Error(`Failed to fetch file from ${fileUrl}: ${e?.message || e}`);
     }
-    const fileName = documentFileName(fileUrl, options?.fileName);
-    const asSticker = !!options?.asSticker || contentType === 'image/webp';
+    const requestedFileName = options?.fileName?.split(/[\\/]/).pop();
+    let fileName = documentFileName(fileUrl.startsWith('data:') ? '' : fileUrl, requestedFileName);
+    const asSticker = !!options?.asSticker;
+    if (viewOnce && options?.asGif) {
+      throw new MessageMutationError(
+        'viewOnce is not supported for GIF playback',
+        400,
+        'invalid_request',
+        'view_once_unsupported'
+      );
+    }
     // Refused before anything goes out: play-once only for photos/videos,
     // a quality only for still images.
     checkMediaOptions(contentType, { viewOnce, quality, asSticker });
     const once = viewOnce ? { viewOnce: true } : {};
+    const normalizedContentType = contentType.split(';', 1)[0].trim().toLowerCase();
 
     let payload: AnyMessageContent;
     // Stickers: WhatsApp expects webp; baileys handles conversion when the
     // payload is `{ sticker: buf }` and the bytes are a static webp/animated.
-    if (asSticker) {
+    if (options?.asGif || normalizedContentType === 'image/gif') {
+      if (
+        viewOnce ||
+        normalizedContentType !== 'video/mp4' ||
+        buf.length < 12 ||
+        buf.toString('ascii', 4, 8) !== 'ftyp'
+      )
+        throw new MessageMutationError(
+          'Animated GIFs must be transcoded to MP4 before sending; the connector does not transcode GIF files',
+          400,
+          'invalid_request'
+        );
+      payload = { video: buf, mimetype: 'video/mp4', gifPlayback: true, caption };
+    } else if (asSticker) {
       payload = { sticker: buf };
     } else if (contentType.startsWith('image/')) {
       if (quality !== 'source') {
         const prepared = await prepareImageQuality(buf, contentType, quality);
-        payload = { image: prepared.bytes, mimetype: prepared.mimeType, caption, ...once };
+        buf = prepared.bytes;
+        contentType = prepared.mimeType;
+        fileName =
+          fileName.replace(/\.[^.]+$/, '') + (contentType === 'image/png' ? '.png' : '.jpg');
+        payload = { image: buf, mimetype: contentType, caption, ...once };
       } else payload = { image: buf, caption, ...once };
     } else if (contentType.startsWith('video/')) payload = { video: buf, caption, ...once };
     else if (contentType.startsWith('audio/'))
@@ -3006,13 +4354,70 @@ export class BaileysClient extends EventEmitter {
         : undefined,
       ephemeralExpiration
     );
-    const sent = await this.sock.sendMessage(raw, payload, sendOptions);
+    const sent = await this.sendWithReceiptSnapshot(this.sock, raw, payload, sendOptions);
     if (sent?.key?.id) {
-      this.rememberKey(sent.key.id, sent.key, raw);
-      this.rememberMessageForRetry(sent.key, sent.message);
+      if (await this.persistSentNovedades(sent, ownJid)) return sent.key.id;
+      try {
+        this.rememberKey(sent.key.id, sent.key, raw);
+        this.rememberMessageForRetry(sent.key, sent.message);
+      } catch (error: any) {
+        this.logger.warn(`sent media cache failed for ${sent.key.id}: ${error?.code || 'unknown'}`);
+      }
       await this.persistDurablePayload(sent, this.normalizeJid(sent.key.remoteJid || raw), 'sent');
+      const fileType =
+        'image' in payload
+          ? 'IMAGE'
+          : 'video' in payload
+            ? 'VIDEO'
+            : 'audio' in payload
+              ? 'AUDIO'
+              : 'sticker' in payload
+                ? 'STICKER'
+                : 'DOCUMENT';
+      if (sent.message) {
+        try {
+          await this.persistSentMedia(sent, buf, contentType, fileName, fileType, caption);
+        } catch (error: any) {
+          // WhatsApp already accepted the message. Keep its receipt so a UI retry cannot send it twice.
+          this.logger.error(
+            `MEDIA_PERSIST_PENDING provider_message_id=${sent.key.id} error=${error?.code || error?.name || 'unknown'}`
+          );
+        }
+      } else {
+        this.logger.error(
+          `MEDIA_PERSIST_PENDING provider_message_id=${sent.key.id} error=missing_payload`
+        );
+      }
     }
     return sent?.key?.id || undefined;
+  }
+
+  private async persistSentMedia(
+    sent: WAMessage,
+    bytes: Buffer,
+    mimeType: string,
+    fileName: string,
+    fileType: string,
+    caption?: string
+  ): Promise<void> {
+    const providerId = sent.key?.id;
+    if (!providerId) return;
+    if (novedadesKind(sent.key)) return;
+    await this.ingestMessage(sent, {
+      source: 'live',
+      publishEvent: false,
+      skipMediaDownload: true,
+    });
+    await this.withMediaPersistenceLock(providerId, async () => {
+      const result = await getPool().query(
+        `SELECT m.id
+           FROM messages m WHERE m.wa_message_id=$1 AND m.account=$2 AND m.platform='whatsapp'`,
+        [accountKey(providerId), connectorAccount()]
+      );
+      const row = result.rows[0];
+      if (!row?.id) throw new Error('Sent media could not be persisted');
+      await this.storeMediaBytesOnce(row.id, bytes, fileType, mimeType, fileName, caption);
+    });
   }
 
   /** Send an Ogg/Opus clip as a WhatsApp voice note (PTT). */
@@ -3021,7 +4426,8 @@ export class BaileysClient extends EventEmitter {
     audio: Buffer,
     mimetype = 'audio/ogg; codecs=opus',
     /** Same contract as sendMessage's messageId / beforeSend. */
-    options?: { messageId?: string; beforeSend?: () => Promise<void> }
+    options?: { messageId?: string; beforeSend?: () => Promise<void> } | string,
+    beforeSend?: () => Promise<void>
   ): Promise<string | undefined> {
     if (!this.sock) throw new Error('Client not initialized');
     if (!this.isConnected())
@@ -3029,16 +4435,19 @@ export class BaileysClient extends EventEmitter {
     const raw = this.toRawJid(chatId);
     await this.guardDirectSend(raw);
     const payload: AnyMessageContent = { audio, mimetype, ptt: true };
+    const ownJid = this.sock.user?.id;
+    const sendRequest = typeof options === 'string' ? { messageId: options, beforeSend } : options;
     const sendOptions = withEphemeralExpiration(
-      options?.messageId ? { messageId: options.messageId } : undefined,
+      sendRequest?.messageId ? { messageId: sendRequest.messageId } : undefined,
       await this.outgoingEphemeral(raw)
     );
-    await options?.beforeSend?.();
+    await sendRequest?.beforeSend?.();
     const sent = sendOptions
-      ? await this.sock.sendMessage(raw, payload, sendOptions)
-      : await this.sock.sendMessage(raw, payload);
+      ? await this.sendWithReceiptSnapshot(this.sock, raw, payload, sendOptions)
+      : await this.sendWithReceiptSnapshot(this.sock, raw, payload);
     const messageId = sent?.key?.id;
     if (sent?.key) {
+      if (await this.persistSentNovedades(sent, ownJid)) return messageId || undefined;
       this.rememberKey(messageId || '', sent.key, raw);
       this.rememberMessageForRetry(sent.key, sent.message);
       await this.persistDurablePayload(sent, this.normalizeJid(sent.key.remoteJid || raw), 'sent');
@@ -3061,10 +4470,14 @@ export class BaileysClient extends EventEmitter {
    * the LID when known (the jid replies arrive on), with the phone in
    * wa_chat_id so 008 records the alias — and only with ingest on.
    */
-  async startChat(
-    phone: NormalizedWhatsAppPhone,
+  private async prodStartChat(
+    phoneInput: NormalizedWhatsAppPhone | string,
     options: { actor?: string } = {}
   ): Promise<StartedChat> {
+    const phone =
+      typeof phoneInput === 'string' ? normalizePhoneForWhatsApp(phoneInput) : phoneInput;
+    if (!phone)
+      throw new CapabilityError('INVALID_CAPABILITY_INPUT', 'A valid phone number is required');
     const sock = this.connectedSocket();
     const known = this.ingest ? await resolveCanonicalConversation(phone.rawJid) : undefined;
     if (known) return this.startedChatView(known, phone, { created: false });
@@ -3092,9 +4505,9 @@ export class BaileysClient extends EventEmitter {
 
     const chatJid = lid || this.normalizeJid(pnJid);
     const name =
-      this.contactNames.get(pnJid) ||
-      (lid ? this.contactNames.get(lid) : undefined) ||
-      this.contactNames.get(this.normalizeJid(pnJid)) ||
+      this.contactNames.get(pnJid)?.name ||
+      (lid ? this.contactNames.get(lid)?.name : undefined) ||
+      this.contactNames.get(this.normalizeJid(pnJid))?.name ||
       phone.phoneE164;
     let conversationId: string | null = null;
     let created = false;
@@ -3179,7 +4592,7 @@ export class BaileysClient extends EventEmitter {
         : undefined,
       ephemeralExpiration
     );
-    const sent = await sock.sendMessage(target.raw, content, sendOptions);
+    const sent = await this.sendWithReceiptSnapshot(sock, target.raw, content, sendOptions);
     const messageId = sent?.key?.id;
     if (!sent || !messageId) throw new Error(`WhatsApp returned no message id for the ${kind}`);
     this.rememberKey(messageId, sent.key, target.raw);
@@ -3212,7 +4625,7 @@ export class BaileysClient extends EventEmitter {
       await this.outgoingEphemeral(target.raw, target.canonicalId)
     );
     await options.beforeSend?.();
-    const sent = await sock.sendMessage(target.raw, content, sendOptions);
+    const sent = await this.sendWithReceiptSnapshot(sock, target.raw, content, sendOptions);
     const messageId = sent?.key?.id;
     if (!sent || !messageId) throw new Error('WhatsApp returned no message id for the contact');
     this.rememberKey(messageId, sent.key, target.raw);
@@ -3234,13 +4647,13 @@ export class BaileysClient extends EventEmitter {
    * LID collapsed). A pairing-only client keeps no DB state: an empty list.
    */
   async listContacts(
-    options: { query?: string; limit?: number } = {}
+    options: { query?: string; limit?: number } | number = {}
   ): Promise<ContactListEntry[]> {
     if (!this.ingest) return [];
     const own = this.sock ? await this.ownIds().catch(() => [] as string[]) : [];
     const me = this.meJid ? [jidNormalizedUser(this.meJid)] : [];
     return listAccountContacts({
-      ...options,
+      ...(typeof options === 'number' ? { limit: options } : options),
       ownJids: [...own, ...me].map(jid => this.normalizeJid(jid)),
     });
   }
@@ -3254,7 +4667,7 @@ export class BaileysClient extends EventEmitter {
    * WhatsApp (422 not_on_whatsapp). With ingest, the name also lands on the
    * rows that already exist for that person (no row is created).
    */
-  async createContact(
+  private async prodCreateContact(
     input: { phone: NormalizedWhatsAppPhone; name: string; firstName?: string },
     options: { actor?: string } = {}
   ): Promise<CreatedContact> {
@@ -3282,7 +4695,7 @@ export class BaileysClient extends EventEmitter {
         saveOnPrimaryAddressbook: true,
       } satisfies proto.SyncActionValue.IContactAction);
     } catch (e: any) {
-      const status = Number(e?.output?.statusCode ?? e?.data?.statusCode);
+      const status = boomStatus(e);
       if (e?.isBoom && status >= 400 && status < 500 && ![401, 408, 428, 440].includes(status)) {
         throw new MessageMutationError(
           `WhatsApp rejected the contact: ${e?.message || e}`,
@@ -3294,7 +4707,7 @@ export class BaileysClient extends EventEmitter {
       throw e;
     }
     for (const jid of [pnJid, this.normalizeJid(pnJid), ...(lid ? [lid] : [])]) {
-      this.contactNames.set(jid, input.name);
+      this.rememberContactName([jid], input.name, 'saved');
     }
     let persisted = false;
     if (this.ingest) {
@@ -3426,7 +4839,9 @@ export class BaileysClient extends EventEmitter {
     const sock = this.connectedSocket();
     const text = typeof emoji === 'string' ? emoji.trim() : '';
     const target = await this.resolveMutationTarget(chatId, messageId, 'reactToMessage');
-    const sent = await sock.sendMessage(target.chatJid, { react: { text, key: target.key } });
+    const sent = await this.sendWithReceiptSnapshot(sock, target.chatJid, {
+      react: { text, key: target.key },
+    });
     const reactedAt = reactionTime(sent?.message?.reactionMessage?.senderTimestampMs) || new Date();
     if (this.ingest && this.meJid) {
       await storeMessageReaction({
@@ -3671,7 +5086,7 @@ export class BaileysClient extends EventEmitter {
    * send); the payload with the secret is stored now, so votes can be read
    * and cast after a restart.
    */
-  async sendPoll(
+  private async prodSendPoll(
     chatId: string,
     poll: ValidatedPoll,
     options: StructuredSendOptions = {}
@@ -3684,11 +5099,16 @@ export class BaileysClient extends EventEmitter {
       await this.outgoingEphemeral(target.raw, target.canonicalId)
     );
     await options.beforeSend?.();
-    const sent = await sock.sendMessage(target.raw, buildPollContent(poll), sendOptions);
+    const sent = await this.sendWithReceiptSnapshot(
+      sock,
+      target.raw,
+      buildPollContent(poll),
+      sendOptions
+    );
     return this.afterStructuredSend(sent, target, 'Poll', options.actor);
   }
 
-  async sendEvent(
+  private async prodSendEvent(
     chatId: string,
     event: ValidatedEvent,
     options: StructuredSendOptions = {}
@@ -3701,7 +5121,12 @@ export class BaileysClient extends EventEmitter {
       await this.outgoingEphemeral(target.raw, target.canonicalId)
     );
     await options.beforeSend?.();
-    const sent = await sock.sendMessage(target.raw, buildEventContent(event), sendOptions);
+    const sent = await this.sendWithReceiptSnapshot(
+      sock,
+      target.raw,
+      buildEventContent(event),
+      sendOptions
+    );
     return this.afterStructuredSend(sent, target, 'Event', options.actor);
   }
 
@@ -3727,7 +5152,7 @@ export class BaileysClient extends EventEmitter {
    * the identities the chat is addressed with (poll-votes.ts) and recorded
    * as ours once WhatsApp has it.
    */
-  async sendPollVote(
+  private async prodSendPollVote(
     chatId: string,
     messageId: string,
     options: unknown,
@@ -3926,7 +5351,7 @@ export class BaileysClient extends EventEmitter {
   }
 
   /** Current results of a poll: its definition + the stored votes (read-only). */
-  async getPollResults(chatId: string, messageId: string): Promise<PollResultsView> {
+  private async prodGetPollResults(chatId: string, messageId: string): Promise<PollResultsView> {
     const { id, conversationId, definition } = await this.structuredDefinition(messageId, 'poll');
     const votes = this.ingest ? await readPollVotes(id) : { available: false, votes: [] };
     return {
@@ -3938,7 +5363,7 @@ export class BaileysClient extends EventEmitter {
   }
 
   /** Current responses of an event: its definition + the stored responses (read-only). */
-  async getEventResults(chatId: string, messageId: string): Promise<EventResultsView> {
+  private async prodGetEventResults(chatId: string, messageId: string): Promise<EventResultsView> {
     const { id, conversationId, definition } = await this.structuredDefinition(messageId, 'event');
     const stored = this.ingest ? await readEventResponses(id) : { available: false, responses: [] };
     return {
@@ -3973,22 +5398,20 @@ export class BaileysClient extends EventEmitter {
         'message_unavailable'
       );
     }
+    const forwardable = { ...original, key: { ...original.key, id } } as WAMessage;
     const rawTarget = this.toRawJid(toChatId);
     await this.guardDirectSend(rawTarget);
     const sendOptions = withEphemeralExpiration(undefined, await this.outgoingEphemeral(rawTarget));
     const sent = sendOptions
-      ? await this.sock.sendMessage(rawTarget, { forward: original }, sendOptions)
-      : await this.sock.sendMessage(rawTarget, { forward: original });
+      ? await this.sendWithReceiptSnapshot(
+          this.sock,
+          rawTarget,
+          { forward: forwardable },
+          sendOptions
+        )
+      : await this.sendWithReceiptSnapshot(this.sock, rawTarget, { forward: forwardable });
+    await this.persistSentMessage(sent, rawTarget);
     const sentId = sent?.key?.id;
-    if (sent?.key) {
-      this.rememberKey(sentId || '', sent.key, rawTarget);
-      this.rememberMessageForRetry(sent.key, sent.message);
-      await this.persistDurablePayload(
-        sent,
-        this.normalizeJid(sent.key.remoteJid || rawTarget),
-        'sent'
-      );
-    }
     this.logger.info(`Forwarded ${id} to ${rawTarget}${sentId ? ` id=${sentId}` : ''}`);
     return sentId || undefined;
   }
@@ -4031,7 +5454,10 @@ export class BaileysClient extends EventEmitter {
       );
     }
     return this.withOwnMutation('edit', target.id, async () => {
-      const sent = await sock.sendMessage(target.chatJid, { text: content, edit: target.key });
+      const sent = await this.sendWithReceiptSnapshot(sock, target.chatJid, {
+        text: content,
+        edit: target.key,
+      });
       await this.throwIfMutationRejected(sent?.key?.id, 'edit', target.id);
       const editedAt = new Date();
       if (this.ingest) {
@@ -4076,7 +5502,7 @@ export class BaileysClient extends EventEmitter {
       );
     }
     return this.withOwnMutation('revoke', target.id, async () => {
-      const sent = await sock.sendMessage(target.chatJid, { delete: target.key });
+      const sent = await this.sendWithReceiptSnapshot(sock, target.chatJid, { delete: target.key });
       await this.throwIfMutationRejected(sent?.key?.id, 'delete', target.id);
       const deletedAt = new Date();
       if (this.ingest) {
@@ -4244,7 +5670,7 @@ export class BaileysClient extends EventEmitter {
     const actionId = options.messageId || generateMessageIDV2(sock.user?.id);
     const sent = await this.withOwnMutation('pin', actionId, async () => {
       await options.beforeSend?.();
-      return sock.sendMessage(target.chatJid, content as AnyMessageContent, {
+      return this.sendWithReceiptSnapshot(sock, target.chatJid, content as AnyMessageContent, {
         messageId: actionId,
       });
     });
@@ -4401,7 +5827,7 @@ export class BaileysClient extends EventEmitter {
       ...(request.font ? { font: request.font } : {}),
     };
     await options.beforeSend?.();
-    const sent = await sock.sendMessage(STATUS_JID, payload, sendOptions as any);
+    const sent = await this.sendWithReceiptSnapshot(sock, STATUS_JID, payload, sendOptions as any);
     const messageId = sent?.key?.id;
     if (!sent?.key || !messageId) {
       throw new MessageMutationError(
@@ -4533,7 +5959,7 @@ export class BaileysClient extends EventEmitter {
     try {
       await sock.appPatch(patch);
     } catch (e: any) {
-      const status = Number(e?.output?.statusCode ?? e?.data?.statusCode);
+      const status = boomStatus(e);
       const connectionStatus = [401, 408, 428, 440].includes(status);
       if (e?.isBoom && status >= 400 && status < 500 && !connectionStatus) {
         throw new MessageMutationError(
@@ -4661,7 +6087,7 @@ export class BaileysClient extends EventEmitter {
     try {
       await sock.chatModify(modification, chatJid);
     } catch (e: any) {
-      const status = Number(e?.output?.statusCode ?? e?.data?.statusCode);
+      const status = boomStatus(e);
       const connectionStatus = [401, 408, 428, 440].includes(status);
       if (e?.isBoom && status >= 400 && status < 500 && !connectionStatus) {
         throw new MessageMutationError(
@@ -4980,6 +6406,7 @@ export class BaileysClient extends EventEmitter {
     const chat = this.chatStore.get(norm);
     if (chat) chat.unreadCount = 0;
     await setCanonicalChatState(norm, { unreadCount: 0 });
+    await upsertChatState(norm, { unreadCount: 0 });
   }
 
   // ---------------------------------------------------------------------------
@@ -4994,6 +6421,10 @@ export class BaileysClient extends EventEmitter {
       isGroup: c.isGroup,
       unreadCount: c.unreadCount,
       timestamp: c.timestamp,
+      archived: c.archived,
+      pinned: c.pinned,
+      muteUntil: c.muteUntil,
+      starred: c.starred,
     }));
   }
 
@@ -5008,15 +6439,102 @@ export class BaileysClient extends EventEmitter {
     };
   }
 
+  private async forkStartChat(phone: string): Promise<{ id: string; name: string; phone: string }> {
+    if (!this.sock || !this.isConnected()) throw new Error('Client not connected');
+    const normalized = normalizePhoneForWhatsApp(phone);
+    if (!normalized)
+      throw new CapabilityError('INVALID_CAPABILITY_INPUT', 'A valid phone number is required');
+    const results = await this.sock.onWhatsApp(normalized.rawJid);
+    const found = results?.find(item => item.exists && item.jid);
+    if (!found)
+      throw new CapabilityError('INVALID_CAPABILITY_INPUT', 'Recipient is not on WhatsApp');
+    const id = this.normalizeJid(found.jid);
+    const name = this.contactNameFor(found.jid, id) || normalized.phoneE164;
+    await ensureEmptyConversation(id, name);
+    return { id, name, phone: normalized.phoneE164 };
+  }
+
+  private communities(): CommunityService {
+    if (!this.sock || !this.isConnected()) {
+      throw new CommunityError('COMMUNITY_DISCONNECTED', 'WhatsApp account is not connected', 503);
+    }
+    return new CommunityService(this.sock);
+  }
+
+  async listNovedadesCommunities() {
+    return this.communities().list();
+  }
+  async getCommunity(jid: string) {
+    return this.communities().detail(jid);
+  }
+  async createNovedadesCommunity(input: unknown) {
+    return this.communities().create(input);
+  }
+  async communityAction(jid: string, input: unknown) {
+    return this.communities().action(jid, input);
+  }
+
   async getGroupInfo(groupId: string): Promise<any> {
     const raw = this.toRawJid(groupId);
     const meta = await this.fetchGroupMetadata(raw);
+    const ownPn = this.sock?.user?.id ? jidNormalizedUser(this.sock.user.id) : null;
+    const ownLid =
+      (this.sock?.user as { lid?: string } | undefined)?.lid ||
+      (ownPn ? await this.sock?.signalRepository?.lidMapping?.getLIDForPN?.(ownPn) : null);
+    const ownIds = new Set(
+      [ownPn, ownLid].filter((id): id is string => !!id).map(jidNormalizedUser)
+    );
+    const self = meta.participants.find(p =>
+      [p.id, p.phoneNumber].some(id => !!id && ownIds.has(jidNormalizedUser(id)))
+    );
+    const isAdmin = self?.admin === 'admin' || self?.admin === 'superadmin';
+    const stored = await listStoredContacts(5000);
+    const names = new Map<string, string>();
+    for (const contact of stored) {
+      if (!contact.name) continue;
+      names.set(contact.jid, contact.name);
+      names.set(this.normalizeJid(contact.jid), contact.name);
+      names.set(this.toRawJid(contact.jid), contact.name);
+    }
+    const participants = meta.participants.map(p => ({
+      id: this.normalizeJid(p.id),
+      name:
+        this.contactNameFor(p.id, p.phoneNumber || '') ||
+        names.get(p.id) ||
+        names.get(p.phoneNumber || '') ||
+        p.name ||
+        p.notify ||
+        p.verifiedName ||
+        this.normalizeJid(p.id),
+      pushName: p.notify || null,
+      isAdmin: p.admin === 'admin' || p.admin === 'superadmin',
+      isSuperAdmin: p.admin === 'superadmin',
+      hasPhoto: !!p.imgUrl,
+    }));
+    for (const participant of meta.participants) {
+      void storeContact({
+        jid: participant.id,
+        phone: this.phoneFromJid(participant.phoneNumber || participant.id),
+        name: participant.name || participant.verifiedName,
+        pushName: participant.notify,
+        avatarUrl: participant.imgUrl || null,
+      }).catch(() => {});
+    }
+    const photoUrl = await this.profilePictureUrlIfAvailable(raw).catch(() => null);
     return {
       id: this.normalizeJid(meta.id),
       name: meta.subject,
       description: meta.desc || '',
       participantCount: meta.participants.length,
       createdAt: meta.creation,
+      owner: meta.owner ? this.normalizeJid(meta.owner) : null,
+      participants,
+      capabilities: {
+        manageMembers: isAdmin,
+        editInfo: !!self && (isAdmin || meta.restrict === false),
+      },
+      hasPhoto: photoUrl === null ? null : !!photoUrl,
+      photoLookupStatus: photoUrl === null ? 'unavailable' : 'confirmed',
     };
   }
 
@@ -5025,6 +6543,10 @@ export class BaileysClient extends EventEmitter {
     const meta = await this.fetchGroupMetadata(raw);
     return meta.participants.map(p => ({
       id: this.normalizeJid(p.id),
+      name: p.name || p.notify || p.verifiedName || this.normalizeJid(p.id),
+      pushName: p.notify || null,
+      phone: p.phoneNumber || this.phoneFromJid(p.id) || null,
+      hasPhoto: !!p.imgUrl,
       isAdmin: p.admin === 'admin' || p.admin === 'superadmin',
       isSuperAdmin: p.admin === 'superadmin',
     }));
@@ -5084,7 +6606,8 @@ export class BaileysClient extends EventEmitter {
   /**
    * A group call to WhatsApp. Its refusals come back as Boom with the IQ
    * error code: 403 → 403 not_group_admin (WhatsApp says we may not), 404 →
-   * 404 group_unavailable, other 4xx → 422 rejected_by_whatsapp; connection
+   * 404 group_unavailable, other 4xx → 422 rejected_by_whatsapp (or the call's
+   * own `rejected` class); connection
    * statuses (401, 408, 428, 440) and the rest go on as send failures. A
    * community call names its own 403 / 404 classes.
    */
@@ -5092,7 +6615,7 @@ export class BaileysClient extends EventEmitter {
     what: string,
     raw: string,
     call: () => Promise<T>,
-    classes: { forbidden: string; unavailable: string } = {
+    classes: { forbidden: string; unavailable: string; rejected?: string } = {
       forbidden: 'not_group_admin',
       unavailable: 'group_unavailable',
     }
@@ -5100,7 +6623,7 @@ export class BaileysClient extends EventEmitter {
     try {
       return await call();
     } catch (e: any) {
-      const status = Number(e?.output?.statusCode ?? e?.data?.statusCode);
+      const status = boomStatus(e);
       const connectionStatus = [401, 408, 428, 440].includes(status);
       if (!e?.isBoom || !(status >= 400 && status < 500) || connectionStatus) throw e;
       const reason = `WhatsApp rejected ${what} of ${raw}: ${e?.message || e}`;
@@ -5110,7 +6633,9 @@ export class BaileysClient extends EventEmitter {
       if (status === 404) {
         throw new GroupActionError(reason, 404, classes.unavailable, { code: '404' });
       }
-      throw new GroupActionError(reason, 422, 'rejected_by_whatsapp', { code: String(status) });
+      throw new GroupActionError(reason, 422, classes.rejected ?? 'rejected_by_whatsapp', {
+        code: String(status),
+      });
     }
   }
 
@@ -5139,7 +6664,7 @@ export class BaileysClient extends EventEmitter {
   private groupView(meta: GroupMetadata, ownIds: string[]): GroupStateView {
     const view = groupStateView(meta, ownParticipant(meta, ownIds), p => {
       for (const id of [p.id, p.phoneNumber, p.lid]) {
-        const name = id ? this.contactNames.get(id) : undefined;
+        const name = id ? this.contactNames.get(id)?.name : undefined;
         if (name) return name;
       }
       return null;
@@ -5228,6 +6753,59 @@ export class BaileysClient extends EventEmitter {
       participants: results,
       ...counts,
       group: this.groupView(meta, own),
+    };
+  }
+
+  /**
+   * Join a group by its invite code or `chat.whatsapp.com/…` link (Baileys
+   * `groupAcceptInvite`): WhatsApp adds this account and answers the group jid.
+   * The conversation row is written here (ingest only), like a created group —
+   * WhatsApp's own groups.upsert may or may not reach a joiner. An invalid or
+   * expired code, or a group that refuses us, comes back as a group-call error;
+   * already being in is idempotent (WhatsApp answers the jid, nothing to undo).
+   */
+  async joinGroup(invite: unknown, request: MessageMutationRequest = {}): Promise<GroupJoinResult> {
+    const code = parseGroupInvite(invite);
+    const sock = this.connectedSocket();
+    const own = await this.ownIds();
+    const joined = await this.groupCall(
+      'joining the group by invite',
+      '@g.us',
+      () => sock.groupAcceptInvite(code),
+      // An invalid, revoked or full invite is a 4xx too (400 bad-request, 410 gone…): same class.
+      {
+        forbidden: 'invite_not_allowed',
+        unavailable: 'group_unavailable',
+        rejected: 'invite_not_allowed',
+      }
+    );
+    if (!joined || !isJidGroup(joined)) {
+      throw new GroupActionError(
+        'WhatsApp did not confirm the group: read the communities before retrying',
+        409,
+        'change_not_confirmed'
+      );
+    }
+    const meta = await this.fetchGroupMetadata(joined, true).catch((e: any) => {
+      this.logger.warn(`metadata of joined group ${joined} unavailable: ${e?.message || e}`);
+      return null;
+    });
+    if (meta) this.cacheGroupMetadata(meta);
+    let conversationId: string | null = null;
+    if (this.ingest && meta) {
+      conversationId =
+        (await recordGroupConversation(meta, { activityAt: new Date() }).catch((e: any) => {
+          this.logger.warn(`group ${joined} joined but not recorded: ${e?.message || e}`);
+          return undefined;
+        })) ?? null;
+    }
+    this.logger.info(`Group joined ${joined}${request.actor ? ` by ${request.actor}` : ''}`);
+    return {
+      groupId: this.normalizeJid(joined),
+      conversationId,
+      subject: meta?.subject || '',
+      persisted: !!conversationId,
+      group: meta ? this.groupView(meta, own) : null,
     };
   }
 
@@ -5495,6 +7073,33 @@ export class BaileysClient extends EventEmitter {
   }
 
   /**
+   * Set the group's icon (POST /groups/photo): admins only — the same
+   * capability as the settings, because `restrict` locks the icon too. The
+   * bytes are decoded and sniffed exactly like an own-profile photo and the
+   * write is confirmed by picture identity.
+   */
+  async setGroupPhoto(
+    groupId: string,
+    input: { imageBase64?: unknown; mimeType?: unknown },
+    request: MessageMutationRequest = {}
+  ): Promise<{ groupId: string; photo: ProfilePhotoOutcome; mimeType: string; bytes: number }> {
+    const raw = parseGroupJid(groupId);
+    const meta = await this.groupMetadataForAction(raw);
+    const own = await this.ownIds();
+    const capabilities = this.checkGroupAccess(meta, own, raw);
+    if (!capabilities.changeSettings) {
+      throw new GroupActionError(
+        `Only admins can change the photo of ${raw}`,
+        403,
+        'not_group_admin'
+      );
+    }
+    const result = await setPhotoForJid(this.ownProfileProvider(), raw, input);
+    this.logger.info(`Group ${raw} photo set${request.actor ? ` by ${request.actor}` : ''}`);
+    return { groupId: this.normalizeJid(raw), ...result };
+  }
+
+  /**
    * Invite people to a group by private message (the card WhatsApp shows with
    * "Join group"): for those an add was refused with 403 — their privacy only
    * lets them be invited. Admins only, against fresh metadata. Each person
@@ -5595,7 +7200,7 @@ export class BaileysClient extends EventEmitter {
             subject: meta.subject || '',
           },
         };
-        const sent = await sock.sendMessage(chatJid, content, sendOptions);
+        const sent = await this.sendWithReceiptSnapshot(sock, chatJid, content, sendOptions);
         const messageId = sent?.key?.id || null;
         if (sent?.key && messageId) {
           this.rememberKey(messageId, sent.key, chatJid);
@@ -5735,6 +7340,28 @@ export class BaileysClient extends EventEmitter {
   }
 
   /**
+   * DGX-2119: a community's announcement group is a chat only its admins
+   * write to, and WhatsApp reports it with the community rather than among the
+   * account's chats: until someone posts there nothing reaches ingestMessage
+   * and the dashboard has no conversation to open. Register every joined
+   * announcement group at connect; a later post updates it as any other chat.
+   * Idempotent — an existing conversation (with its messages) stands.
+   */
+  private async registerCommunityAnnouncementConversations(): Promise<void> {
+    if (!this.isConnected()) return;
+    const participating = await this.participatingGroups();
+    const announcements = participating.filter(
+      meta => meta.isCommunityAnnounce && !!meta.linkedParent
+    );
+    for (const meta of announcements) {
+      await recordInboundGroup('upsert', meta);
+    }
+    if (announcements.length) {
+      this.logger.info(`community announcement conversations registered: ${announcements.length}`);
+    }
+  }
+
+  /**
    * Fresh metadata of a community (its parent group), read through the group
    * parser (rc13's communityMetadata expects a <community> node WhatsApp does
    * not send). Not cached: the parent has no chat. 403 = not a member; a
@@ -5774,6 +7401,32 @@ export class BaileysClient extends EventEmitter {
     return meta;
   }
 
+  /**
+   * The invite code per group of a community, from the raw `<sub_groups>` node:
+   * Baileys' `communityFetchLinkedGroups` parses id / subject / size but drops
+   * WhatsApp's `code` (whatsmeow keeps it), which is what `POST /groups/join`
+   * needs to join a group we are not in. Best-effort: {} when the socket has no
+   * raw query or WhatsApp does not send a code (then the caller passes a link).
+   */
+  private async linkedGroupCodes(raw: string): Promise<Record<string, string>> {
+    try {
+      const result = await this.connectedSocket().query({
+        tag: 'iq',
+        attrs: { type: 'get', xmlns: 'w:g2', to: raw },
+        content: [{ tag: 'sub_groups', attrs: {} }],
+      });
+      const out: Record<string, string> = {};
+      for (const node of getBinaryNodeChildren(getBinaryNodeChild(result, 'sub_groups'), 'group')) {
+        const id = node.attrs.id ? jidEncode(node.attrs.id, 'g.us') : undefined;
+        const code = node.attrs.code;
+        if (id && typeof code === 'string' && code) out[id] = code;
+      }
+      return out;
+    } catch {
+      return {};
+    }
+  }
+
   /** Every group of a community (`<sub_groups>`); null when WhatsApp did not answer it. */
   private async linkedGroupsOf(raw: string): Promise<LinkedGroupEntry[] | null> {
     try {
@@ -5781,7 +7434,12 @@ export class BaileysClient extends EventEmitter {
       if (!answer || answer.communityJid !== raw || !Array.isArray(answer.linkedGroups)) {
         return null;
       }
-      return answer.linkedGroups;
+      const codes = await this.linkedGroupCodes(raw);
+      if (!Object.keys(codes).length) return answer.linkedGroups;
+      return answer.linkedGroups.map(entry => {
+        const code = entry.id ? codes[entry.id] : undefined;
+        return code ? { ...entry, code } : entry;
+      });
     } catch (e: any) {
       this.logger.warn(`linked groups of ${raw} unavailable: ${e?.message || e}`);
       return null;
@@ -6282,6 +7940,7 @@ export class BaileysClient extends EventEmitter {
 
   /** Forget everything presence of the current socket (on open / close). */
   private resetPresence(): void {
+    this.presenceState.clear();
     this.presenceSubscribed.clear();
     this.presenceCache.clear();
     this.presenceThrottle.clear();
@@ -6329,7 +7988,7 @@ export class BaileysClient extends EventEmitter {
     try {
       return await call();
     } catch (e: any) {
-      const status = Number(e?.output?.statusCode ?? e?.data?.statusCode);
+      const status = boomStatus(e);
       const connectionStatus = [401, 408, 428, 440].includes(status);
       if (e?.isBoom && status >= 400 && status < 500 && !connectionStatus) {
         throw new MessageMutationError(
@@ -6643,7 +8302,7 @@ export class BaileysClient extends EventEmitter {
       this.groupMetaCache.delete(target.raw);
     } else {
       await this.whatsappCall(`the disappearing timer of ${target.raw}`, () =>
-        sock.sendMessage(target.raw, { disappearingMessagesInChat: seconds })
+        this.sendWithReceiptSnapshot(sock, target.raw, { disappearingMessagesInChat: seconds })
       );
     }
     let persisted = false;
@@ -6916,6 +8575,18 @@ export class BaileysClient extends EventEmitter {
     return readOwnProfilePhotoBytes(this.ownProfileProvider(), io);
   }
 
+  private async profilePictureUrlIfAvailable(rawJid: string): Promise<string | undefined> {
+    if (!this.sock) return undefined;
+    try {
+      return await boundedProfilePictureUrl(timeoutMs =>
+        this.sock!.profilePictureUrl(rawJid, 'preview', timeoutMs)
+      );
+    } catch (error) {
+      if (isUnavailableProfilePicture(error)) return undefined;
+      throw error;
+    }
+  }
+
   private isAllowedWhatsAppMediaHost(hostname: string): boolean {
     const host = hostname.toLowerCase().replace(/\.$/, '');
     return (
@@ -6924,6 +8595,27 @@ export class BaileysClient extends EventEmitter {
       host === 'fbcdn.net' ||
       host.endsWith('.fbcdn.net')
     );
+  }
+
+  private async persistSentMessage(sent: WAMessage | undefined, rawJid: string): Promise<void> {
+    if (!sent?.key?.id) return;
+    if (await this.persistSentNovedades(sent, this.sock?.user?.id)) return;
+    this.rememberKey(sent.key.id, sent.key, rawJid);
+    this.rememberMessageForRetry(sent.key, sent.message);
+    await this.persistDurablePayload(sent, this.normalizeJid(sent.key.remoteJid || rawJid), 'sent');
+  }
+
+  private async persistSentNovedades(sent: WAMessage, ownJid?: string | null): Promise<boolean> {
+    if (!novedadesKind(sent.key)) return false;
+    try {
+      await ingestNovedadesMessage(sent, this.novedadesIngestStore(), { ownJid, source: 'sent' });
+    } catch (error: any) {
+      // The provider accepted the send; a storage failure must not trigger a duplicate retry.
+      this.logger.error(
+        `NOVEDADES_PERSIST_PENDING provider_message_id=${sent.key.id} error=${error?.code || error?.name || 'unknown'}`
+      );
+    }
+    return true;
   }
 
   async refreshGroupSession(
@@ -7069,6 +8761,10 @@ export class BaileysClient extends EventEmitter {
         unreadCount: c.unreadCount,
         isGroup: c.isGroup,
         timestamp: c.timestamp,
+        archived: c.archived,
+        pinned: c.pinned,
+        muteUntil: c.muteUntil,
+        starred: c.starred,
       }));
   }
 
@@ -7115,7 +8811,106 @@ export class BaileysClient extends EventEmitter {
     }
   }
 
+  async previewArchiveSnapshot(): Promise<{
+    version: number;
+    records: number;
+    chats: number;
+    archived: number;
+    pinned: number;
+  }> {
+    if (!this.sock || !this.isConnected()) throw new Error('Client not connected');
+    const snapshot = await readArchiveSnapshot(this.sock);
+    return {
+      version: snapshot.version,
+      records: snapshot.records,
+      chats: snapshot.states.size,
+      archived: [...snapshot.states.values()].filter(Boolean).length,
+      pinned: [...snapshot.pinnedStates.values()].filter(Boolean).length,
+    };
+  }
+
+  syncArchiveSnapshot(): Promise<{
+    version: number;
+    records: number;
+    chats: number;
+    archived: number;
+    created: number;
+  }> {
+    const socket = this.sock;
+    if (!socket || !this.isConnected()) return Promise.reject(new Error('Client not connected'));
+    if (this.archiveSnapshotSync?.socket === socket) return this.archiveSnapshotSync.promise;
+    if (this.archiveSnapshotSync) {
+      return this.archiveSnapshotSync.promise
+        .catch(() => undefined)
+        .then(() => this.syncArchiveSnapshot());
+    }
+    const run = this.performArchiveSnapshotSync();
+    this.archiveSnapshotSync = { socket, promise: run };
+    void run.then(
+      () => {
+        if (this.archiveSnapshotSync?.promise === run) this.archiveSnapshotSync = null;
+      },
+      () => {
+        if (this.archiveSnapshotSync?.promise === run) this.archiveSnapshotSync = null;
+      }
+    );
+    return run;
+  }
+
+  private async performArchiveSnapshotSync(): Promise<{
+    version: number;
+    records: number;
+    chats: number;
+    archived: number;
+    created: number;
+  }> {
+    const socket = this.sock;
+    if (!socket || !this.isConnected()) throw new Error('Client not connected');
+    const startedAt = new Date();
+    const snapshot = await readCurrentArchiveSnapshot(socket, () => this.sock);
+    if (!this.isConnected()) throw new Error('Client disconnected during archive snapshot');
+    const chats = [...snapshot.states].map(([jid, archived]) => {
+      const normalized = this.normalizeJid(jid);
+      const aliases = [
+        ...(this.contactAliasGroups.get(jid) || this.contactAliasGroups.get(normalized) || []),
+      ];
+      const cached = this.chatStore.get(normalized);
+      const name = this.contactNameFor(jid, normalized) || cached?.name;
+      return { jid: normalized, aliases, name, archived };
+    });
+    await enrichArchiveGroupNames(
+      chats,
+      async jid => {
+        const cached = this.groupMetaCache.get(jid);
+        if (cached?.subject) return cached.subject;
+        const meta = await socket.groupMetadata(jid);
+        if (this.sock === socket) this.cacheGroupMetadata(meta);
+        return meta.subject;
+      },
+      { isCurrent: () => this.sock === socket && this.isConnected() }
+    );
+    if (this.sock !== socket || !this.isConnected()) {
+      throw new Error('WhatsApp socket changed during archive name lookup');
+    }
+    const applied = await applyArchiveSnapshot(chats, startedAt);
+    await applyPinnedChatSnapshot(snapshot.pinnedStates, startedAt);
+    for (const chat of chats) {
+      const cached = this.chatStore.get(chat.jid);
+      if (cached) cached.archived = chat.archived;
+    }
+    return {
+      version: snapshot.version,
+      records: snapshot.records,
+      chats: chats.length,
+      archived: applied.archived,
+      created: applied.created,
+    };
+  }
+
   private async fetchGroupMetadata(rawJid: string, force = false): Promise<GroupMetadata> {
+    if (!this.isGroupJid(rawJid)) {
+      throw new CapabilityError('INVALID_CAPABILITY_INPUT', 'A group JID is required');
+    }
     const cached = this.groupMetaCache.get(rawJid);
     if (cached && !force) return cached;
     if (!this.sock) throw new Error('Client not initialized');
@@ -7127,6 +8922,181 @@ export class BaileysClient extends EventEmitter {
   // ---------------------------------------------------------------------------
   // History endpoints (read-from-BD; live messages are written to BD anyway).
   // ---------------------------------------------------------------------------
+
+  private rememberHistoryRecoveryAnchor(message: WAMessage): void {
+    const key = message?.key;
+    const timestamp = Number(message?.messageTimestamp);
+    if (!key?.id || !key.remoteJid || !Number.isFinite(timestamp) || timestamp <= 0) return;
+    if (novedadesKind(key)) return;
+    const chat = this.normalizeJid(key.remoteJid);
+    const previous = this.historyRecoveryAnchors.get(chat);
+    if (previous && Number(previous.messageTimestamp) < timestamp) return;
+    this.historyRecoveryAnchors.set(chat, message);
+    if (this.historyRecoveryAnchors.size > 10000)
+      this.historyRecoveryAnchors.delete(this.historyRecoveryAnchors.keys().next().value!);
+  }
+
+  private rememberHistorySnapshotMessages(messages: unknown): void {
+    if (!Array.isArray(messages)) return;
+    for (const item of messages) {
+      const message = item?.message;
+      if (message?.key) this.rememberHistoryRecoveryAnchor(message as WAMessage);
+    }
+  }
+
+  /** Recover saved payloads first; phone requests require a real observed cursor. */
+  async recoverChatHistory(chatId: string): Promise<ChatHistoryRecoveryResult> {
+    const bare = stripAccountKey(chatId);
+    if (!/^\d+(?:-\d+)?@(?:lid|c\.us|s\.whatsapp\.net|g\.us)$/.test(bare))
+      throw new MessageMutationError('Invalid chatId', 400, 'invalid_request');
+    if (!this.ingest) throw new MessageMutationError('History ingest disabled', 403, 'forbidden');
+    if (!this.sock || !this.isConnected())
+      throw new MessageMutationError('WhatsApp not connected', 503, 'not_connected');
+    const chat = await canonicalConversationId(this.normalizeJid(bare));
+    const pending = this.historyRecoveryInFlight.get(chat);
+    if (pending) return pending;
+    const lastRequestedAt = this.historyRecoveryRequestedAt.get(chat) || 0;
+    if (Date.now() - lastRequestedAt < 60000) {
+      return {
+        chatId: chat,
+        status: 'cooldown',
+        requested: 0,
+        placeholderRequests: 0,
+        recovered: 0,
+        retryAfterMs: 60000 - (Date.now() - lastRequestedAt),
+      };
+    }
+    this.historyRecoveryRequestedAt.set(chat, Date.now());
+    if (this.historyRecoveryRequestedAt.size > 10000)
+      this.historyRecoveryRequestedAt.delete(this.historyRecoveryRequestedAt.keys().next().value!);
+    const run = this.performChatHistoryRecovery(chat, bare);
+    this.historyRecoveryInFlight.set(chat, run);
+    try {
+      return await run;
+    } catch (error) {
+      this.historyRecoveryRequestedAt.delete(chat);
+      throw error;
+    } finally {
+      this.historyRecoveryInFlight.delete(chat);
+    }
+  }
+
+  private async performChatHistoryRecovery(
+    chat: string,
+    requestedChat: string
+  ): Promise<ChatHistoryRecoveryResult> {
+    await ensureHistoryTables();
+    const ids = [
+      ...new Set([chat, requestedChat, this.normalizeJid(requestedChat), this.toRawJid(chat)]),
+    ].map(accountKey);
+    const pool = getPool();
+    const placeholders = (
+      await pool.query(
+        `SELECT m.wa_message_id, k.remote_jid, k.from_me, k.participant_jid, k.message_timestamp_ms
+         FROM messages m
+         LEFT JOIN whatsapp_message_keys k ON k.wa_message_id = m.wa_message_id
+        WHERE m.account = $1 AND m.platform = 'whatsapp'
+          AND m.conversation_id = ANY($2::text[])
+          AND m.message_type = ANY($3::text[])
+          AND NULLIF(m.content, '') IS NULL
+          AND NOT COALESCE(m.is_deleted, false)
+          AND (m.metadata->>'deleted_for_me') IS DISTINCT FROM 'true'
+        ORDER BY m.wa_timestamp DESC LIMIT 20`,
+        [connectorAccount(), ids, UNAVAILABLE_MESSAGE_TYPES]
+      )
+    ).rows;
+    const payloadIds = (
+      await pool.query(
+        `SELECT p.wa_message_id FROM whatsapp_message_payloads p
+         LEFT JOIN messages m ON m.wa_message_id = p.wa_message_id
+        WHERE p.account = $1 AND p.conversation_id = ANY($2::text[])
+          AND (m.wa_message_id IS NULL OR
+            (m.message_type = ANY($3::text[]) AND NULLIF(m.content, '') IS NULL))
+        ORDER BY p.created_at DESC LIMIT 50`,
+        [connectorAccount(), ids, RECOVERABLE_MESSAGE_TYPES]
+      )
+    ).rows;
+    let recovered = 0;
+    const restored = new Set<string>();
+    for (const id of new Set(
+      [...payloadIds, ...placeholders].map(row => stripAccountKey(row.wa_message_id))
+    )) {
+      // The scoped scans selected the id; older payloads can still be filed under a PN alias.
+      const message = await getRawWAMessage(id);
+      if (!message) continue;
+      this.rememberHistoryRecoveryAnchor(message);
+      if (!hasUserMessageContent(message.message)) continue;
+      const result = await this.ingestMessage(message, {
+        source: 'baileys_history_sync',
+        publishEvent: false,
+        storeMedia: true,
+      });
+      if (result.inserted) recovered += 1;
+      restored.add(id);
+    }
+    const cached =
+      this.historyRecoveryAnchors.get(chat) ||
+      this.historyRecoveryAnchors.get(this.normalizeJid(requestedChat));
+    if (cached && !restored.has(cached.key.id || '') && hasUserMessageContent(cached.message)) {
+      const result = await this.ingestMessage(cached, {
+        source: 'baileys_history_sync',
+        publishEvent: false,
+        storeMedia: true,
+      });
+      if (result.inserted) recovered += 1;
+    }
+    const oldest = (
+      await pool.query(
+        `SELECT k.wa_message_id, k.remote_jid, k.from_me, k.participant_jid, k.message_timestamp_ms
+         FROM whatsapp_message_keys k JOIN messages m ON m.wa_message_id = k.wa_message_id
+        WHERE m.account = $1 AND m.platform = 'whatsapp'
+          AND k.conversation_id = ANY($2::text[])
+        ORDER BY k.message_timestamp_ms ASC LIMIT 1`,
+        [connectorAccount(), ids]
+      )
+    ).rows[0];
+    const result: ChatHistoryRecoveryResult = {
+      chatId: chat,
+      status: recovered ? 'recovered' : 'no_anchor',
+      requested: 0,
+      placeholderRequests: 0,
+      recovered,
+    };
+    // Requests only ask our paired phone for its available data; they send no chat message.
+    for (const row of placeholders.slice(0, 5)) {
+      if (
+        restored.has(stripAccountKey(row.wa_message_id)) ||
+        !row.remote_jid ||
+        !this.sock?.requestPlaceholderResend
+      )
+        continue;
+      await this.sock.requestPlaceholderResend({
+        id: stripAccountKey(row.wa_message_id),
+        remoteJid: row.remote_jid,
+        fromMe: !!row.from_me,
+        participant: row.participant_jid || undefined,
+      });
+      result.placeholderRequests += 1;
+    }
+    const key = oldest
+      ? {
+          id: stripAccountKey(oldest.wa_message_id),
+          remoteJid: oldest.remote_jid,
+          fromMe: !!oldest.from_me,
+          participant: oldest.participant_jid || undefined,
+        }
+      : cached?.key;
+    const timestampMs = oldest
+      ? Number(oldest.message_timestamp_ms)
+      : Number(cached?.messageTimestamp) * 1000;
+    if (key?.id && key.remoteJid && Number.isFinite(timestampMs) && timestampMs > 0) {
+      this.historyBackfillRequestedUntil = Date.now() + 5 * 60 * 1000;
+      await this.sock!.fetchMessageHistory(50, key, timestampMs);
+      result.requested = 1;
+    }
+    if (result.requested || result.placeholderRequests) result.status = 'requested';
+    return result;
+  }
 
   async fetchChatHistory(chatId: string, limit: number = 500): Promise<any[]> {
     const pool = getPool();
@@ -7192,14 +9162,23 @@ export class BaileysClient extends EventEmitter {
     const candidates: Array<{ chatId: string; oldestMessageId: string; oldestTimestamp: string }> =
       [];
     let requested = 0;
+    const requestedCursors = new Set<string>();
+    const cursorKey = (row: { conversation_id: string; wa_message_id: string }) =>
+      JSON.stringify([row.conversation_id, row.wa_message_id]);
 
     const pool = getPool();
     const loadOldest = async () => {
-      const params: any[] = [];
-      const where = options.chatId ? 'WHERE k.conversation_id = $1' : '';
+      const params: any[] = [connectorAccount()];
+      const where = `WHERE m.account = $1 AND m.platform = 'whatsapp'${
+        options.chatId ? ' AND k.conversation_id = $2' : ''
+      }`;
       // whatsapp_message_keys.conversation_id is stored namespaced (see accountKey
       // in storeMessageKey); the caller filters by a bare chatId, so namespace it
       // or professional matches zero rows.
+      // Preserve the caller's stored conversation identity here. Historical
+      // key rows may use the native @s.whatsapp.net form even though newer
+      // ingest rows use @c.us; the account namespace is the only required
+      // transformation for this cursor query.
       if (options.chatId) params.push(accountKey(options.chatId));
       params.push(maxChats);
       const limitParam = `$${params.length}`;
@@ -7208,6 +9187,7 @@ export class BaileysClient extends EventEmitter {
             k.conversation_id, k.wa_message_id, k.remote_jid, k.from_me,
             k.participant_jid, k.message_timestamp_ms
          FROM whatsapp_message_keys k
+         JOIN messages m ON m.wa_message_id = k.wa_message_id
          ${where}
          ORDER BY k.conversation_id, k.message_timestamp_ms ASC
          LIMIT ${limitParam}`,
@@ -7216,7 +9196,17 @@ export class BaileysClient extends EventEmitter {
     };
 
     for (let batch = 0; batch < maxBatchesPerChat; batch++) {
-      const rows = (await loadOldest()).rows;
+      let rows = (await loadOldest()).rows;
+      // History arrives asynchronously. Wait briefly for older keys, and never
+      // spend another request on a cursor already sent during this run.
+      if (batch > 0) {
+        for (let poll = 0; poll < 10; poll++) {
+          if (rows.some(row => !requestedCursors.has(cursorKey(row)))) break;
+          await new Promise(resolve => setTimeout(resolve, 1500));
+          rows = (await loadOldest()).rows;
+        }
+        rows = rows.filter(row => !requestedCursors.has(cursorKey(row)));
+      }
       if (!rows.length) break;
 
       for (const row of rows) {
@@ -7246,9 +9236,10 @@ export class BaileysClient extends EventEmitter {
         await (this.sock as any).fetchMessageHistory(
           batchSize,
           key,
-          Math.floor(Number(row.message_timestamp_ms) / 1000)
+          Number(row.message_timestamp_ms)
         );
         requested += 1;
+        requestedCursors.add(cursorKey(row));
         await recordHistorySyncProgress({
           conversationId: bareConversationId,
           oldestMessageId: bareWaMessageId,
@@ -7259,25 +9250,162 @@ export class BaileysClient extends EventEmitter {
       }
 
       if (options.dryRun || maxBatchesPerChat === 1) break;
-      await new Promise(resolve => setTimeout(resolve, 1500));
     }
 
     return { requested, candidates };
   }
 
+  /** The wire key for a `whatsapp_message_keys` row (bare ids on the wire). */
+  private historyAnchorKey(row: any): WAMessageKey {
+    return {
+      remoteJid: row.remote_jid,
+      id: stripAccountKey(row.wa_message_id),
+      fromMe: row.from_me,
+      participant: row.participant_jid || undefined,
+    };
+  }
+
+  /** Newest known message of one chat — the point the catch-up pages forward from. */
+  private async loadNewestChatAnchor(chatId: string): Promise<any> {
+    const rows = (
+      await getPool().query(
+        `SELECT DISTINCT ON (k.conversation_id)
+            k.conversation_id, k.wa_message_id, k.remote_jid, k.from_me,
+            k.participant_jid, k.message_timestamp_ms
+         FROM whatsapp_message_keys k
+         WHERE k.conversation_id = $1
+         ORDER BY k.conversation_id, k.message_timestamp_ms DESC
+         LIMIT 1`,
+        [accountKey(chatId)]
+      )
+    ).rows;
+    return rows[0] ?? null;
+  }
+
   /**
-   * INFRA-288 (P1 INFRA-112): backfill the window dropped while the socket was
-   * down, triggered from the `connection.update: open` branch.
+   * Ask the phone for history from `oldestTsMs` on and wait for the
+   * `messaging-history.set` answer (INFRA-1665). Waiting on the event is what
+   * lets the loop chain batch after batch; a silent phone resolves an empty
+   * batch on timeout instead of hanging the handler.
+   */
+  private async requestHistoryBatch(
+    key: WAMessageKey,
+    oldestTsMs: number,
+    count: number
+  ): Promise<Map<string, number>> {
+    const answer = new Promise<Map<string, number>>(resolve => {
+      // Ref'd on purpose: an in-flight request is real work, and an unref'd
+      // timer let node empty the loop and cancel the awaiting test (CI
+      // 02-12, e2e-disconnect cancelledByParent) before the batch settled.
+      const timer = setTimeout(
+        () => this.settleHistoryBatch(new Map()),
+        this.historyBatchTimeoutMs
+      );
+      this.pendingHistoryBatch = batch => {
+        clearTimeout(timer);
+        resolve(batch);
+      };
+    });
+    // Arm the ingest window so messaging-history.set accepts the replay (same
+    // pattern as backfillHistory); re-armed per request so the whole loop stays
+    // covered, not only the first chat.
+    this.historyBackfillRequestedUntil = Date.now() + 5 * 60 * 1000;
+    try {
+      // rc13 serializes this value as oldestMsgTimestampMs, not seconds.
+      await (this.sock as any).fetchMessageHistory(count, key, oldestTsMs);
+    } catch (e) {
+      this.settleHistoryBatch(new Map());
+      throw e;
+    }
+    return answer;
+  }
+
+  /**
+   * INFRA-1740: does the message stream still deliver? Ask the phone for ONE
+   * message of the most active chat: the answer comes back through the same
+   * stream that stalled on 01-12 while pings still passed, so an answer proves
+   * delivery and a timeout or an error does not. A catch-up already in flight
+   * is the stream being exercised: leave it alone.
+   */
+  private async probeLiveStream(): Promise<boolean> {
+    if (this.reconnectBackfillInFlight || this.pendingHistoryBatch) return true;
+    try {
+      const [anchor] = await this.loadRecentChatAnchors(1);
+      if (!anchor) return false;
+      const batch = await this.requestHistoryBatch(
+        this.historyAnchorKey(anchor),
+        Number(anchor.message_timestamp_ms),
+        1
+      );
+      return batch.size > 0;
+    } catch (e: any) {
+      this.logger.warn(`stream probe failed: ${e?.message || e}`);
+      return false;
+    }
+  }
+
+  /**
+   * One anchor per chat: its NEWEST known message, chats ordered by that
+   * message so the freshest holes are closed first (a plain
+   * DISTINCT ON (conversation_id) returns chats alphabetically, which spent
+   * the whole budget on the first ten). whatsapp_message_keys has no account
+   * column and the DB is shared, so anchors are scoped through messages
+   * (m.account) — same pattern as the unread keys query in db-writer;
+   * unscoped, the budget would be spent on other accounts.
+   */
+  private async loadRecentChatAnchors(limit: number): Promise<any[]> {
+    await ensureHistoryTables();
+    return (
+      await getPool().query(
+        `SELECT * FROM (
+           SELECT DISTINCT ON (k.conversation_id)
+               k.conversation_id, k.wa_message_id, k.remote_jid, k.from_me,
+               k.participant_jid, k.message_timestamp_ms
+           FROM whatsapp_message_keys k
+           JOIN messages m ON m.wa_message_id = k.wa_message_id
+           WHERE m.account = $1
+           ORDER BY k.conversation_id, k.message_timestamp_ms DESC
+         ) latest
+         ORDER BY latest.message_timestamp_ms DESC
+         LIMIT $2`,
+        [connectorAccount(), limit]
+      )
+    ).rows;
+  }
+
+  /** Resolve the in-flight catch-up waiter (empty batch = timeout). */
+  private settleHistoryBatch(batch: Map<string, number>): void {
+    const resolve = this.pendingHistoryBatch;
+    if (!resolve) return;
+    this.pendingHistoryBatch = null;
+    resolve(batch);
+  }
+
+  /** Never hammer the socket: pause between batches of the same chat. */
+  private async backfillBatchPause(): Promise<void> {
+    await new Promise(r => setTimeout(r, 1500));
+  }
+
+  /**
+   * INFRA-288 (P1 INFRA-112) + INFRA-1665: catch up with everything that
+   * arrived while the socket was down, triggered from `connection.update:
+   * open` and from the silent-session watchdog.
    *
-   * Newer-first with a volume cap: for each chat the anchor is the NEWEST known
-   * message at or before the window start (`now - windowHours`); asking
-   * Baileys from that anchor replays the gap forward into
-   * `messaging-history.set`, which ingests it as `baileys_history_sync` while
-   * `historyBackfillRequestedUntil` is armed. Requests stop as soon as the
-   * total asked reaches WA_RECONNECT_BACKFILL_MAX_MESSAGES — never unbounded.
+   * For each chat, most recently active first, ask from its NEWEST known
+   * message and keep paging forward until a batch brings nothing newer — so
+   * no fixed lookback window can leave a hole — with a pause between batches.
+   * WA_RECONNECT_BACKFILL_MAX_MESSAGES and ..._MAX_MINUTES are the hard
+   * ceilings of one run.
    *
-   * Chain-reconnect safety: a 60s cooldown between bursts plus an in-flight
+   * Chain-reconnect safety: a 60s cooldown between runs plus an in-flight
    * flag, so flapping sockets ask for history once, not once per `open`.
+   *
+   * DGX-2122 downtime gate: an `open` only asks for catch-up once the socket
+   * has been down WA_RECONNECT_BACKFILL_MIN_DOWNTIME_MINUTES (WhatsApp
+   * re-delivers a seconds-long blip on resume; a full 2000-message request on
+   * every blip is what the phone shows as "sincronizándose"). The watchdog's
+   * silent-session reconnect sets forceBackfillOnNextOpen: there the stream
+   * was dead for hours even though the socket closed seconds ago.
    */
   async backfillReconnectWindow(): Promise<{ requested: number; chats: number }> {
     // historySyncOnLogin ON means Baileys already syncs history on login —
@@ -7287,66 +9415,72 @@ export class BaileysClient extends EventEmitter {
     if (this.reconnectBackfillInFlight) return { requested: 0, chats: 0 };
     const now = Date.now();
     if (now - this.lastReconnectBackfillAt < 60_000) return { requested: 0, chats: 0 };
+    // DGX-2122: downtime gate — WHEN to catch up, never how much (the budget
+    // above stays Dani's). null lastDisconnectedAt = first open of the process:
+    // the pod was down for the whole time since the last socket, unknown ⇒ ask.
+    const downMs = this.lastDisconnectedAt ? now - this.lastDisconnectedAt.getTime() : Infinity;
+    if (!this.forceBackfillOnNextOpen && downMs < this.reconnectBackfillLimits.minDowntimeMs) {
+      this.logger.info(
+        `reconnect backfill skipped: socket down ${Math.round(downMs / 1000)}s < ${Math.round(
+          this.reconnectBackfillLimits.minDowntimeMs / 60_000
+        )}m`
+      );
+      return { requested: 0, chats: 0 };
+    }
+    this.forceBackfillOnNextOpen = false;
     this.reconnectBackfillInFlight = true;
     this.lastReconnectBackfillAt = now;
 
     try {
-      const { windowMs, maxMessages, batchSize } = this.reconnectBackfillLimits;
-      const windowStart = now - windowMs;
-      await ensureHistoryTables();
-
-      // whatsapp_message_keys.conversation_id is stored namespaced (see
-      // accountKey); the wire contract speaks bare ids, stripped below. The
-      // table has no account column, so anchors are scoped through messages
-      // (m.account = this connector's account) — same pattern as the unread
-      // keys query in db-writer. Without it the MAX_MESSAGES budget would be
-      // spent on OTHER accounts' chats in the shared DB and this account's
-      // dropped window would stay unfilled.
-      const anchors = (
-        await getPool().query(
-          `SELECT DISTINCT ON (k.conversation_id)
-              k.conversation_id, k.wa_message_id, k.remote_jid, k.from_me,
-              k.participant_jid, k.message_timestamp_ms
-           FROM whatsapp_message_keys k
-           JOIN messages m ON m.wa_message_id = k.wa_message_id
-           WHERE k.message_timestamp_ms <= $1
-             AND m.account = $2
-           ORDER BY k.conversation_id, k.message_timestamp_ms DESC
-           LIMIT $3`,
-          [windowStart, connectorAccount(), 200]
-        )
-      ).rows;
+      const { maxMessages, maxRunMs, batchSize } = this.reconnectBackfillLimits;
+      const deadline = maxRunMs > 0 ? now + maxRunMs : Infinity;
+      const anchors = await this.loadRecentChatAnchors(200);
 
       let requested = 0;
       let chats = 0;
       for (const row of anchors) {
-        const remaining = maxMessages - requested;
-        if (remaining <= 0) break;
-        const bareConversationId = stripAccountKey(row.conversation_id);
-        const bareWaMessageId = stripAccountKey(row.wa_message_id);
-        const key: WAMessageKey = {
-          remoteJid: row.remote_jid,
-          id: bareWaMessageId,
-          fromMe: row.from_me,
-          participant: row.participant_jid || undefined,
-        };
-        // Arm the ingest window so messaging-history.set accepts the replay
-        // (same pattern as backfillHistory).
-        this.historyBackfillRequestedUntil = Date.now() + 5 * 60 * 1000;
-        await (this.sock as any).fetchMessageHistory(
-          Math.min(batchSize, remaining),
-          key,
-          Math.floor(Number(row.message_timestamp_ms) / 1000)
-        );
-        requested += Math.min(batchSize, remaining);
-        chats += 1;
-        await recordHistorySyncProgress({
-          conversationId: bareConversationId,
-          oldestMessageId: bareWaMessageId,
-          oldestTimestamp: new Date(Number(row.message_timestamp_ms)),
-          insertedCount: 0,
-          status: 'requested',
-        });
+        if (requested >= maxMessages || Date.now() >= deadline) break;
+        const chatId = stripAccountKey(row.conversation_id);
+        let anchor = row;
+        let counted = false;
+        for (;;) {
+          const remaining = maxMessages - requested;
+          if (remaining <= 0 || Date.now() >= deadline) break;
+          const count = Math.min(batchSize, remaining);
+          let batch: Map<string, number>;
+          try {
+            batch = await this.requestHistoryBatch(
+              this.historyAnchorKey(anchor),
+              Number(anchor.message_timestamp_ms),
+              count
+            );
+          } catch (e: any) {
+            // The socket is gone or the phone refused: stop the run, not the
+            // connector. The next reconnect resumes from where this left off.
+            this.logger.warn(`reconnect backfill request failed (${chatId}): ${e?.message || e}`);
+            return { requested, chats };
+          }
+          requested += count;
+          if (!counted) {
+            chats += 1;
+            counted = true;
+          }
+          const bareWaMessageId = stripAccountKey(anchor.wa_message_id);
+          await recordHistorySyncProgress({
+            conversationId: chatId,
+            oldestMessageId: bareWaMessageId,
+            oldestTimestamp: new Date(Number(anchor.message_timestamp_ms)),
+            insertedCount: 0,
+            status: 'requested',
+          });
+          // Nothing came back (timeout) or the chat already had its newest
+          // message: caught up with "now" for this chat.
+          const next = batch.size ? await this.loadNewestChatAnchor(chatId) : null;
+          if (!next || Number(next.message_timestamp_ms) <= Number(anchor.message_timestamp_ms))
+            break;
+          anchor = next;
+          if (Date.now() < deadline) await this.backfillBatchPause();
+        }
       }
       if (requested > 0)
         this.logger.info(`reconnect backfill requested=${requested} chats=${chats}`);
@@ -7369,24 +9503,74 @@ export class BaileysClient extends EventEmitter {
     chatId: string,
     messageId: string
   ): Promise<{ data: string; mimetype: string; filename: string } | null> {
+    const channel = stripAccountKey(chatId);
+    const isChannel = /^\d+@newsletter$/.test(channel);
     // Incoming media is persisted to MinIO on receipt; map the wa_message_id to
     // its stored object (attachments.file_url) and stream it back as base64.
     try {
+      if (isChannel) {
+        try {
+          const post = await getNovedadesMessage(channel, stripAccountKey(messageId));
+          if (post) {
+            if (
+              post.visibility !== 'visible' ||
+              post.isDeleted ||
+              post.supersededBy ||
+              !post.payload
+            )
+              return null;
+            const media = await this.downloadNovedadesMedia({
+              key: { ...post.key, remoteJid: channel },
+              message: proto.Message.fromObject(post.payload as Record<string, unknown>),
+            });
+            return media
+              ? {
+                  data: media.buffer.toString('base64'),
+                  mimetype: media.mimeType || 'application/octet-stream',
+                  filename: media.fileName || 'media',
+                }
+              : null;
+          }
+          // Archived identities must not resurrect their legacy attachment.
+          if (
+            await getNovedadesMessage(channel, stripAccountKey(messageId), {
+              includeSuperseded: true,
+            })
+          )
+            return null;
+        } catch (error) {
+          if ((error as { code?: string }).code !== '42P01') throw error;
+        }
+      }
       const pool = getPool();
-      // The caller may hand us either the WhatsApp message id or the numeric
+      // The caller may hand us either the WhatsApp message id or the UUID
       // messages.id (social_list_messages exposes both `waMessageId` and `id`).
       // messages.wa_message_id is stored namespaced, so namespace the wa id ($1) or
-      // professional finds no attachment row; messages.id is the global numeric PK
+      // professional finds no attachment row; messages.id is the global UUID PK
       // and is never namespaced, so match it raw ($2). Mirrors the dual lookup the
       // MCP server already does for get_messages (wa_message_id OR id::text).
-      // Scope to this connector's account ($3) so the numeric-id branch cannot
-      // cross the personal/professional boundary in the shared DB.
+      // Scope both lookup branches to this connector's account and channel.
+      // Account names can also exist on Instagram in the shared database.
       const r = await pool.query(
         `SELECT a.file_url, a.mime_type, a.file_name
            FROM attachments a JOIN messages m ON m.id = a.message_id
           WHERE (m.wa_message_id = $1 OR m.id::text = $2) AND m.account = $3
+            AND m.platform = 'whatsapp'
+            ${
+              isChannel
+                ? `AND (m.conversation_id = $4 OR EXISTS (
+              SELECT 1 FROM conversations c WHERE c.id = m.conversation_id
+                AND c.account = $3 AND c.external_id = $5
+            ))`
+                : ''
+            }
           ORDER BY a.id DESC LIMIT 1`,
-        [accountKey(messageId), messageId, connectorAccount()]
+        [
+          accountKey(messageId),
+          messageId,
+          connectorAccount(),
+          ...(isChannel ? [accountKey(channel), channel] : []),
+        ]
       );
       const row = r.rows[0];
       if (!row?.file_url) {
@@ -7402,6 +9586,86 @@ export class BaileysClient extends EventEmitter {
     } catch (e: any) {
       this.logger.error(`downloadMedia failed for ${messageId}: ${e?.message || e}`);
       return null;
+    }
+  }
+
+  /**
+   * Normalized user JID of this session, or null while disconnected. The
+   * Novedades read paths need it to mark which statuses this account itself
+   * posted; no device suffix, no raw JID.
+   */
+  get ownJid(): string | null {
+    return this.meJid;
+  }
+
+  /**
+   * Narrow provider port for the Novedades channel panel: exactly the three
+   * newsletter calls rc13 exposes (metadata by JID/invite, follow, unfollow),
+   * bound to the live socket, or null while no socket exists. The socket
+   * itself stays private, so a channel caller cannot reach session state,
+   * messaging or media through this port. Methods missing from the installed
+   * provider are left absent rather than stubbed, and the caller answers 501.
+   */
+  novedadesChannelSocket(): ChannelSocketLike | null {
+    const sock = this.sock as unknown as ChannelSocketLike | null;
+    if (!sock) return null;
+    const metadata = typeof sock.newsletterMetadata === 'function' ? sock.newsletterMetadata : null;
+    const follow = typeof sock.newsletterFollow === 'function' ? sock.newsletterFollow : null;
+    const unfollow = typeof sock.newsletterUnfollow === 'function' ? sock.newsletterUnfollow : null;
+    return {
+      newsletterMetadata: metadata ? (type, key) => metadata.call(sock, type, key) : undefined,
+      newsletterFollow: follow ? jid => follow.call(sock, jid) : undefined,
+      newsletterUnfollow: unfollow ? jid => unfollow.call(sock, jid) : undefined,
+    };
+  }
+
+  /**
+   * Read stored status/channel media without receipts, re-upload requests or writes.
+   * rc13 does not forward AbortSignal to fetch, nor propagate output destruction
+   * to its private HTTP stream. The deadline bounds caller wait; we destroy the
+   * returned stream (also when late) and retain at most the cap in collected chunks.
+   */
+  async downloadNovedadesMedia(
+    message: WAMessage
+  ): Promise<{ buffer: Buffer; mimeType?: string; fileName?: string } | null> {
+    if (!this.isConnected())
+      throw new NovedadesReaderError(
+        'NOVEDADES_SESSION_DOWN',
+        'WhatsApp session is not connected',
+        503
+      );
+    const rawTimeout = Number.parseInt(process.env.WA_MEDIA_DOWNLOAD_TIMEOUT_MS || '30000', 10);
+    const timeoutMs =
+      Number.isSafeInteger(rawTimeout) && rawTimeout >= 1000 && rawTimeout <= 60000
+        ? rawTimeout
+        : 30000;
+    const content = normalizeMessageContent(
+      message.message ? proto.Message.fromObject(message.message) : undefined
+    );
+    const media =
+      content?.imageMessage ||
+      content?.videoMessage ||
+      content?.audioMessage ||
+      content?.documentMessage ||
+      content?.stickerMessage;
+    const declared = Number(media?.fileLength ?? 0);
+    if (Number.isFinite(declared) && declared > NOVEDADES_MEDIA_MAX_BYTES)
+      throw new NovedadesReaderError(
+        'NOVEDADES_MEDIA_TOO_LARGE',
+        'Media exceeds the download size cap',
+        413
+      );
+    try {
+      // Omitting ctx avoids provider logging of message keys and re-upload writes.
+      const buffer = await readNovedadesMediaStream(
+        () => downloadMediaMessage(message, 'stream', {}),
+        timeoutMs
+      );
+      return buffer.length ? { buffer, ...this.mediaMetaFromMessage(message) } : null;
+    } catch (error) {
+      if (error instanceof NovedadesReaderError) throw error;
+      this.logger.warn('Novedades media download failed');
+      throw new NovedadesReaderError('NOVEDADES_MEDIA_FAILED', 'The media download failed', 502);
     }
   }
 
@@ -7425,6 +9689,19 @@ export class BaileysClient extends EventEmitter {
     return this.lastState;
   }
 
+  /** DGX-2192 P2: the connector's state in the classification dgx-messages uses
+   *  (accounts/connections): connected | qr | disconnected | unknown. */
+  deriveConnectionState(): ConnectorConnectionState {
+    const s = this.lastState;
+    if (s === 'CONNECTED') return 'connected';
+    if (s === 'QR') return 'qr';
+    if (s === 'DISCONNECTED' || s === 'LOGGED_OUT' || (s && s.startsWith('CLOSED:'))) {
+      return 'disconnected';
+    }
+    // null / INITIALIZING / CONNECTING / RECONNECTING — not yet determinable.
+    return 'unknown';
+  }
+
   getStatus(): Record<string, unknown> {
     return {
       connected: this.ready,
@@ -7437,7 +9714,7 @@ export class BaileysClient extends EventEmitter {
       watchdogIntervalMs: this.watchdogIntervalMs,
       initializeMaxMs: this.initializeMaxMs,
       historySyncOnLogin: this.historySyncOnLogin,
-      qrUrl: process.env.WA_QR_PUBLIC_URL || 'https://whatsapp.e-dani.com/',
+      qrUrl: qrPageUrl(),
       backend: 'baileys',
     };
   }
@@ -7450,6 +9727,13 @@ export class BaileysClient extends EventEmitter {
 
   isConnected(): boolean {
     return this.ready;
+  }
+
+  isLivenessOk(): boolean {
+    return streamLivenessOk(
+      { ready: this.ready, lastState: this.lastState, lastDisconnectedAt: this.lastDisconnectedAt },
+      this.livenessGraceMs
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -7467,8 +9751,17 @@ export class BaileysClient extends EventEmitter {
   /** Convert our legacy `@c.us` JID back to Baileys' `@s.whatsapp.net`. */
   private toRawJid(jid: string): string {
     if (!jid) return jid;
-    if (jid.endsWith('@c.us')) return jid.replace('@c.us', '@s.whatsapp.net');
-    return jid; // groups stay `@g.us`, broadcasts stay `@broadcast`
+    const bare = stripAccountKey(jid);
+    if (bare.endsWith('@c.us')) return bare.replace('@c.us', '@s.whatsapp.net');
+    return bare; // groups stay `@g.us`, broadcasts stay `@broadcast`
+  }
+
+  private toParticipantJid(value: string): string {
+    const trimmed = value.trim();
+    if (/^\+?\d{6,18}$/.test(trimmed)) {
+      return `${trimmed.replace(/^\+/, '')}@s.whatsapp.net`;
+    }
+    return this.toRawJid(trimmed);
   }
 
   private isGroupJid(jid: string): boolean {
@@ -7527,7 +9820,7 @@ export class BaileysClient extends EventEmitter {
   }
 
   private rememberKey(waMessageId: string, key: WAMessageKey, chatJid: string): void {
-    if (!waMessageId) return;
+    if (!waMessageId || novedadesKind(key)) return;
     if (this.keyCache.size >= KEY_CACHE_MAX) {
       const firstKey = this.keyCache.keys().next().value;
       if (firstKey) this.keyCache.delete(firstKey);
@@ -7539,7 +9832,7 @@ export class BaileysClient extends EventEmitter {
     key: WAMessageKey | undefined,
     message: proto.IMessage | null | undefined
   ): void {
-    if (!key?.id || !message) return;
+    if (!key?.id || !message || novedadesKind(key)) return;
     this.retryMessageCache.set(key.id, message);
     if (key.remoteJid) {
       this.retryMessageCache.set(this.retryMessageCacheKey(key.remoteJid, key.id), message);
@@ -7551,6 +9844,7 @@ export class BaileysClient extends EventEmitter {
   }
 
   private async getMessageForRetry(key: proto.IMessageKey): Promise<proto.IMessage | undefined> {
+    if (novedadesKind(key)) return undefined;
     const messageId = key.id || '';
     if (!messageId) return undefined;
 
@@ -7569,10 +9863,13 @@ export class BaileysClient extends EventEmitter {
     }
 
     // Durable copy: the exact content we sent/received, even after a restart.
-    const durable = await this.durableMessage(messageId);
+    const durable = this.ingest
+      ? (await getRawWAMessage(messageId, remoteJid || undefined).catch(() => undefined)) ||
+        (await this.durableMessage(messageId))
+      : undefined;
     if (durable?.message) {
       this.logger.debug(
-        `WhatsApp retry message durable hit remoteJid=${remoteJid || 'unknown'} messageId=${messageId}`
+        `WhatsApp durable retry message hit remoteJid=${remoteJid || 'unknown'} messageId=${messageId}`
       );
       this.retryMessageCache.set(messageId, durable.message);
       if (remoteJid) {
@@ -7666,6 +9963,7 @@ export class BaileysClient extends EventEmitter {
       quoted?: WAMessage;
       messageId?: string;
       ephemeralExpiration?: number;
+      beforeSend?: () => Promise<void>;
     }
   ): Promise<WAMessage | undefined> {
     if (!this.sock) throw new Error('Client not initialized');
@@ -7679,11 +9977,21 @@ export class BaileysClient extends EventEmitter {
     if (options?.quoted) sendOpts.quoted = options.quoted;
     if (options?.messageId) sendOpts.messageId = options.messageId;
     if (options?.ephemeralExpiration) sendOpts.ephemeralExpiration = options.ephemeralExpiration;
-    return this.race(
+    await options?.beforeSend?.();
+    // The timeout covers only transport. Recipient metadata cannot turn an
+    // accepted provider message into a retry (and a second group message).
+    const recipients = await this.captureSendRecipients(this.sock, rawJid);
+    const sent = await this.race(
       this.sock.sendMessage(rawJid, { text: content }, sendOpts),
       timeoutMs,
       `sendMessage timeout after ${timeoutMs}ms`
     );
+    if (sent?.key?.id && recipients !== null)
+      void recordRecipientSnapshot(this.normalizeJid(rawJid), sent.key.id, recipients).catch(
+        error =>
+          this.logger.warn(`Recipient snapshot persistence failed: ${error?.message || error}`)
+      );
+    return sent;
   }
 
   private async readDirectPrivacyTokenState(
@@ -7987,5 +10295,858 @@ export class BaileysClient extends EventEmitter {
         }
       );
     });
+  }
+
+  private async forkSendPoll(
+    input: PreparedPoll,
+    messageId: string,
+    beforeSend: () => Promise<void>
+  ): Promise<string> {
+    if (!this.sock || !this.isConnected())
+      throw new StructuredSendError('POLL_DISCONNECTED', 'WhatsApp is not connected', 503);
+    const raw = this.toRawJid(input.conversationId);
+    await this.guardDirectSend(raw);
+    const sendOptions = withEphemeralExpiration({ messageId }, await this.outgoingEphemeral(raw));
+    const content = buildPollMessage({
+      name: input.name,
+      values: input.values,
+      ...(input.selectableCount === undefined ? {} : { selectableCount: input.selectableCount }),
+    });
+    await beforeSend();
+    const sent = await this.sendWithReceiptSnapshot(this.sock, raw, content, sendOptions);
+    const relayedId = sent?.key?.id;
+    if (!relayedId || relayedId !== messageId)
+      throw new StructuredSendError(
+        'POLL_SEND_OUTCOME_UNCERTAIN',
+        'WhatsApp did not confirm the reserved message ID; check the chat before sending again',
+        409
+      );
+    try {
+      await this.persistSentMessage(sent, raw);
+    } catch {
+      this.logger.warn('Poll relayed; local persistence is pending');
+    }
+    return relayedId;
+  }
+
+  private async forkSendEvent(
+    input: PreparedEvent,
+    messageId: string,
+    beforeSend: () => Promise<void>
+  ): Promise<string> {
+    if (!this.sock || !this.isConnected())
+      throw new StructuredSendError('EVENT_CREATE_DISCONNECTED', 'WhatsApp is not connected', 503);
+    const raw = this.toRawJid(input.conversationId);
+    await this.guardDirectSend(raw);
+    const sendOptions = withEphemeralExpiration({ messageId }, await this.outgoingEphemeral(raw));
+    const content = buildEventMessage({
+      name: input.name,
+      ...(input.description ? { description: input.description } : {}),
+      startDate: new Date(input.startDate),
+      ...(input.endDate ? { endDate: new Date(input.endDate) } : {}),
+      ...(input.location ? { location: input.location } : {}),
+      ...(input.call ? { call: input.call } : {}),
+      ...(input.isCancelled === undefined ? {} : { isCancelled: input.isCancelled }),
+      ...(input.extraGuestsAllowed === undefined
+        ? {}
+        : { extraGuestsAllowed: input.extraGuestsAllowed }),
+    });
+    await beforeSend();
+    const sent = await this.sendWithReceiptSnapshot(this.sock, raw, content, sendOptions);
+    const relayedId = sent?.key?.id;
+    if (!relayedId || relayedId !== messageId)
+      throw new StructuredSendError(
+        'EVENT_CREATE_OUTCOME_UNCERTAIN',
+        'WhatsApp did not confirm the reserved message ID; check the chat before sending again',
+        409
+      );
+    try {
+      await this.persistSentMessage(sent, raw);
+    } catch {
+      this.logger.warn('Event relayed; local persistence is pending');
+    }
+    return relayedId;
+  }
+
+  private async forkSendPollVote(
+    chatId: string,
+    input: { pollMessageId: string; options: unknown },
+    reservedMessageId?: string,
+    beforeSend?: () => Promise<void>
+  ): Promise<string | undefined> {
+    if (!this.sock) throw new Error('Client not initialized');
+    if (!this.isConnected()) throw new Error('Client not connected');
+    const pollMessageId = typeof input.pollMessageId === 'string' ? input.pollMessageId.trim() : '';
+    if (!pollMessageId)
+      throw new CapabilityError('INVALID_CAPABILITY_INPUT', 'pollMessageId is required');
+    const stored = await getRawWAMessage(pollMessageId, chatId);
+    if (!stored?.key?.id)
+      throw new CapabilityError(
+        'POLL_NOT_FOUND',
+        'Poll creation message is not in durable storage',
+        {
+          pollMessageId,
+        }
+      );
+    const details = parsePollCreationContent(stored.message);
+    if (!details)
+      throw new CapabilityError('POLL_NOT_FOUND', 'Stored message is not a poll creation message', {
+        pollMessageId,
+      });
+    const pollEncKey = pollEncKeyFromStoredMessage(stored.message);
+    if (!pollEncKey)
+      throw new CapabilityError(
+        'POLL_ENCRYPTION_KEY_UNAVAILABLE',
+        'The poll encKey (messageSecret) was never captured for this poll, so a compatible vote cannot be built',
+        { pollMessageId }
+      );
+    const optionNames = validatePollVoteSelection(details, input.options);
+    const meId = this.meJid || (this.sock.user?.id ? jidNormalizedUser(this.sock.user.id) : null);
+    if (!meId) throw new Error('Client not connected');
+    const content = buildCapturedPollVoteContent({
+      pollCreationKey: stored.key,
+      pollEncKey,
+      optionNames,
+      meJid: meId,
+    });
+    const raw = this.toRawJid(chatId);
+    const messageId = reservedMessageId || generateMessageIDV2(this.sock.user?.id);
+    const fullMsg = generateWAMessageFromContent(raw, content, { messageId, userJid: meId });
+    await beforeSend?.();
+    const relayedId = await this.sock.relayMessage(raw, fullMsg.message as proto.IMessage, {
+      messageId,
+    });
+    try {
+      await this.persistSentMessage(fullMsg, raw);
+    } catch {
+      // The transport has already accepted the send; a retry could cast a duplicate vote.
+      this.logger.warn('Poll vote relayed; local persistence is pending');
+    }
+    return relayedId || undefined;
+  }
+
+  private async forkGetPollResults(
+    chatId: string,
+    pollMessageIds: string[]
+  ): Promise<PollResultsEntry[]> {
+    const unique = Array.from(new Set(pollMessageIds));
+    const [creations, updates] = await Promise.all([
+      getRawWAMessagesByIds(unique, chatId),
+      listCapturedPollUpdates(unique, chatId),
+    ]);
+    const creationById = new Map(creations.map(row => [row.waMessageId, row]));
+    const updatesByPoll = new Map<string, StoredPollUpdate[]>();
+    for (const row of updates) {
+      const normalized = normalizeMessageContent(
+        row.content && typeof row.content === 'object'
+          ? (row.content as Parameters<typeof normalizeMessageContent>[0])
+          : undefined
+      );
+      const pollId = normalized?.pollUpdateMessage?.pollCreationMessageKey?.id;
+      if (!pollId || !unique.includes(pollId)) continue;
+      const list = updatesByPoll.get(pollId) || [];
+      list.push({ key: row.key, content: row.content });
+      updatesByPoll.set(pollId, list);
+    }
+    const meId = this.meJid;
+    const entries: PollResultsEntry[] = [];
+    for (const pollMessageId of unique) {
+      const base: PollResultsEntry = {
+        pollMessageId,
+        question: null,
+        selectableCount: null,
+        available: false,
+        availability: 'unavailable',
+        reason: 'NO_LOCAL_DATA',
+        totalVoters: 0,
+        capturedVotes: 0,
+        decryptionFailures: 0,
+        options: [],
+      };
+      const row = creationById.get(pollMessageId);
+      if (!row) {
+        entries.push(base);
+        continue;
+      }
+      const details = parsePollCreationContent(row.content);
+      if (!details) {
+        entries.push({ ...base, reason: 'NOT_A_POLL' });
+        continue;
+      }
+      base.question = details.question || null;
+      base.selectableCount = details.selectableCount;
+      base.options = details.options.map(name => ({
+        name,
+        count: 0,
+        selectedByMe: false,
+        voters: [],
+      }));
+      const pollEncKey = pollEncKeyFromStoredMessage(row.content);
+      if (!pollEncKey) {
+        entries.push({ ...base, reason: 'ENCRYPTION_KEY_UNAVAILABLE' });
+        continue;
+      }
+      const decrypted = decryptCapturedPollVotes(updatesByPoll.get(pollMessageId) || [], {
+        pollMsgId: pollMessageId,
+        pollEncKey,
+        meJid: meId,
+      });
+      const aggregate = aggregateCapturedPollVotes(details, decrypted.votes);
+      entries.push({
+        ...base,
+        available: true,
+        // Votes can be missed while this connector was offline, so counts are
+        // always a lower bound: never claim a complete ("full") snapshot.
+        availability: 'local_partial',
+        reason: null,
+        totalVoters: aggregate.totalVoters,
+        capturedVotes: aggregate.capturedVotes,
+        decryptionFailures: decrypted.undecryptable,
+        options: aggregate.options,
+      });
+    }
+    return entries;
+  }
+
+  private async forkGetEventResults(chatId: string, eventMessageIds: string[]) {
+    return readEventResults(chatId, eventMessageIds, {
+      ownJid: this.meJid,
+      resolvePhoneJid: async jid =>
+        (await this.sock?.signalRepository?.lidMapping?.getPNForLID?.(jid)) || null,
+    });
+  }
+
+  async publishNovedadesStatus(input: NovedadesStatusPublishInput): Promise<string> {
+    if (!this.sock) throw new Error('Client not initialized');
+    if (!this.isConnected())
+      throw new Error(`Client not connected (state=${this.lastState || 'unknown'})`);
+    const sock = this.sock;
+
+    if (input.type !== 'text' && input.type !== 'image' && input.type !== 'video')
+      throw new CapabilityError(
+        'INVALID_CAPABILITY_INPUT',
+        "type must be one of 'text', 'image' or 'video'"
+      );
+    const recipients = this.validateStatusRecipients(input.recipients);
+    const backgroundColor = this.validateStatusBackgroundColor(input.backgroundColor);
+    const font = this.validateStatusFont(input.font);
+    const caption = typeof input.text === 'string' && input.text.trim() ? input.text : undefined;
+
+    let payload: AnyMessageContent;
+    if (input.type === 'text') {
+      if (input.data !== undefined || input.mimeType !== undefined)
+        throw new CapabilityError(
+          'INVALID_CAPABILITY_INPUT',
+          'data and mimeType only apply to image or video statuses'
+        );
+      if (!caption)
+        throw new CapabilityError('INVALID_CAPABILITY_INPUT', 'text is required for a text status');
+      if (caption.length > NOVEDADES_STATUS_TEXT_MAX_CHARS)
+        throw new CapabilityError(
+          'INVALID_CAPABILITY_INPUT',
+          `text must not exceed ${NOVEDADES_STATUS_TEXT_MAX_CHARS} characters`
+        );
+      payload = { text: caption };
+    } else {
+      if (!Buffer.isBuffer(input.data) || input.data.length === 0)
+        throw new CapabilityError(
+          'INVALID_CAPABILITY_INPUT',
+          `data is required for a ${input.type} status`
+        );
+      if (input.data.length > NOVEDADES_STATUS_MEDIA_MAX_BYTES)
+        throw new CapabilityError(
+          'INVALID_CAPABILITY_INPUT',
+          `status media must not exceed ${NOVEDADES_STATUS_MEDIA_MAX_BYTES} decoded bytes`
+        );
+      const mimeType =
+        typeof input.mimeType === 'string'
+          ? input.mimeType.split(';', 1)[0].trim().toLowerCase()
+          : '';
+      const allowed =
+        input.type === 'image'
+          ? NOVEDADES_STATUS_IMAGE_MIME_TYPES
+          : NOVEDADES_STATUS_VIDEO_MIME_TYPES;
+      if (!allowed.has(mimeType))
+        throw new CapabilityError(
+          'INVALID_CAPABILITY_INPUT',
+          `mimeType must be one of ${Array.from(allowed).join(', ')} for a ${input.type} status`
+        );
+      if (caption && caption.length > NOVEDADES_STATUS_CAPTION_MAX_CHARS)
+        throw new CapabilityError(
+          'INVALID_CAPABILITY_INPUT',
+          `text caption must not exceed ${NOVEDADES_STATUS_CAPTION_MAX_CHARS} characters`
+        );
+      payload =
+        input.type === 'image'
+          ? { image: input.data, mimetype: mimeType, ...(caption ? { caption } : {}) }
+          : { video: input.data, mimetype: mimeType, ...(caption ? { caption } : {}) };
+    }
+
+    // Background and font only style text statuses in rc13 (the media upload
+    // path applies them for PTT audio only); drop them for image/video.
+    const options: Parameters<WASocket['sendMessage']>[2] & {
+      broadcast?: boolean;
+      statusJidList?: string[];
+      backgroundColor?: string;
+      font?: number;
+    } = { broadcast: true, statusJidList: recipients };
+    if (input.type === 'text') {
+      if (backgroundColor) options.backgroundColor = backgroundColor;
+      if (font) options.font = font;
+    }
+
+    const ownJid = sock.user?.id;
+    const started = Date.now();
+    const sent = await this.sendWithReceiptSnapshot(sock, 'status@broadcast', payload, options);
+    const messageId = sent?.key?.id;
+    this.logger.info(
+      `Novedades status dispatch finished id=${messageId || 'missing'} recipients=${recipients.length} type=${input.type} elapsedMs=${Date.now() - started}`
+    );
+    if (!messageId) throw new StatusSendUncertainError();
+    await this.persistSentNovedades(sent, ownJid);
+    return messageId;
+  }
+
+  private validateStatusRecipients(recipients: unknown): string[] {
+    if (!Array.isArray(recipients) || recipients.length === 0)
+      throw new CapabilityError(
+        'INVALID_CAPABILITY_INPUT',
+        'recipients must be a non-empty array of direct WhatsApp JIDs'
+      );
+    if (recipients.length > NOVEDADES_STATUS_RECIPIENTS_MAX)
+      throw new CapabilityError(
+        'INVALID_CAPABILITY_INPUT',
+        `recipients must not exceed ${NOVEDADES_STATUS_RECIPIENTS_MAX} entries`
+      );
+    // A `:device` suffix names one handset, not the contact: the status
+    // audience must carry the bare user JID (jidNormalizedUser strips the
+    // device and maps @c.us), and spellings of the same person are deduped in
+    // first-occurrence order so the relay list says exactly who is addressed.
+    const canonical = new Set<string>();
+    for (const value of recipients) {
+      if (typeof value !== 'string')
+        throw new CapabilityError(
+          'INVALID_CAPABILITY_INPUT',
+          'recipients must contain WhatsApp JID strings'
+        );
+      const raw = this.toRawJid(value.trim());
+      if (!/^\d{1,20}(?::\d{1,3})?@(?:s\.whatsapp\.net|lid|hosted|hosted\.lid)$/.test(raw))
+        throw new CapabilityError(
+          'INVALID_CAPABILITY_INPUT',
+          `recipients must be direct WhatsApp JIDs, got ${value}`
+        );
+      const bare = jidNormalizedUser(raw);
+      if (!bare)
+        throw new CapabilityError(
+          'INVALID_CAPABILITY_INPUT',
+          `recipients must be direct WhatsApp JIDs, got ${value}`
+        );
+      canonical.add(bare);
+    }
+    return Array.from(canonical);
+  }
+
+  private validateStatusBackgroundColor(value: string | undefined): string | undefined {
+    if (value === undefined) return undefined;
+    if (typeof value !== 'string' || !/^#?(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(value.trim()))
+      throw new CapabilityError(
+        'INVALID_CAPABILITY_INPUT',
+        'backgroundColor must be a 6 or 8 digit hex color'
+      );
+    return value.trim();
+  }
+
+  private validateStatusFont(value: number | undefined): number | undefined {
+    if (value === undefined) return undefined;
+    if (
+      !Number.isInteger(value) ||
+      value < NOVEDADES_STATUS_FONT_MIN ||
+      value > NOVEDADES_STATUS_FONT_MAX
+    )
+      throw new CapabilityError(
+        'INVALID_CAPABILITY_INPUT',
+        `font must be an integer between ${NOVEDADES_STATUS_FONT_MIN} and ${NOVEDADES_STATUS_FONT_MAX}`
+      );
+    return value;
+  }
+
+  async shareContact(
+    chatId: string,
+    input: { displayName: string; phone: string; organization?: string; email?: string }
+  ): Promise<string | undefined> {
+    if (!this.sock) throw new Error('Client not initialized');
+    const sent = await this.sendWithReceiptSnapshot(
+      this.sock,
+      this.toRawJid(chatId),
+      buildContactMessage(input)
+    );
+    await this.persistSentMessage(sent, this.toRawJid(chatId));
+    return sent?.key?.id || undefined;
+  }
+
+  async getPinnedMessages(chatId: string) {
+    return readPinnedMessages(this.toRawJid(chatId));
+  }
+
+  async sendPin(
+    input: PinSendInput,
+    messageId: string,
+    beforeSend: () => Promise<void>
+  ): Promise<string> {
+    if (!this.sock || !this.isConnected() || !this.meJid)
+      throw new PinSendError('PIN_DISCONNECTED', 'WhatsApp is not connected', 503);
+    const stored = await getRawWAMessage(input.targetMessageId, input.conversationId);
+    if (!stored?.key?.id || !stored.message)
+      throw new PinSendError('PIN_TARGET_UNAVAILABLE', 'Message is not available locally', 404);
+    const raw = this.toRawJid(input.conversationId);
+    let targetKey = stored.key;
+    if (
+      targetKey.remoteJid &&
+      targetKey.remoteJid !== raw &&
+      (await canonicalConversationId(this.normalizeJid(targetKey.remoteJid))) ===
+        (await canonicalConversationId(this.normalizeJid(raw)))
+    ) {
+      targetKey = { ...targetKey, remoteJid: raw };
+    }
+    const payload = await generateWAMessageContent(
+      pinMessageContent(targetKey, raw, input.pinned, input.duration),
+      { upload: this.sock.waUploadToServer }
+    );
+    const full = generateWAMessageFromContent(raw, payload, { messageId, userJid: this.meJid });
+    await beforeSend();
+    await this.sock.relayMessage(raw, full.message as proto.IMessage, { messageId });
+    const canonicalChatId = await canonicalConversationId(this.normalizeJid(raw));
+    await this.persistDurablePayload(full, canonicalChatId, 'sent').catch(() =>
+      this.logger.warn('Pin action relayed; local persistence is pending')
+    );
+    return messageId;
+  }
+
+  async sendEventResponse(
+    input: EventSendInput,
+    messageId: string,
+    beforeSend: () => Promise<void>
+  ): Promise<string> {
+    if (!this.sock || !this.isConnected())
+      throw new EventSendError('EVENT_DISCONNECTED', 'WhatsApp is not connected', 503);
+    const stored = await getRawWAMessage(input.eventMessageId, input.conversationId);
+    const content = normalizeMessageContent(stored?.message);
+    const event = content?.eventMessage;
+    if (!stored?.key?.id || !event)
+      throw new EventSendError('EVENT_NOT_FOUND', 'Event is not available locally', 404);
+    if (event.isCanceled) throw new EventSendError('EVENT_CANCELLED', 'Event was cancelled', 409);
+    if (input.extraGuestCount && !event.extraGuestsAllowed)
+      throw new EventSendError(
+        'EVENT_GUESTS_DISABLED',
+        'This event does not allow extra guests',
+        400
+      );
+    const secret =
+      content.messageContextInfo?.messageSecret ||
+      stored.message?.messageContextInfo?.messageSecret;
+    if (!(secret instanceof Uint8Array) || secret.length !== 32)
+      throw new EventSendError('EVENT_KEY_UNAVAILABLE', 'Event encryption key is unavailable', 409);
+    // Same identity rules as readEventResults: only a normalized phone number can encrypt a
+    // response. A missing LID mapping must surface as a typed 409 before the token is claimed.
+    const resolvePhone = async (jid: string | null | undefined): Promise<string | null> => {
+      if (!jid || !/^\d+(?::\d+)?@(?:s\.whatsapp\.net|c\.us|lid)$/.test(jid)) return null;
+      const normalized = jidNormalizedUser(jid);
+      if (!normalized.endsWith('@lid'))
+        return /^\d+@s\.whatsapp\.net$/.test(normalized) ? normalized : null;
+      let mapped: string | null | undefined;
+      try {
+        mapped = await this.sock?.signalRepository?.lidMapping?.getPNForLID?.(normalized);
+      } catch {
+        mapped = null;
+      }
+      return mapped && /^\d+@s\.whatsapp\.net$/.test(mapped) ? mapped : null;
+    };
+    const own = await resolvePhone(this.meJid);
+    const creator = await resolvePhone(
+      stored.key.fromMe ? this.meJid : stored.key.participant || stored.key.remoteJid
+    );
+    if (!own || !creator)
+      throw new EventSendError(
+        'EVENT_IDENTITY_UNAVAILABLE',
+        'Event identity cannot be resolved',
+        409
+      );
+    const response = buildEventResponse({
+      eventKey: stored.key,
+      eventSecret: secret,
+      creatorJid: creator,
+      responderJid: own,
+      attendance: input.attendance,
+      extraGuestCount: input.extraGuestCount,
+    });
+    const raw = this.toRawJid(input.conversationId);
+    const full = generateWAMessageFromContent(raw, response, { messageId, userJid: own });
+    await beforeSend();
+    await this.sock.relayMessage(raw, full.message as proto.IMessage, { messageId });
+    try {
+      await this.persistSentMessage(full, raw);
+    } catch {
+      this.logger.warn('Event response relayed; local persistence is pending');
+    }
+    return messageId;
+  }
+
+  async blockContact(chatId: string, blocked: boolean) {
+    if (!this.sock || !this.isConnected()) {
+      throw new ContactBlockError('WhatsApp is not connected', 503, 'not_connected');
+    }
+    return setContactBlocked(this.sock, chatId, blocked);
+  }
+
+  async contactBlocked(chatId: string) {
+    if (!this.sock || !this.isConnected()) {
+      throw new ContactBlockError('WhatsApp is not connected', 503, 'not_connected');
+    }
+    return readContactBlocked(this.sock, chatId);
+  }
+
+  async subscribePresence(chatId: string): Promise<{ subscribed: boolean; chatId: string }> {
+    if (!this.sock) throw new Error('Client not initialized');
+    const raw = this.toRawJid(chatId);
+    await this.sock.presenceSubscribe(raw);
+    this.presenceSubscribed.add(raw);
+    return { subscribed: true, chatId: this.normalizeJid(raw) };
+  }
+
+  async updatePresence(
+    chatId: string | undefined,
+    status: 'available' | 'unavailable' | 'composing' | 'recording' | 'paused'
+  ): Promise<{ status: string; chatId?: string }> {
+    if (!this.sock) throw new Error('Client not initialized');
+    if (!['available', 'unavailable', 'composing', 'recording', 'paused'].includes(status)) {
+      throw new CapabilityError(
+        'INVALID_CAPABILITY_INPUT',
+        `Unsupported presence state: ${status}`
+      );
+    }
+    const raw = chatId ? this.toRawJid(chatId) : undefined;
+    await this.sendPresence(status, chatId);
+    return { status, ...(raw ? { chatId: this.normalizeJid(raw) } : {}) };
+  }
+
+  async updatePrivacy(field: string, value: string): Promise<{ field: string; value: string }> {
+    if (!this.sock) throw new Error('Client not initialized');
+    const update = buildCapabilityPrivacyUpdate(field, value);
+    await (this.sock as any)[update.method](update.value);
+    return { field, value };
+  }
+
+  async setDefaultDisappearing(expiration: number): Promise<{ field: string; value: number }> {
+    if (!this.sock) throw new Error('Client not initialized');
+    if (!Number.isInteger(expiration) || expiration < 0) {
+      throw new CapabilityError(
+        'INVALID_CAPABILITY_INPUT',
+        'Default disappearing expiration must be a non-negative integer'
+      );
+    }
+    await this.sock.updateDefaultDisappearingMode(expiration);
+    return { field: 'defaultDisappearing', value: expiration };
+  }
+
+  async sendPoll(
+    chatId: string,
+    poll: ValidatedPoll,
+    options?: StructuredSendOptions
+  ): Promise<StructuredSendResult>;
+  async sendPoll(
+    input: PreparedPoll,
+    messageId: string,
+    beforeSend: () => Promise<void>
+  ): Promise<string>;
+  async sendPoll(
+    chat: string | PreparedPoll,
+    poll: ValidatedPoll | string,
+    options: StructuredSendOptions | (() => Promise<void>) = {}
+  ): Promise<StructuredSendResult | string> {
+    if (typeof chat !== 'string')
+      return this.forkSendPoll(chat, poll as string, options as () => Promise<void>);
+    return this.prodSendPoll(chat, poll as ValidatedPoll, options as StructuredSendOptions);
+  }
+
+  async sendEvent(
+    chatId: string,
+    event: ValidatedEvent,
+    options?: StructuredSendOptions
+  ): Promise<StructuredSendResult>;
+  async sendEvent(
+    input: PreparedEvent,
+    messageId: string,
+    beforeSend: () => Promise<void>
+  ): Promise<string>;
+  async sendEvent(
+    chat: string | PreparedEvent,
+    event: ValidatedEvent | string,
+    options: StructuredSendOptions | (() => Promise<void>) = {}
+  ): Promise<StructuredSendResult | string> {
+    if (typeof chat !== 'string')
+      return this.forkSendEvent(chat, event as string, options as () => Promise<void>);
+    return this.prodSendEvent(chat, event as ValidatedEvent, options as StructuredSendOptions);
+  }
+
+  async sendPollVote(
+    chatId: string,
+    messageId: string,
+    selection: unknown,
+    options?: StructuredSendOptions
+  ): Promise<PollVoteResult>;
+  async sendPollVote(
+    chatId: string,
+    input: { pollMessageId: string; options: unknown },
+    messageId?: string,
+    beforeSend?: () => Promise<void>
+  ): Promise<string | undefined>;
+  async sendPollVote(
+    chatId: string,
+    input: string | { pollMessageId: string; options: unknown },
+    selection?: unknown,
+    options: StructuredSendOptions | (() => Promise<void>) = {}
+  ): Promise<PollVoteResult | string | undefined> {
+    if (typeof input !== 'string')
+      return this.forkSendPollVote(
+        chatId,
+        input,
+        selection as string | undefined,
+        typeof options === 'function' ? options : options.beforeSend
+      );
+    return this.prodSendPollVote(chatId, input, selection, options as StructuredSendOptions);
+  }
+
+  async getPollResults(chatId: string, messageId: string): Promise<PollResultsView>;
+  async getPollResults(chatId: string, messageIds: string[]): Promise<PollResultsEntry[]>;
+  async getPollResults(
+    chatId: string,
+    ids: string | string[]
+  ): Promise<PollResultsView | PollResultsEntry[]> {
+    return Array.isArray(ids)
+      ? this.forkGetPollResults(chatId, ids)
+      : this.prodGetPollResults(chatId, ids);
+  }
+
+  async getEventResults(chatId: string, messageId: string): Promise<EventResultsView>;
+  async getEventResults(chatId: string, messageIds: string[]): ReturnType<typeof readEventResults>;
+  async getEventResults(
+    chatId: string,
+    ids: string | string[]
+  ): Promise<EventResultsView | Awaited<ReturnType<typeof readEventResults>>> {
+    return Array.isArray(ids)
+      ? this.forkGetEventResults(chatId, ids)
+      : this.prodGetEventResults(chatId, ids);
+  }
+
+  async modifyCapabilityChat(
+    chatId: string,
+    action: string,
+    value?: unknown,
+    messageIds: Array<{ id: string; fromMe?: boolean }> = []
+  ): Promise<{ action: string; applied: boolean }> {
+    if (!this.sock) throw new Error('Client not initialized');
+    const normalized = action.trim().toLowerCase().replace(/_/g, '-');
+    if (normalized === 'read' || normalized === 'mark-read') {
+      await this.markAsRead(chatId);
+      return { action: 'read', applied: true };
+    }
+    const keys = await getMessageKeysForChat(chatId);
+    const lastMessages = keys.map(entry => ({
+      key: entry.key,
+      messageTimestamp: entry.messageTimestamp,
+    })) as any;
+    const modification = buildCapabilityChatModification(action, value, lastMessages, messageIds);
+    await this.sock.chatModify(modification, this.toRawJid(chatId));
+    const patch =
+      normalized === 'archive' || normalized === 'unarchive'
+        ? { archived: normalized === 'archive' }
+        : normalized === 'pin' || normalized === 'unpin'
+          ? { pinned: normalized === 'pin' }
+          : normalized === 'mute'
+            ? { muteUntil: Number(value) }
+            : normalized === 'unmute'
+              ? { muteUntil: null }
+              : normalized === 'star' || normalized === 'unstar'
+                ? { starred: normalized === 'star' }
+                : {};
+    await upsertChatState(chatId, patch);
+    const chat = this.chatStore.get(this.normalizeJid(this.toRawJid(chatId)));
+    if (chat) Object.assign(chat, patch);
+    return { action: normalized, applied: true };
+  }
+
+  async matchesPresenceChat(chatId: string, eventChatId: string): Promise<boolean> {
+    const eventId = this.normalizeJid(this.toRawJid(eventChatId));
+    return (await this.presenceKeys(this.toRawJid(chatId))).includes(eventId);
+  }
+
+  async getCapabilityPresence(
+    chatId: string,
+    participantId?: string
+  ): Promise<ReturnType<typeof buildPresenceSnapshot>> {
+    const rawChat = this.toRawJid(chatId);
+    const normalizedChat = this.normalizeJid(rawChat);
+    const chatKeys = await this.presenceKeys(rawChat);
+    const participantKeys = participantId
+      ? await this.presenceKeys(this.toRawJid(participantId))
+      : [];
+    const normalizedParticipant = participantKeys[0];
+    const fresh = (key: string) => {
+      const value = this.presenceState.get(key);
+      const ttl = value?.status === 'composing' || value?.status === 'recording' ? 8_000 : 60_000;
+      if (value && Date.now() - value.observedAt > ttl) {
+        this.presenceState.delete(key);
+        return undefined;
+      }
+      return value;
+    };
+    const candidates = [];
+    for (const key of this.presenceState.keys()) {
+      if (!chatKeys.some(chat => key.startsWith(`${chat}:`))) continue;
+      const value = fresh(key);
+      if (
+        !value ||
+        (participantKeys.length &&
+          !participantKeys.includes(value.participantId || key.slice(key.indexOf(':') + 1)))
+      )
+        continue;
+      candidates.push(value);
+    }
+    // PN and LID can both be cached; the latest observation supersedes an older state.
+    const state = candidates.sort((a, b) => b.observedAt - a.observedAt)[0];
+    return buildPresenceSnapshot(
+      normalizedChat,
+      state
+        ? {
+            lastKnownPresence: state.status as any,
+            ...(state.lastSeen === undefined ? {} : { lastSeen: state.lastSeen }),
+          }
+        : undefined,
+      normalizedParticipant || state?.participantId
+    );
+  }
+
+  async getCapabilityDisappearing(
+    chatId: string
+  ): Promise<{ chatId: string; expiration?: number; known: boolean }> {
+    if (!this.sock) throw new Error('Client not initialized');
+    const raw = this.toRawJid(chatId);
+    const results = await this.sock.fetchDisappearingDuration(raw).catch(() => undefined);
+    const first: any = Array.isArray(results) ? results[0] : undefined;
+    // Baileys' USync protocol is exposed as `disappearing_mode: { duration }`;
+    // retain fallbacks for older socket shapes used by deployed versions.
+    const mode = first?.disappearing_mode || first?.disappearingMode;
+    const expiration = mode?.duration ?? mode?.ephemeralExpiration ?? first?.ephemeralExpiration;
+    return {
+      chatId: this.normalizeJid(raw),
+      ...(typeof expiration === 'number' ? { expiration } : {}),
+      known: typeof expiration === 'number',
+    };
+  }
+
+  async deleteCapabilityMessageForMe(chatId: string, messageId: string): Promise<void> {
+    if (!this.sock) throw new Error('Client not initialized');
+    const entries = await getMessageKeysForChat(chatId);
+    const entry = entries.find(item => item.key.id === messageId);
+    if (!entry?.messageTimestamp) {
+      throw new CapabilityError(
+        'CAPABILITY_UNSUPPORTED',
+        `deleteMessageForMe: message ${messageId} has no durable key and timestamp`
+      );
+    }
+    await this.sock.chatModify(
+      {
+        deleteForMe: { deleteMedia: true, key: entry.key, timestamp: entry.messageTimestamp },
+      },
+      this.toRawJid(chatId)
+    );
+    await markCapabilityMessageDeletedForMe(messageId, chatId);
+    this.emit('message-update', { waMessageId: messageId, updateType: 'DELETED_FOR_ME' });
+  }
+
+  async forkCreateContact(input: {
+    jid?: string;
+    phone?: string;
+    name: string;
+    organization?: string;
+    email?: string;
+  }): Promise<unknown> {
+    if (!this.sock) throw new Error('Client not initialized');
+    const jid = this.toParticipantJid(input.jid || input.phone || '');
+    if (!jid || !input.name?.trim()) {
+      throw new CapabilityError(
+        'INVALID_CAPABILITY_INPUT',
+        'Contact name and jid/phone are required'
+      );
+    }
+    const existing = await (this.sock as any).onWhatsApp(jid).catch(() => []);
+    if (Array.isArray(existing) && existing[0]?.exists === false) {
+      throw new CapabilityError('INVALID_CAPABILITY_INPUT', 'Contact is not on WhatsApp', {
+        jid: this.normalizeJid(jid),
+      });
+    }
+    await this.sock.addOrEditContact(jid, {
+      fullName: input.name.trim(),
+      firstName: input.name.trim(),
+      pnJid: jid,
+      saveOnPrimaryAddressbook: true,
+    } as any);
+    const contact = {
+      jid: this.normalizeJid(jid),
+      phone: this.phoneFromJid(jid),
+      name: input.name.trim(),
+      organization: input.organization || null,
+      email: input.email || null,
+    };
+    await storeContact(contact);
+    this.rememberContactName([jid, this.normalizeJid(jid)], input.name, 'saved');
+    return contact;
+  }
+
+  async startChat(
+    phone: NormalizedWhatsAppPhone,
+    options?: { actor?: string }
+  ): Promise<StartedChat>;
+  async startChat(phone: string): Promise<{ id: string; name: string; phone: string }>;
+  async startChat(
+    phone: NormalizedWhatsAppPhone | string,
+    options: { actor?: string } = {}
+  ): Promise<StartedChat | { id: string; name: string; phone: string }> {
+    return typeof phone === 'string'
+      ? this.forkStartChat(phone)
+      : this.prodStartChat(phone, options);
+  }
+
+  async createContact(
+    input: { phone: NormalizedWhatsAppPhone; name: string; firstName?: string },
+    options?: { actor?: string }
+  ): Promise<CreatedContact>;
+  async createContact(input: {
+    jid?: string;
+    phone?: string;
+    name: string;
+    organization?: string;
+    email?: string;
+  }): Promise<unknown>;
+  async createContact(
+    input:
+      | { phone: NormalizedWhatsAppPhone; name: string; firstName?: string }
+      | { jid?: string; phone?: string; name: string; organization?: string; email?: string },
+    options: { actor?: string } = {}
+  ): Promise<unknown> {
+    return typeof input.phone === 'object'
+      ? this.prodCreateContact(
+          input as { phone: NormalizedWhatsAppPhone; name: string; firstName?: string },
+          options
+        )
+      : this.forkCreateContact(
+          input as {
+            jid?: string;
+            phone?: string;
+            name: string;
+            organization?: string;
+            email?: string;
+          }
+        );
   }
 }

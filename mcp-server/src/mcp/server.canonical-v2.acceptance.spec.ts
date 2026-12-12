@@ -221,9 +221,25 @@ describe('Socialmedia canonical v2 acceptance gaps', () => {
         { channel: 'instagram', accountId: 'skirmshop', kind: 'reel' },
       ],
       [
+        'reel publish rejects more than three collaborators',
+        'social_publish_content',
+        {
+          channel: 'instagram',
+          accountId: 'skirmshop',
+          kind: 'reel',
+          videoUrl: 'https://example.test/reel.mp4',
+          collaborators: ['a', 'b', 'c', 'd'],
+        },
+      ],
+      [
         'story publish requires imageUrl or videoUrl',
         'social_publish_content',
         { channel: 'instagram', accountId: 'skirmshop', kind: 'story' },
+      ],
+      [
+        'caption update requires caption',
+        'social_update_content',
+        { channel: 'instagram', accountId: 'skirmshop', target: 'media-1' },
       ],
       [
         'comment creation requires a message',
@@ -327,6 +343,19 @@ describe('Socialmedia canonical v2 acceptance gaps', () => {
           accountId: 'skirmshop',
         },
       ],
+      [
+        'reel publish accepts cover, thumb offset and collaborators',
+        'social_publish_content',
+        {
+          channel: 'instagram',
+          accountId: 'skirmshop',
+          kind: 'reel',
+          videoUrl: 'https://example.test/reel.mp4',
+          coverUrl: 'https://example.test/portada.jpg',
+          thumbOffset: 1500,
+          collaborators: ['skirmshopusa', 'skirmshopuk'],
+        },
+      ],
     ])('%s', (_label, toolName, args) => {
       const server = createServer();
       expect(() => server.validateCanonicalArguments(definition(toolName), args)).not.toThrow();
@@ -403,6 +432,37 @@ describe('Socialmedia canonical v2 acceptance gaps', () => {
         })
       );
     });
+
+    test.each(['social_create_draft', 'social_list_drafts'])(
+      '%s rejects a target prefixed for another account before its handler',
+      async toolName => {
+        const server = createServer();
+        server.handleDraftReply = jest.fn(async (args: unknown) => legacy(args));
+        server.handleListDrafts = jest.fn(async (args: unknown) => legacy(args));
+        const wrong = await server.executeCanonicalTool(definition(toolName), {
+          channel: 'whatsapp',
+          accountId: 'professional',
+          target: 'personal:123456789-987654321@g.us',
+        });
+        expectStructuredError(wrong, 'invalid_request');
+        expect(server.handleDraftReply).not.toHaveBeenCalled();
+        expect(server.handleListDrafts).not.toHaveBeenCalled();
+
+        const valid = await server.executeCanonicalTool(definition(toolName), {
+          channel: 'whatsapp',
+          accountId: 'professional',
+          target: 'professional:123456789-987654321@g.us',
+        });
+        expect(valid.structuredContent).toMatchObject({ ok: true });
+        const handler =
+          toolName === 'social_create_draft' ? server.handleDraftReply : server.handleListDrafts;
+        expect(handler).toHaveBeenCalledWith(
+          expect.objectContaining({
+            chatId: 'professional:123456789-987654321@g.us',
+          })
+        );
+      }
+    );
 
     test('does not approve a draft through another account selector', async () => {
       const server = createServer();
@@ -516,6 +576,42 @@ describe('Socialmedia canonical v2 acceptance gaps', () => {
       });
     });
 
+    test('forwards direct GIF attachments unchanged and reports connector rejection as failed', async () => {
+      const previousEnableSending = process.env.ENABLE_SENDING;
+      process.env.ENABLE_SENDING = 'true';
+      try {
+        const server = createServer();
+        const gifUrl = 'https://example.test/animation.gif';
+        server.connectorCall = jest.fn(async () => {
+          throw new Error(
+            'Connector error 400: {"error":"Animated GIFs must be transcoded to MP4 before sending","failureClass":"invalid_request"}'
+          );
+        });
+
+        const result = await server.executeCanonicalTool(definition('social_send_message'), {
+          channel: 'whatsapp',
+          accountId: 'personal',
+          target: '34600000000@s.whatsapp.net',
+          attachments: [{ url: gifUrl, caption: 'animation' }],
+        });
+
+        expect(server.connectorCall).toHaveBeenCalledWith(
+          'http://wa-personal',
+          'POST',
+          '/api/v1/messages/media/send',
+          expect.objectContaining({
+            conversationId: '34600000000@s.whatsapp.net',
+            fileUrl: gifUrl,
+            caption: 'animation',
+          })
+        );
+        expectStructuredError(result, 'provider_error');
+      } finally {
+        if (previousEnableSending === undefined) delete process.env.ENABLE_SENDING;
+        else process.env.ENABLE_SENDING = previousEnableSending;
+      }
+    });
+
     test('routes Telegram replyTo and threadId to both text and attachment operations', async () => {
       const server = createServer();
       server.handleTelegramSendMessage = jest.fn(async (args: unknown) => legacy(args));
@@ -577,6 +673,8 @@ describe('Socialmedia canonical v2 acceptance gaps', () => {
           chatId: '@studio_bot',
           filePath: 'https://example.test/nota.ogg',
           caption: undefined,
+          fileName: undefined,
+          mimeType: 'audio/ogg',
           account: 'personal',
           replyTo: undefined,
           threadId: undefined,
@@ -1058,15 +1156,6 @@ describe('Socialmedia canonical v2 acceptance gaps', () => {
           readSource: 'index',
         },
       ],
-      [
-        'social_list_messages',
-        {
-          channel: 'instagram',
-          accountId: 'skirmshop',
-          target: 'conversation-1',
-          readSource: 'index',
-        },
-      ],
       ['social_search_messages', { query: 'hola', readSource: 'provider' }],
       [
         'social_resolve_target',
@@ -1192,6 +1281,26 @@ describe('Socialmedia canonical v2 acceptance gaps', () => {
       }
     );
 
+    test('DGX-2020: social_list_messages of an instagram thread reads the index (no Graph #100)', async () => {
+      const server = createServer();
+      const handler = jest.fn(async () => ({ messages: [] }));
+      (server as any).handleWhatsAppGetMessages = handler;
+
+      await server.executeCanonicalTool(definition('social_list_messages'), {
+        channel: 'instagram',
+        accountId: 'skirmshop',
+        target: '111-222',
+      });
+
+      expect(handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          chatId: 'ig_skirmshop_thread_111-222',
+          rawChatId: true,
+          platform: 'instagram',
+        })
+      );
+    });
+
     test('provider exceptions retain a single structured error representation', async () => {
       const server = createServer();
       server.handleTelegramGetTopics = jest.fn(async () => {
@@ -1227,6 +1336,11 @@ describe('Socialmedia canonical v2 acceptance gaps', () => {
       server.draftService = {
         getDraftById: jest.fn(async () => draft),
         markAsSent: jest.fn(async () => undefined),
+      };
+      server.dbClient = {
+        query: jest.fn(async () => ({
+          rows: [{ id: draft.conversationId, ns: 'professional' }],
+        })),
       };
       const previousFetch = global.fetch;
       const previousEnableSending = process.env.ENABLE_SENDING;

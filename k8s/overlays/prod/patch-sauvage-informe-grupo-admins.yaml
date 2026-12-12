@@ -1,0 +1,23 @@
+# INFRA-1739: el informe diario del CronJob sauvage-verificacion-diaria sale al
+# grupo de admins de Telegram (-1003863786655) en vez del self-chat de la cuenta
+# `personal`, para que la mesa Sauvage lo lea y traslade a Dani lo que proceda.
+# El codigo ya respeta SAUVAGE_REPORT_CHAT_ID (sauvage-verificacion/src/informe.ts,
+# chatInforme: definida = ese destino; vacía = self-chat), asi que la base se
+# queda sin ella y este patch es el unico sitio que la pone. Rollback = revert de
+# este fichero y de su linea en el `patches:` de kustomization.yaml.
+# Riesgo conocido: el informe lo manda la cuenta `personal` (@paxanguero); si esa
+# cuenta no esta en el grupo, el envio fallara en la pasada de las 06:30.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: sauvage-verificacion-diaria
+  namespace: whatsapp-mcp
+spec:
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+            - name: sauvage-verificacion
+              env:
+                - { name: SAUVAGE_REPORT_CHAT_ID, value: "-1003863786655" }

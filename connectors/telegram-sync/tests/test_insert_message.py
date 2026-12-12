@@ -5,9 +5,10 @@ added and must keep passing. The recovery only adds metadata keys to a row
 later; it never changes how a fresh row is written.
 """
 import asyncio
+import json
 from datetime import datetime, timedelta, timezone
 
-from sync import db
+from sync import db, mapping
 from fakes import Context, Pool
 
 TS = datetime(2026, 10, 8, 12, 30, tzinfo=timezone(timedelta(hours=2)))
@@ -42,21 +43,50 @@ def test_new_message_returns_int_and_writes_prod_shape(monkeypatch):
     message_id, is_new = _insert(conn)
     assert (message_id, is_new) == (5, True) and type(message_id) is int
 
-    # chat_type goes into conversations.type as it comes; the timestamp is not converted.
+    # Shared tables use canonical conversation types and naive UTC timestamps.
+    expected_timestamp = datetime(2026, 10, 8, 10, 30)
     conversation = conn.calls[db.ENSURE_CONVERSATION_SQL]
-    assert conversation == ("professional:tg_-1001", "Chat", True, "supergroup", TS,
+    assert conversation == ("professional:tg_-1001", "Chat", True, "GROUP", expected_timestamp,
                             "tg_-1001", "professional")
-    assert conversation[4] is TS
+    assert conversation[4] == expected_timestamp
     private = Connection(new_id=6)
     _insert(private, "private")
-    assert private.calls[db.ENSURE_CONVERSATION_SQL][2:4] == (False, "private")
+    assert private.calls[db.ENSURE_CONVERSATION_SQL][2:4] == (False, "INDIVIDUAL")
 
     row = conn.calls[db.INSERT_MESSAGE_SQL]
     assert row[:3] == ("professional:tg_-1001_42", "professional:tg_-1001", "professional:tg_7")
-    assert row[3] is TS
+    assert row[3] == expected_timestamp
     assert row[4:7] == ("INBOUND", "hola", "PHOTO")
     assert row[-1] == "professional"
 
 
 def test_existing_message_returns_its_id_not_new():
     assert _insert(Connection(new_id=None, existing=9)) == (9, False)
+
+
+def _insert_poll(conn, multiple=False):
+    kwargs = mapping.to_insert_kwargs({
+        "conversationId": "-1001", "telegramMessageId": "42", "chatType": "supergroup",
+        "senderTelegramId": "7", "senderFirstName": "Juan",
+        "content": "¿Cine?", "messageType": "POLL", "telegramTimestamp": TS.isoformat(),
+        "isOutbound": False,
+        "poll": {"question": "¿Cine?", "options": ["🎬 Acción", "😂 Comedia"], "multiple": multiple},
+    })
+    return asyncio.run(db.insert_message_ex(Pool(conn), **kwargs))
+
+
+def test_poll_writes_metadata_poll_and_question():
+    conn = Connection(new_id=7)
+    _insert_poll(conn)
+    row = conn.calls[db.INSERT_MESSAGE_SQL]
+    assert row[4:7] == ("INBOUND", "¿Cine?", "POLL")
+    poll = json.loads(row[9])["poll"]
+    assert poll["question"] == "¿Cine?"
+    assert poll["options"] == ["🎬 Acción", "😂 Comedia"]
+    assert poll["selectableCount"] == 1  # single answer
+
+
+def test_poll_multiple_maps_to_selectable_count_zero():
+    conn = Connection(new_id=8)
+    _insert_poll(conn, multiple=True)
+    assert json.loads(conn.calls[db.INSERT_MESSAGE_SQL][9])["poll"]["selectableCount"] == 0
