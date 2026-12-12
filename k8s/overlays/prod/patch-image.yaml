@@ -127,8 +127,9 @@ spec:
         # DGX-2192 12-12: v1.3.250 -> v1.3.260 (Release Production run 48910628425, GREEN): el conector
         # anuncia su estado de conexión a la ruta privada account-state del listener 8001 (DGX-2192 P2, #676).
         # Digest comprobado en Harbor (crane digest).
+        # DGX-2192 12-12: v1.3.260 -> v1.3.261 (Release Production run 48930242962, GREEN): el cuerpo del aviso account-state conforme al contrato vivo del dashboard (PR #680). Digest por crane.
         - name: whatsapp-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.260@sha256:b3d2caf29b62069fd1142c169b3ce276ab65348a4ceb5c90f4e06a508eaf05c9
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.261@sha256:742e0e0c0c072a545d279b231d96a1983a5e2798856afc92ea8a98e9e1e5418d
 ---
 # SKIRM-103 10-10: whatsapp-connector-professional advances v1.3.103 -> v1.3.109 (run 38008072969,
 # deploy/prod@3cdf251: F4a-F4d and the signed /api/public/* and /api/v1/history/* doors).
@@ -159,8 +160,9 @@ spec:
         # DGX-2192 12-12: v1.3.256 -> v1.3.260 (Release Production run 48910628425, GREEN): el conector
         # anuncia su estado de conexión a la ruta privada account-state del listener 8001 (DGX-2192 P2, #676).
         # Digest comprobado en Harbor (crane digest).
+        # DGX-2192 12-12: v1.3.260 -> v1.3.261 (Release Production run 48930242962, GREEN): igual que la casa personal (mismo run y digest): cuerpo del aviso account-state conforme al contrato vivo (PR #680).
         - name: whatsapp-connector-professional
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.260@sha256:b3d2caf29b62069fd1142c169b3ce276ab65348a4ceb5c90f4e06a508eaf05c9
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.261@sha256:742e0e0c0c072a545d279b231d96a1983a5e2798856afc92ea8a98e9e1e5418d
 ---
 # SC-4613 04-11: instagram-connector advances v1.3.106 -> instagram-33e39d5
 # (release-instagram run 41927395010, deploy/prod@33e39d5: #436 strips the Graph
@@ -263,8 +265,9 @@ spec:
         # DGX-2192 12-12: v1.3.259 -> v1.3.260 (Release Production run 48910628425, GREEN):
         # lleva el código del aviso de estado de cuenta (account-state, #677), que el env
         # DASHBOARD_ACCOUNT_STATE_URL activa. Digest del run publicado (no recalculado).
+        # DGX-2192 12-12: v1.3.260 -> v1.3.261 (Release Production run 48930242962, GREEN): el cuerpo del aviso account-state conforme al contrato vivo del dashboard (PR #680). Digest por crane.
         - name: telegram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.260@sha256:2d69bbd3b08b86ea0bbfac283ce3d0a37164574fdea3851ae6a65fb4a00d9b01
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.261@sha256:32e136c84c251dec12ada663aa971093db83c581b2948f33119f50a7d2dbfacc
 ---
 # telegram-connector-professional was pinned ONLY by the `images:` block
 # (generated/connectors.yaml ships it `:latest`); explicit pin, same digest
@@ -300,8 +303,9 @@ spec:
         # DASHBOARD_REACTION_URL en el snapshot de reacción (#672).
         # DGX-2192 12-12: avanza a v1.3.260 con la casa personal (mismo run 48910628425 y digest):
         # el aviso de estado de cuenta (account-state, #677).
+        # DGX-2192 12-12: avanza a v1.3.261 con la casa personal (mismo run 48930242962 y digest): cuerpo del aviso account-state conforme al contrato vivo (PR #680).
         - name: telegram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.260@sha256:2d69bbd3b08b86ea0bbfac283ce3d0a37164574fdea3851ae6a65fb4a00d9b01
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.261@sha256:32e136c84c251dec12ada663aa971093db83c581b2948f33119f50a7d2dbfacc
 ---
 # SC-1197 encendido — the pairing pools ran v1.3.57 (run 36135670213,
 # deploy/prod@115c066, the tip carrying #70..#85: the pairing entrypoints
