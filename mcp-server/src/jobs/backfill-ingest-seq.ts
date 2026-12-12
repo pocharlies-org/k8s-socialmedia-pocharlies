@@ -6,21 +6,75 @@
 // Las filas viejas reciben 1..N en orden (created_at, id), por debajo del
 // arranque de la secuencia (pg_sequences.start_value, count(*) + 1M al migrar):
 // ninguna fila vieja queda por encima de una nueva. Cada lote es su propia
-// transacción corta (autocommit) para no retener bloqueos de fila.
+// transacción corta (autocommit) para no retener bloqueos de fila, y no sale
+// mientras el WAL sin archivar o retenido por slots pase de 1 GiB.
 //
 // Reanudable: lo ya numerado está por debajo del arranque y sigue el mismo
 // orden, así que el siguiente número es max(ingest_seq < arranque) + 1. Sin
 // filas NULL sale con dos consultas: por eso puede correr en cada sync.
 import { Client } from 'pg';
 
+// Each row is a non-HOT update in every index of messages: 1.04M rows wrote
+// 7.6 GB of WAL in 294 s on the scratch copy (11 indexes; prod has 21). The
+// shared cluster's WAL volume is 20 Gi with max_wal_size 16 GB: Postgres keeps
+// up to ~16 GB between checkpoints, so what this job may add on top — WAL not
+// yet archived or held by a replication slot — stays under 1 GiB of the ~4 GiB
+// left. Before every batch it waits until that drops below the limit.
+const MAX_RETAINED_WAL = 1024 ** 3;
+
+const SEGMENT_NAME = /^[0-9A-F]{24}$/;
+
+/** WAL the server cannot recycle yet: ready-but-unarchived segments, or what a slot retains. */
+export function retainedWalBytes(wal: {
+  current: string;
+  archived: string | null;
+  segment: number;
+  slotLag: number | null;
+}): number {
+  const segno = (name: string): number =>
+    parseInt(name.slice(8, 16), 16) * (2 ** 32 / wal.segment) + parseInt(name.slice(16, 24), 16);
+  const archiveLag =
+    wal.archived && SEGMENT_NAME.test(wal.archived)
+      ? (segno(wal.current) - segno(wal.archived) - 1) * wal.segment
+      : 0;
+  return Math.max(archiveLag, wal.slotLag ?? 0, 0);
+}
+
+async function readRetainedWal(client: Client): Promise<number> {
+  // All readable by the plain application role (measured on prod 12-12).
+  const { rows } = await client.query(
+    `SELECT pg_walfile_name(pg_current_wal_lsn()) AS current,
+            (SELECT last_archived_wal FROM pg_stat_archiver) AS archived,
+            (SELECT setting::bigint FROM pg_settings WHERE name = 'wal_segment_size') AS segment,
+            (SELECT max(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)) FROM pg_replication_slots) AS slot_lag`
+  );
+  const r = rows[0];
+  return retainedWalBytes({
+    current: r.current,
+    archived: r.archived,
+    segment: Number(r.segment),
+    slotLag: r.slot_lag === null ? null : Number(r.slot_lag),
+  });
+}
+
+/** Holds the next batch while retained WAL is over the limit. */
+export async function waitForWal(
+  read: () => Promise<number>,
+  maxBytes: number,
+  waitMs: number
+): Promise<void> {
+  for (let retained = await read(); retained > maxBytes; retained = await read()) {
+    console.log(`ingest_seq backfill: ${retained} bytes of WAL retained, waiting for archiving`);
+    await new Promise(resolve => setTimeout(resolve, waitMs));
+  }
+}
+
 /** Numbers every NULL ingest_seq; returns how many rows it numbered. */
 export async function runIngestSeqBackfill(
   client: Client,
   batch = Number(process.env.INGEST_SEQ_BACKFILL_BATCH ?? 5000),
-  // Each row is a non-HOT update in every index of messages: 1.04M rows wrote
-  // 7.6 GB of WAL in 294 s on the scratch copy (11 indexes; prod has 21). The
-  // pause keeps WAL archiving and the replica ahead of it.
-  pauseMs = 2000
+  maxRetainedWal = MAX_RETAINED_WAL,
+  waitMs = 30_000
 ): Promise<number> {
   if (!Number.isInteger(batch) || batch < 1)
     throw new Error('INGEST_SEQ_BACKFILL_BATCH must be a positive integer');
@@ -50,6 +104,7 @@ export async function runIngestSeqBackfill(
   await client.query('CREATE INDEX ON ingest_seq_plan (seq)');
   let numbered = 0;
   for (let from = done + 1n; from <= done + pending; from += BigInt(batch)) {
+    await waitForWal(() => readRetainedWal(client), maxRetainedWal, waitMs);
     const moved = await client.query(
       `UPDATE messages m SET ingest_seq = p.seq
          FROM ingest_seq_plan p
@@ -58,7 +113,6 @@ export async function runIngestSeqBackfill(
     );
     numbered += moved.rowCount ?? 0;
     console.log(`ingest_seq backfill: ${numbered}/${pending}`);
-    await new Promise(resolve => setTimeout(resolve, pauseMs));
   }
   await client.query('DROP TABLE ingest_seq_plan');
   return numbered;
