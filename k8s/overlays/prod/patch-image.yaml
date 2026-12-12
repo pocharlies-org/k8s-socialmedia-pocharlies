@@ -124,8 +124,11 @@ spec:
         # DGX-2106 07-12: v1.3.243 -> v1.3.245 (Release Production run 47872189368, deploy/prod@8be07f26): los audios replayed por el backfill de reconexion publican ahora su evento voice.pending (PR #638). Digest comprobado en el log del run.
         # DGX-2119: v1.3.245 a v1.3.246 (run 47946720540, merge 6d4a5cf)
         # DGX-2128: v1.3.247 a v1.3.250 (Release Production run 48194338804, deploy/prod@b48c8618). Digest del log del run.
+        # DGX-2192 12-12: v1.3.250 -> v1.3.260 (Release Production run 48910628425, GREEN): el conector
+        # anuncia su estado de conexión a la ruta privada account-state del listener 8001 (DGX-2192 P2, #676).
+        # Digest comprobado en Harbor (crane digest).
         - name: whatsapp-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.250@sha256:32d3bc049b12e9750096b4fa07c7e7202db37c78b906451aef00abd12b495ee8
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.260@sha256:b3d2caf29b62069fd1142c169b3ce276ab65348a4ceb5c90f4e06a508eaf05c9
 ---
 # SKIRM-103 10-10: whatsapp-connector-professional advances v1.3.103 -> v1.3.109 (run 38008072969,
 # deploy/prod@3cdf251: F4a-F4d and the signed /api/public/* and /api/v1/history/* doors).
@@ -153,8 +156,11 @@ spec:
         # DGX-2106 07-12: v1.3.243 -> v1.3.245 (Release Production run 47872189368, deploy/prod@8be07f26): los audios replayed por el backfill de reconexion publican ahora su evento voice.pending (PR #638). Digest comprobado en el log del run.
         # DGX-2119: v1.3.245 a v1.3.246 (run 47946720540, merge 6d4a5cf)
         # INFRA-1740 11-12: v1.3.247 -> v1.3.256 (Release Production run 48818123634, merge af27a04): la sesion muda se sondea (1 mensaje de historial) antes de forzar la reconexion. Digest por crane.
+        # DGX-2192 12-12: v1.3.256 -> v1.3.260 (Release Production run 48910628425, GREEN): el conector
+        # anuncia su estado de conexión a la ruta privada account-state del listener 8001 (DGX-2192 P2, #676).
+        # Digest comprobado en Harbor (crane digest).
         - name: whatsapp-connector-professional
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.256@sha256:76d8980a6570f89831d3b82ae8235c2f74e372e6b09d82f183270d012cf74d1a
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.260@sha256:b3d2caf29b62069fd1142c169b3ce276ab65348a4ceb5c90f4e06a508eaf05c9
 ---
 # SC-4613 04-11: instagram-connector advances v1.3.106 -> instagram-33e39d5
 # (release-instagram run 41927395010, deploy/prod@33e39d5: #436 strips the Graph
@@ -254,8 +260,11 @@ spec:
         # Content-Type servido). Voice/sticker/álbum intactos (#661). Digest comprobado en Harbor (crane digest).
         # DGX-2187 11-12: v1.3.258 -> v1.3.259 (Release Production run 48882506654, GREEN):
         # el snapshot de reacción puede enviarse a un destino propio (DASHBOARD_REACTION_URL, #672).
+        # DGX-2192 12-12: v1.3.259 -> v1.3.260 (Release Production run 48910628425, GREEN): el conector
+        # anuncia su estado de conexión a la ruta privada account-state del listener 8001 (DGX-2192 P2, #676).
+        # Digest comprobado en Harbor (crane digest).
         - name: telegram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.259@sha256:259b1d32a58bd215508c0c22ff4db5d74537dc71fbdf0680d621a239e53a4bdb
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.260@sha256:2d69bbd3b08b86ea0bbfac283ce3d0a37164574fdea3851ae6a65fb4a00d9b01
 ---
 # telegram-connector-professional was pinned ONLY by the `images:` block
 # (generated/connectors.yaml ships it `:latest`); explicit pin, same digest
@@ -289,8 +298,10 @@ spec:
         # fileName/fileMime del documento de Telegram (#661).
         # DGX-2187 11-12: avanza a v1.3.259 con la casa personal (mismo run 48882506654 y digest):
         # DASHBOARD_REACTION_URL en el snapshot de reacción (#672).
+        # DGX-2192 12-12: avanza a v1.3.260 con la casa personal (mismo run 48910628425 y digest):
+        # el aviso de estado de cuenta a la ruta privada account-state del listener 8001 (DGX-2192 P2, #676).
         - name: telegram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.259@sha256:259b1d32a58bd215508c0c22ff4db5d74537dc71fbdf0680d621a239e53a4bdb
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.260@sha256:2d69bbd3b08b86ea0bbfac283ce3d0a37164574fdea3851ae6a65fb4a00d9b01
 ---
 # SC-1197 encendido — the pairing pools ran v1.3.57 (run 36135670213,
 # deploy/prod@115c066, the tip carrying #70..#85: the pairing entrypoints
