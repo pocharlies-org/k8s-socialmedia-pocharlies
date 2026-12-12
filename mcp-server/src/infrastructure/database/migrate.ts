@@ -25,7 +25,10 @@ import { Client } from 'pg';
  *  - a file that opts out with `-- migrate:always-run` is never baselined: it
  *    is written to be idempotent and must execute even when its table was
  *    created by hand. Additive 027 expands the NAS payload table while keeping
- *    the released production migration bytes and merge contracts intact.
+ *    the released production migration bytes and merge contracts intact;
+ *  - a file marked `-- migrate:no-transaction` (DGX-2200, CONCURRENTLY DDL)
+ *    splits the run: what precedes it is committed, it runs in autocommit,
+ *    and the rest of the run is a new transaction.
  */
 export interface MigrationClient {
   query(sql: string, params?: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }>;
