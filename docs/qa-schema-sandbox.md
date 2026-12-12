@@ -132,8 +132,9 @@ SANDBOX_DATA=1 QA_SANDBOX_PROFILE=1 scripts/qa-schema-sandbox.sh up
 El runner informa de cuánto tarda cada migración y, por tabla, de la primera
 migración que toma un lock que bloquea escrituras (y la que toma
 `AccessExclusiveLock`, que bloquea también lecturas), con los milisegundos que
-lo tendría hasta el `COMMIT`. El runner aplica **todo en una transacción**: un
-lock tomado al principio se mantiene hasta el final.
+lo tendría hasta el `COMMIT`. El runner aplica **todo en una transacción**, que
+solo corta un fichero `-- migrate:no-transaction` (056): un lock tomado al
+principio se mantiene hasta ese corte o el final.
 
 ## Notas
 
