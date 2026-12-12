@@ -16,7 +16,11 @@ import { Client } from 'pg';
 /** Numbers every NULL ingest_seq; returns how many rows it numbered. */
 export async function runIngestSeqBackfill(
   client: Client,
-  batch = Number(process.env.INGEST_SEQ_BACKFILL_BATCH ?? 5000)
+  batch = Number(process.env.INGEST_SEQ_BACKFILL_BATCH ?? 5000),
+  // Each row is a non-HOT update in every index of messages: 1.04M rows wrote
+  // 7.6 GB of WAL in 294 s on the scratch copy (11 indexes; prod has 21). The
+  // pause keeps WAL archiving and the replica ahead of it.
+  pauseMs = 2000
 ): Promise<number> {
   if (!Number.isInteger(batch) || batch < 1)
     throw new Error('INGEST_SEQ_BACKFILL_BATCH must be a positive integer');
@@ -54,6 +58,7 @@ export async function runIngestSeqBackfill(
     );
     numbered += moved.rowCount ?? 0;
     console.log(`ingest_seq backfill: ${numbered}/${pending}`);
+    await new Promise(resolve => setTimeout(resolve, pauseMs));
   }
   await client.query('DROP TABLE ingest_seq_plan');
   return numbered;

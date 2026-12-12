@@ -64,7 +64,7 @@ integration(
       // A row that arrives between the migration and the backfill: Postgres numbers it.
       const live = await client.query(INSERT, ['live-1', new Date('2020-01-01')]);
 
-      expect(await runIngestSeqBackfill(client, 40)).toBe(250);
+      expect(await runIngestSeqBackfill(client, 40, 0)).toBe(250);
       const old = await client.query(
         `SELECT ingest_seq FROM messages WHERE wa_message_id LIKE 'old-%' ORDER BY created_at, id`
       );
@@ -77,7 +77,7 @@ integration(
       expect(Number(late.rows[0].ingest_seq)).toBeGreaterThan(Number(live.rows[0].ingest_seq));
       expect(Number(live.rows[0].ingest_seq)).toBeGreaterThan(250);
 
-      expect(await runIngestSeqBackfill(client, 40)).toBe(0);
+      expect(await runIngestSeqBackfill(client, 40, 0)).toBe(0);
       const nulls = await client.query(`SELECT count(*)::int AS n FROM messages WHERE ingest_seq IS NULL`);
       expect(nulls.rows[0].n).toBe(0);
     } finally {
@@ -97,7 +97,7 @@ integration('an interrupted backfill resumes where it stopped', async () => {
          FROM (SELECT id, row_number() OVER (ORDER BY created_at, id) AS n FROM messages) o
         WHERE m.id = o.id AND o.n <= 30`
     );
-    expect(await runIngestSeqBackfill(client, 25)).toBe(70);
+    expect(await runIngestSeqBackfill(client, 25, 0)).toBe(70);
     const seqs = await client.query(`SELECT ingest_seq FROM messages ORDER BY created_at, id`);
     expect(seqs.rows.map(r => Number(r.ingest_seq))).toEqual(
       Array.from({ length: 100 }, (_, i) => i + 1)
