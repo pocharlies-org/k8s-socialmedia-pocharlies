@@ -176,6 +176,24 @@ integration('a change to a sync column advances the sequence; any other column d
   }
 }, 120000);
 
+integration('an UPDATE of any other column never calls the trigger function (WHEN clause)', async () => {
+  const client = await freshDatabase();
+  try {
+    await migratedWithHistory(client, 0);
+    const triggers = await client.query(
+      `SELECT tgname, pg_get_triggerdef(oid) AS def FROM pg_trigger
+        WHERE tgname LIKE 'trg\\_%sync\\_seq\\_update' ORDER BY tgname`
+    );
+    expect(triggers.rows.map(r => r.tgname)).toEqual([
+      'trg_conversations_sync_seq_update',
+      'trg_messages_sync_seq_update',
+    ]);
+    for (const { def } of triggers.rows) expect(def).toMatch(/ WHEN \(/);
+  } finally {
+    await client.end();
+  }
+}, 120000);
+
 integration('the backfill neither advances the sequence nor announces anything', async () => {
   const client = await freshDatabase();
   try {

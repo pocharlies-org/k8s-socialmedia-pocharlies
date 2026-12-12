@@ -25,7 +25,7 @@
 --      de un cambio nuevo. Su START (pg_sequences.start_value) es el techo que
 --      respeta el Job;
 --   2. ADD COLUMN sync_seq bigint en las dos tablas, sin default;
---   3. los dos triggers que la asignan desde el COMMIT.
+--   3. los triggers que la asignan desde el COMMIT (alta + UPDATE OF … WHEN …).
 -- El paso 4 (índices concurrentes) es la 056; el 5 (relleno por lotes) es el Job
 -- PostSync whatsapp-mcp-backfill-sync-seq (mcp-server/src/jobs/backfill-sync-seq.ts).
 --
@@ -37,9 +37,11 @@
 --   DROP INDEX CONCURRENTLY IF EXISTS idx_messages_account_sync_seq;
 --   DROP INDEX CONCURRENTLY IF EXISTS idx_messages_sync_seq;
 --   DROP INDEX CONCURRENTLY IF EXISTS idx_conversations_account_sync_seq;
---   DROP TRIGGER IF EXISTS trg_messages_sync_seq ON messages;
---   DROP TRIGGER IF EXISTS trg_conversations_sync_seq ON conversations;
---   DROP FUNCTION IF EXISTS social_message_sync_seq(), social_conversation_sync_seq();
+--   DROP TRIGGER IF EXISTS trg_messages_sync_seq_insert ON messages;
+--   DROP TRIGGER IF EXISTS trg_messages_sync_seq_update ON messages;
+--   DROP TRIGGER IF EXISTS trg_conversations_sync_seq_insert ON conversations;
+--   DROP TRIGGER IF EXISTS trg_conversations_sync_seq_update ON conversations;
+--   DROP FUNCTION IF EXISTS social_next_sync_seq();
 --   ALTER TABLE messages DROP COLUMN sync_seq;
 --   ALTER TABLE conversations DROP COLUMN sync_seq;
 --   DROP SEQUENCE IF EXISTS social_sync_seq;
@@ -59,49 +61,47 @@ END $$;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS sync_seq bigint;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS sync_seq bigint;
 
-CREATE OR REPLACE FUNCTION social_message_sync_seq() RETURNS trigger
+-- Una sola función para las dos tablas; el WHEN de cada trigger decide, así
+-- un UPDATE que no cambia nada de la lista ni siquiera la llama. Un trigger de
+-- INSERT no puede mirar OLD en su WHEN: por eso dos triggers por tabla.
+CREATE OR REPLACE FUNCTION social_next_sync_seq() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-  IF TG_OP = 'INSERT' THEN
-    NEW.sync_seq := nextval('social_sync_seq');
-  ELSIF NEW.is_deleted IS DISTINCT FROM OLD.is_deleted
+  NEW.sync_seq := nextval('social_sync_seq');
+  RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS trg_messages_sync_seq_insert ON messages;
+CREATE TRIGGER trg_messages_sync_seq_insert BEFORE INSERT ON messages
+  FOR EACH ROW EXECUTE FUNCTION social_next_sync_seq();
+
+DROP TRIGGER IF EXISTS trg_messages_sync_seq_update ON messages;
+CREATE TRIGGER trg_messages_sync_seq_update
+  BEFORE UPDATE OF is_deleted, is_edited, content, status, metadata ON messages
+  FOR EACH ROW
+  WHEN (NEW.is_deleted IS DISTINCT FROM OLD.is_deleted
      OR (NEW.metadata -> 'deleted_for_me') IS DISTINCT FROM (OLD.metadata -> 'deleted_for_me')
      OR NEW.is_edited IS DISTINCT FROM OLD.is_edited
      OR NEW.content IS DISTINCT FROM OLD.content
      OR (NEW.metadata -> 'edit_history') IS DISTINCT FROM (OLD.metadata -> 'edit_history')
-     OR NEW.status IS DISTINCT FROM OLD.status THEN
-    NEW.sync_seq := nextval('social_sync_seq');
-  END IF;
-  RETURN NEW;
-END $$;
+     OR NEW.status IS DISTINCT FROM OLD.status)
+  EXECUTE FUNCTION social_next_sync_seq();
 
-CREATE OR REPLACE FUNCTION social_conversation_sync_seq() RETURNS trigger
-LANGUAGE plpgsql AS $$
-BEGIN
-  IF TG_OP = 'INSERT' THEN
-    NEW.sync_seq := nextval('social_sync_seq');
-  ELSIF NEW.archived IS DISTINCT FROM OLD.archived
+DROP TRIGGER IF EXISTS trg_conversations_sync_seq_insert ON conversations;
+CREATE TRIGGER trg_conversations_sync_seq_insert BEFORE INSERT ON conversations
+  FOR EACH ROW EXECUTE FUNCTION social_next_sync_seq();
+
+DROP TRIGGER IF EXISTS trg_conversations_sync_seq_update ON conversations;
+CREATE TRIGGER trg_conversations_sync_seq_update
+  BEFORE UPDATE OF archived, pinned_at, muted, mute_until, name, merged_into ON conversations
+  FOR EACH ROW
+  WHEN (NEW.archived IS DISTINCT FROM OLD.archived
      OR NEW.pinned_at IS DISTINCT FROM OLD.pinned_at
      OR NEW.muted IS DISTINCT FROM OLD.muted
      OR NEW.mute_until IS DISTINCT FROM OLD.mute_until
      OR NEW.name IS DISTINCT FROM OLD.name
-     OR NEW.merged_into IS DISTINCT FROM OLD.merged_into THEN
-    NEW.sync_seq := nextval('social_sync_seq');
-  END IF;
-  RETURN NEW;
-END $$;
-
--- UPDATE OF: un UPDATE que no nombra ninguna de estas columnas (el del relleno)
--- ni siquiera entra en la función.
-DROP TRIGGER IF EXISTS trg_messages_sync_seq ON messages;
-CREATE TRIGGER trg_messages_sync_seq
-  BEFORE INSERT OR UPDATE OF is_deleted, is_edited, content, status, metadata ON messages
-  FOR EACH ROW EXECUTE FUNCTION social_message_sync_seq();
-
-DROP TRIGGER IF EXISTS trg_conversations_sync_seq ON conversations;
-CREATE TRIGGER trg_conversations_sync_seq
-  BEFORE INSERT OR UPDATE OF archived, pinned_at, muted, mute_until, name, merged_into ON conversations
-  FOR EACH ROW EXECUTE FUNCTION social_conversation_sync_seq();
+     OR NEW.merged_into IS DISTINCT FROM OLD.merged_into)
+  EXECUTE FUNCTION social_next_sync_seq();
 
 -- Los avisos: cuerpos de 049 y 017 + `sync_seq`, idénticos por lo demás.
 CREATE OR REPLACE FUNCTION notify_message_insert() RETURNS trigger
