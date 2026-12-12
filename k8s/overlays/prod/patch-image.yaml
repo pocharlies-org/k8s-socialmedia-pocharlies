@@ -128,8 +128,9 @@ spec:
         # anuncia su estado de conexión a la ruta privada account-state del listener 8001 (DGX-2192 P2, #676).
         # Digest comprobado en Harbor (crane digest).
         # DGX-2192 12-12: v1.3.260 -> v1.3.261 (Release Production run 48930242962, GREEN): el cuerpo del aviso account-state conforme al contrato vivo del dashboard (PR #680). Digest por crane.
+        # SKIRM-867 12-12: v1.3.261 -> v1.3.262 (Release Production run 48990496369, GREEN tras re-lanzar el image-guard): el conector pide las app-state keys que faltan desde la lectura del keystore (Baileys 7.1.0, PR #683). Digest por crane.
         - name: whatsapp-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.261@sha256:742e0e0c0c072a545d279b231d96a1983a5e2798856afc92ea8a98e9e1e5418d
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.262@sha256:fbcc0c794e230217fc2d86ff88b8bede3cc75fe6612288bb8915a87cf9852f34
 ---
 # SKIRM-103 10-10: whatsapp-connector-professional advances v1.3.103 -> v1.3.109 (run 38008072969,
 # deploy/prod@3cdf251: F4a-F4d and the signed /api/public/* and /api/v1/history/* doors).
@@ -161,8 +162,9 @@ spec:
         # anuncia su estado de conexión a la ruta privada account-state del listener 8001 (DGX-2192 P2, #676).
         # Digest comprobado en Harbor (crane digest).
         # DGX-2192 12-12: v1.3.260 -> v1.3.261 (Release Production run 48930242962, GREEN): igual que la casa personal (mismo run y digest): cuerpo del aviso account-state conforme al contrato vivo (PR #680).
+        # SKIRM-867 12-12: v1.3.261 -> v1.3.262 (Release Production run 48990496369, GREEN): igual que la casa personal (mismo run y digest): app-state keys pedidas desde el keystore (PR #683).
         - name: whatsapp-connector-professional
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.261@sha256:742e0e0c0c072a545d279b231d96a1983a5e2798856afc92ea8a98e9e1e5418d
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.262@sha256:fbcc0c794e230217fc2d86ff88b8bede3cc75fe6612288bb8915a87cf9852f34
 ---
 # SC-4613 04-11: instagram-connector advances v1.3.106 -> instagram-33e39d5
 # (release-instagram run 41927395010, deploy/prod@33e39d5: #436 strips the Graph
