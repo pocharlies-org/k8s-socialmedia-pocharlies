@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -25,9 +25,7 @@ import { NodeSqliteStorage, NodeSqliteStorageDriver } from './mtcute-node-sqlite
  */
 
 /** The client normally calls driver.setup(); standalone use needs the stub. */
-function setupDriver(driver: {
-  setup: (log: unknown, platform: unknown) => void;
-}) {
+function setupDriver(driver: NodeSqliteStorage['driver']) {
   const log = { mgr: { level: 0 }, verbose: () => {} };
   const platform = { beforeExit: () => () => {} };
   driver.setup({ ...log, create: () => log } as never, platform as never);
@@ -58,6 +56,8 @@ test('update state written to a NodeSqliteStorage file survives a new provider o
     // _writeLater'd rows to the file before the connection closes.
     await first.driver.save();
     await first.driver.destroy();
+    // C4: the file carries the auth key — owner-only.
+    assert.equal(statSync(file).mode & 0o777, 0o600);
 
     // Restart: a fresh provider over the same file reads the state back.
     const second = new NodeSqliteStorage(file);

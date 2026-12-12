@@ -1,4 +1,5 @@
-import { DatabaseSync } from 'node:sqlite';
+import { chmodSync, closeSync, openSync } from 'node:fs';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { BaseSqliteStorage, BaseSqliteStorageDriver } from '@mtcute/node';
 import type { ISqliteDatabase, ISqliteStatement, ITelegramStorageProvider } from '@mtcute/node';
 
@@ -12,6 +13,10 @@ class NodeSqliteDatabase implements ISqliteDatabase {
   private readonly db: DatabaseSync;
 
   constructor(filename: string) {
+    // DGX-2202 C4: the file holds the auth key. Owner-only before SQLite opens it
+    // (the -wal/-shm files SQLite creates copy this mode).
+    closeSync(openSync(filename, 'a', 0o600));
+    chmodSync(filename, 0o600);
     this.db = new DatabaseSync(filename);
     this.db.exec('PRAGMA journal_mode = WAL');
   }
@@ -35,9 +40,9 @@ class NodeSqliteDatabase implements ISqliteDatabase {
   prepare<T extends unknown[]>(sql: string): ISqliteStatement<T> {
     const stmt = this.db.prepare(sql);
     return {
-      run: (...params: T) => void stmt.run(...(params as never[])),
-      get: (...params: T) => stmt.get(...(params as never[])),
-      all: (...params: T) => stmt.all(...(params as never[])),
+      run: (...params: T) => void stmt.run(...(params as unknown as SQLInputValue[])),
+      get: (...params: T) => stmt.get(...(params as unknown as SQLInputValue[])),
+      all: (...params: T) => stmt.all(...(params as unknown as SQLInputValue[])),
     };
   }
 

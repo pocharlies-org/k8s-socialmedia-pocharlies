@@ -448,6 +448,8 @@ function chatTitleOf(peer: Peer | undefined | null): string | undefined {
 export class TelegramClientWrapper extends EventEmitter {
   private client: TelegramClient;
   private sessionString: string;
+  // DGX-2202: house account on the SQLite volume (catchUp on).
+  private readonly persistentStorage: boolean;
   private logger: pino.Logger;
   private connected: boolean = false;
   private selfId?: string;
@@ -474,6 +476,7 @@ export class TelegramClientWrapper extends EventEmitter {
     // DGX-2202: catchUp only with the persistent (SQLite) storage in use; the
     // per-sub pool keeps its memory storage and the legacy options.
     const persistent = !config.credentialSessionKey && !!config.storagePath;
+    this.persistentStorage = persistent;
     this.client = new TelegramClient({
       apiId: config.apiId,
       apiHash: config.apiHash,
@@ -499,7 +502,14 @@ export class TelegramClientWrapper extends EventEmitter {
 
     // start() consumes the session string and signs in
     try {
-      await this.client.start({ session: this.sessionString });
+      // DGX-2202: with the SQLite volume, force the import so the Secret stays the
+      // source of truth for the auth key (a re-paired session string wins over the
+      // file); importSession only rewrites dcs/self/auth keys, the update state in
+      // the kv survives and catchUp resumes from it.
+      await this.client.start({
+        session: this.sessionString,
+        ...(this.persistentStorage ? { sessionForce: true } : {}),
+      });
     } catch (e) {
       // SC-1145: a session the server rejects (revoked from the user's app,
       // deactivated) must take its stored row with it — otherwise every pod
