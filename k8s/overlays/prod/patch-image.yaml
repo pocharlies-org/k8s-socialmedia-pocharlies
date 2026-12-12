@@ -254,8 +254,11 @@ spec:
         # Content-Type servido). Voice/sticker/álbum intactos (#661). Digest comprobado en Harbor (crane digest).
         # DGX-2187 11-12: v1.3.258 -> v1.3.259 (Release Production run 48882506654, GREEN):
         # el snapshot de reacción puede enviarse a un destino propio (DASHBOARD_REACTION_URL, #672).
+        # DGX-2192 12-12: v1.3.259 -> v1.3.260 (Release Production run 48910628425, GREEN):
+        # lleva el código del aviso de estado de cuenta (account-state, #677), que el env
+        # DASHBOARD_ACCOUNT_STATE_URL activa. Digest del run publicado (no recalculado).
         - name: telegram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.259@sha256:259b1d32a58bd215508c0c22ff4db5d74537dc71fbdf0680d621a239e53a4bdb
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.260@sha256:2d69bbd3b08b86ea0bbfac283ce3d0a37164574fdea3851ae6a65fb4a00d9b01
 ---
 # telegram-connector-professional was pinned ONLY by the `images:` block
 # (generated/connectors.yaml ships it `:latest`); explicit pin, same digest
@@ -289,8 +292,10 @@ spec:
         # fileName/fileMime del documento de Telegram (#661).
         # DGX-2187 11-12: avanza a v1.3.259 con la casa personal (mismo run 48882506654 y digest):
         # DASHBOARD_REACTION_URL en el snapshot de reacción (#672).
+        # DGX-2192 12-12: avanza a v1.3.260 con la casa personal (mismo run 48910628425 y digest):
+        # el aviso de estado de cuenta (account-state, #677).
         - name: telegram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.259@sha256:259b1d32a58bd215508c0c22ff4db5d74537dc71fbdf0680d621a239e53a4bdb
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.260@sha256:2d69bbd3b08b86ea0bbfac283ce3d0a37164574fdea3851ae6a65fb4a00d9b01
 ---
 # SC-1197 encendido — the pairing pools ran v1.3.57 (run 36135670213,
 # deploy/prod@115c066, the tip carrying #70..#85: the pairing entrypoints
