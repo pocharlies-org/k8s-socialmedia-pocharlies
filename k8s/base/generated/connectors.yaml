@@ -56,6 +56,8 @@ spec:
           value: nats://whatsapp-mcp-nats.whatsapp-mcp.svc.cluster.local:4222
         - name: DASHBOARD_URL
           value: http://dgx-messages.messages.svc.cluster.local
+        - name: DASHBOARD_ACCOUNT_STATE_URL
+          value: http://dgx-messages.messages.svc.cluster.local:8001
         - name: DATABASE_URL
           value: postgresql://$(DB_USER):$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp
         - name: SYNAPSE_EVENTOS_URL
@@ -258,6 +260,8 @@ spec:
           value: nats://whatsapp-mcp-nats.whatsapp-mcp.svc.cluster.local:4222
         - name: DASHBOARD_URL
           value: http://dgx-messages.messages.svc.cluster.local
+        - name: DASHBOARD_ACCOUNT_STATE_URL
+          value: http://dgx-messages.messages.svc.cluster.local:8001
         - name: DATABASE_URL
           value: postgresql://$(DB_USER):$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp
         - name: SYNAPSE_EVENTOS_URL
@@ -453,6 +457,8 @@ spec:
           value: http://dgx-messages.messages.svc.cluster.local
         - name: DASHBOARD_REACTION_URL
           value: http://dgx-messages.messages.svc.cluster.local:8001
+        - name: DASHBOARD_ACCOUNT_STATE_URL
+          value: http://dgx-messages.messages.svc.cluster.local:8001
         - name: DATABASE_URL
           value: postgresql://$(DB_USER):$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp
         envFrom:
@@ -639,6 +645,8 @@ spec:
         - name: DASHBOARD_URL
           value: http://dgx-messages.messages.svc.cluster.local
         - name: DASHBOARD_REACTION_URL
+          value: http://dgx-messages.messages.svc.cluster.local:8001
+        - name: DASHBOARD_ACCOUNT_STATE_URL
           value: http://dgx-messages.messages.svc.cluster.local:8001
         - name: DATABASE_URL
           value: postgresql://$(DB_USER):$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp
