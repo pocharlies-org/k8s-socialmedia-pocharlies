@@ -663,6 +663,41 @@ spec:
             requests: { cpu: 50m, memory: 64Mi }
             limits:   { memory: 256Mi }
 ---
+# DGX-2200 P1: relleno de sync_seq de conversaciones y mensajes (paso 5 del dictamen;
+# la 055 deja columnas, secuencia y triggers, la 056 los índices). Va aquí y no en el PreSync porque
+# numerar el millón de filas de prod no cabe en sus 300 s. Lotes de 5000, cada
+# uno su transacción; antes de cada lote espera mientras el WAL sin archivar o
+# retenido por slots pase de 1 GiB (lo acota el propio Job, nadie vigila). Sin
+# filas pendientes sale con una consulta, por eso corre en cada sync sin coste.
+# Mismo Secret y misma imagen que el Job de migración.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: whatsapp-mcp-backfill-sync-seq
+  namespace: whatsapp-mcp
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 14400
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: Never
+      enableServiceLinks: false
+      nodeSelector: { topology: lan, kubernetes.io/arch: amd64 }
+      containers:
+        - name: backfill
+          image: harbor.e-dani.com/homelab/whatsappmcp-mcp-server:latest
+          command: ["sh", "-c", "cd mcp-server && tsx src/jobs/backfill-sync-seq.ts"]
+          env:
+            - { name: DATABASE_URL, value: "postgresql://$(DB_USER):$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp" }
+          envFrom: [{ secretRef: { name: whatsapp-mcp-secrets } }]
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits:   { memory: 256Mi }
+---
 # DGX-1999: resumen diario (24 h) con LLM de los chats con política `digest` en
 # notification_policies, como banner normal al iPhone. Un schedule legítimo (un
 # resumen cada 24 h es el producto, no un sondeo). Sin chats en modo digest el job
