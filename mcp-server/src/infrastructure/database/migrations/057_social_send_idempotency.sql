@@ -7,6 +7,7 @@
 -- conector (whatsapp_send_attempts, 010) sigue igual. Contrato del lector:
 -- http.dgx-messages.send-idempotency.v1 (CONTRACTS.yaml de dgx-messages); el de
 -- la tabla: db.social-send-idempotency.v1 (aquí).
+-- CONTRACT: db.social-send-idempotency.v1
 --
 --   status: en_curso (tomada, el envío está saliendo), enviado (con `result`, lo
 --           que se devuelve en el reintento) o incierto (504, 409 del conector,
