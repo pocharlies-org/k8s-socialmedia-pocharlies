@@ -7,6 +7,9 @@
 # este fichero y de su linea en el `patches:` de kustomization.yaml.
 # Riesgo conocido: el informe lo manda la cuenta `personal` (@paxanguero); si esa
 # cuenta no esta en el grupo, el envio fallara en la pasada de las 06:30.
+# INFRA-1777: antes que al grupo, el informe va al DM de Dani con el bot
+# `professional` (@sauvageadminbot, chat 33285833) — SAUVAGE_REPORT_DANI_CHAT_ID.
+# Un fallo en un destino no impide el otro (informe.ts, enviarADestinos).
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -20,4 +23,5 @@ spec:
           containers:
             - name: sauvage-verificacion
               env:
+                - { name: SAUVAGE_REPORT_DANI_CHAT_ID, value: "33285833" }
                 - { name: SAUVAGE_REPORT_CHAT_ID, value: "-1003863786655" }

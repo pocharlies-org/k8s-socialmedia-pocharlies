@@ -186,6 +186,10 @@ clave `socialmedia` de LiteLLM tenga el alias alta (ver abajo).
 Por defecto el informe va al self-chat de la cuenta personal (el bot resuelve
 el id propio con `GET /api/v1/me`). `SAUVAGE_REPORT_CHAT_ID` en el manifiesto
 fija otro chat si el operador lo prefiere.
+`SAUVAGE_REPORT_DANI_CHAT_ID` (prod: `33285833`, el DM de Dani con el bot
+`professional`) añade un destino que va PRIMERO, por el conector
+`professional`; después sale el de la cuenta personal. Un fallo en un destino
+no impide el otro; la pasada termina en error si alguno falló (INFRA-1777).
 
 ## Release y pines (condición de vida del CronJob)
 

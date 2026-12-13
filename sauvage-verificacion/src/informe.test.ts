@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { construirInforme, reunirInforme, type ApartadosInforme } from './informe';
+import { ConnectorClient } from './connector-client';
+import { construirInforme, enviarADestinos, reunirInforme, type ApartadosInforme } from './informe';
 import type { EstadoDb } from './estado';
 
 // C5: el texto del informe contiene los cuatro apartados con esos nombres.
@@ -123,4 +124,34 @@ test('C3 (INFRA-1561): sin lista de participantes el apartado de moderacion se o
   const d = await reunirInforme(db, 'professional', new Map());
   assert.equal(d.moderacion, undefined);
   assert.ok(!construirInforme(d).includes('moderacion'));
+});
+
+test('INFRA-1777: el informe va a cada destino en orden y un fallo no impide el siguiente', async () => {
+  const enviados: string[] = [];
+  const cliente = (status: number) =>
+    new ConnectorClient({
+      baseUrl: 'http://x/api/v1',
+      sharedSecret: 's',
+      fetchImpl: async (url, init) => {
+        enviados.push(`${url} ${String(init?.body)}`);
+        return { status, text: async () => '{}' } as never;
+      },
+    });
+  const caido = cliente(500);
+  const ok = cliente(200);
+  await assert.rejects(
+    enviarADestinos(
+      [
+        { cliente: caido, chat: async () => '33285833' },
+        { cliente: ok, chat: async () => { throw new Error('sin chat'); } },
+        { cliente: ok, chat: async () => '-1003863786655' },
+      ],
+      'INFORME'
+    ),
+    /2\/3 destinos fallaron/
+  );
+  assert.deepEqual(enviados, [
+    'http://x/api/v1/messages/33285833 {"text":"INFORME"}',
+    'http://x/api/v1/messages/-1003863786655 {"text":"INFORME"}',
+  ]);
 });

@@ -128,3 +128,26 @@ export async function enviarInforme(
   }
   console.log(`informe enviado chat=${chatId} total=${texto.length}`);
 }
+
+/**
+ * INFRA-1777: el mismo texto a cada destino, en el orden dado (Dani primero,
+ * luego el grupo de admins). Un fallo (envio o resolucion del chat) no impide
+ * los siguientes; si alguno fallo, lanza al final para que la pasada lo vea.
+ */
+export async function enviarADestinos(
+  destinos: Array<{ cliente: ConnectorClient; chat: () => Promise<string> }>,
+  texto: string
+): Promise<void> {
+  const fallos: string[] = [];
+  for (const d of destinos) {
+    try {
+      await enviarInforme(d.cliente, await d.chat(), texto);
+    } catch (e) {
+      console.error(`informe: destino fallido (${String(e)})`);
+      fallos.push(String(e));
+    }
+  }
+  if (fallos.length) {
+    throw new Error(`${fallos.length}/${destinos.length} destinos fallaron: ${fallos.join('; ')}`);
+  }
+}
