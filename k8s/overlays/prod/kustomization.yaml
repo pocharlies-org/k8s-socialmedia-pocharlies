@@ -352,9 +352,12 @@ images:
   # de runtime para esta imagen es DGX-2200 (el resto: un comentario y shared/dashboard-notifier, que
   # mcp-server no importa). Mueve con ella a todos sus consumidores (mcp-sse, social-api, brain-windows,
   # voice-*, notification-digest, migrate y el relleno). Digest en Harbor (crane digest; revisión 6340525).
+  # DGX-2200 P2: run 49071685644 (deploy/prod@dc2becd, GREEN), pin de mcp-server a v1.3.265: migración 057
+  # (tabla social_send_idempotency de dgx-messages; la aplica el PreSync migrate). De v1.3.264 a v1.3.265 la
+  # imagen solo cambia en la 057 y su spec. Digest en Harbor (crane digest; revisión dc2becd).
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.264
-    digest: sha256:c8944502cb48fc05977e75aa8467a45f62008abe0e3844e550c4bc14a52ac35c
+    newTag: v1.3.265
+    digest: sha256:bb2916bef86eaafca3029d78d57c096f94437266873bf2020ff27e9d3a2a2dde
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).
