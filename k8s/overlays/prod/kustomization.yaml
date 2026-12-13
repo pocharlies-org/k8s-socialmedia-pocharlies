@@ -90,9 +90,12 @@ images:
   # no coge audio personal (502 "Peer not found") ni lo marca failed. Mueve telegram-sync y
   # telegram-sync-professional (mismo nombre de imagen); este bloque es el pinner efectivo, la línea de
   # telegram-sync en patch-image.yaml va al mismo pin. Digest comprobado en Harbor (crane digest).
+  # DGX-2202 12-12: v1.3.241 -> v1.3.263 (Release Production run 49023124327, deploy/prod@203235c, GREEN, #686):
+  # telegram-sync declara el stream JetStream `telegram` y consume con durables telegram-sync-<cuenta>(-edit);
+  # mueve telegram-sync y telegram-sync-professional. Digest comprobado en Harbor (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync
-    newTag: v1.3.241
-    digest: sha256:8b2612d9416d5a3ffd6adaefa5e67550c3c8725869a961643736ec6e9632b67a
+    newTag: v1.3.263
+    digest: sha256:1b446a85eb068a1e6df4832fe4ee72ef32959fc60851a73c4a3b388e8a124b36
   # SC-1214 C4 re-pin: v1.3.55 (run 36075936408, deploy/prod@7d6c030 — after
   # ee71b15, the SC-1143/P1 merge) carries the IG pairing flow + credential
   # resolution (resolveCredential) + the oauth callback route, still dark:
@@ -343,9 +346,15 @@ images:
   # los demás consumidores del mismo nombre (mcp-sse, social-api, brain-windows, voice-*,
   # migrate), el patrón de la casa para esta imagen. Digest comprobado en Harbor (crane digest).
   # DGX-2172: run 48668156675, pin de mcp-server a v1.3.255 (el workflow no escribe los pines). Digest en Harbor (crane digest).
+  # DGX-2200 P1: run 49025877882 (deploy/prod@6340525, GREEN), pin de mcp-server a v1.3.264: migraciones
+  # 055/056 (sync_seq, secuencia de cambios de mensajes y conversaciones, con sus triggers e índices
+  # concurrentes) y el Job PostSync whatsapp-mcp-backfill-sync-seq de base. De v1.3.255 a v1.3.264 lo único
+  # de runtime para esta imagen es DGX-2200 (el resto: un comentario y shared/dashboard-notifier, que
+  # mcp-server no importa). Mueve con ella a todos sus consumidores (mcp-sse, social-api, brain-windows,
+  # voice-*, notification-digest, migrate y el relleno). Digest en Harbor (crane digest; revisión 6340525).
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.255
-    digest: sha256:a87a0895907a189a3e898e17948bc7e10d72a5c314c1f82ece52b72d83323e66
+    newTag: v1.3.264
+    digest: sha256:c8944502cb48fc05977e75aa8467a45f62008abe0e3844e550c4bc14a52ac35c
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).
