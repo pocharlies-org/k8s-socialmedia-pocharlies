@@ -346,9 +346,15 @@ images:
   # los demás consumidores del mismo nombre (mcp-sse, social-api, brain-windows, voice-*,
   # migrate), el patrón de la casa para esta imagen. Digest comprobado en Harbor (crane digest).
   # DGX-2172: run 48668156675, pin de mcp-server a v1.3.255 (el workflow no escribe los pines). Digest en Harbor (crane digest).
+  # DGX-2200 P1: run 49025877882 (deploy/prod@6340525, GREEN), pin de mcp-server a v1.3.264: migraciones
+  # 055/056 (sync_seq, secuencia de cambios de mensajes y conversaciones, con sus triggers e índices
+  # concurrentes) y el Job PostSync whatsapp-mcp-backfill-sync-seq de base. De v1.3.255 a v1.3.264 lo único
+  # de runtime para esta imagen es DGX-2200 (el resto: un comentario y shared/dashboard-notifier, que
+  # mcp-server no importa). Mueve con ella a todos sus consumidores (mcp-sse, social-api, brain-windows,
+  # voice-*, notification-digest, migrate y el relleno). Digest en Harbor (crane digest; revisión 6340525).
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.255
-    digest: sha256:a87a0895907a189a3e898e17948bc7e10d72a5c314c1f82ece52b72d83323e66
+    newTag: v1.3.264
+    digest: sha256:c8944502cb48fc05977e75aa8467a45f62008abe0e3844e550c4bc14a52ac35c
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).
