@@ -25,7 +25,8 @@
  * something chains the next; one that did not pauses (10 min doubling to 1 h),
  * and each failed window has its own backoff (045). NOTIFY is not durable: a
  * cursor pass at start covers what was missed, and a lost LISTEN connection
- * exits the process so Kubernetes restarts it into that pass.
+ * — or a lost Synapse AMQP channel/connection (SKIRM-870) — exits the process
+ * so Kubernetes restarts it into that pass.
  *
  * Setup errors (missing env, DB unreachable, unreadable config) exit non-zero.
  */

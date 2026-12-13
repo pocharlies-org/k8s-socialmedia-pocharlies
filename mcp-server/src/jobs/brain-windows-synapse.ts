@@ -104,14 +104,33 @@ export interface EventPublisher {
   close(): Promise<void>;
 }
 
-/** Confirm-channel publisher: resolves only once the broker acked every event. */
+/**
+ * Confirm-channel publisher: resolves only once the broker acked every event.
+ *
+ * SKIRM-870: a channel or connection the broker closes never comes back, and a
+ * failed push only logs while the cursor moves on — 38 h of windows lost in
+ * silence. Losing either exits the process (as a lost LISTEN does): Kubernetes
+ * restarts it into the cursor pass, which re-pushes what was never confirmed.
+ * The exit runs synchronously in the 'close' event, before any in-flight pass
+ * can write its cursor.
+ */
 export async function connectPublisher(url: string): Promise<EventPublisher> {
+  let closing = false;
+  let lastError = '';
+  const lost = (what: string) => (): void => {
+    if (closing) return;
+    console.error(
+      JSON.stringify({ level: 'error', what, err: lastError, msg: 'synapse amqp lost: exiting' })
+    );
+    process.exit(1);
+  };
   const conn = await amqp.connect(url);
-  // An unhandled 'error' event would kill the process; a broken connection
-  // instead fails the pending publish, and the caller retries next pass.
-  conn.on('error', () => undefined);
+  // 'error' is always followed by 'close'; keep the reason for the exit log.
+  conn.on('error', (e: Error) => (lastError = String(e)));
+  conn.on('close', lost('connection'));
   const ch = await conn.createConfirmChannel();
-  ch.on('error', () => undefined);
+  ch.on('error', (e: Error) => (lastError = String(e)));
+  ch.on('close', lost('channel'));
   let returned: string | null = null;
   ch.on('return', (msg: amqp.ConsumeMessage) => {
     returned = msg.fields.routingKey;
@@ -131,6 +150,7 @@ export async function connectPublisher(url: string): Promise<EventPublisher> {
       if (returned) throw new Error(`synapse returned unroutable event ${returned}`);
     },
     async close(): Promise<void> {
+      closing = true;
       await ch.close().catch(() => undefined);
       await conn.close().catch(() => undefined);
     },
