@@ -1,0 +1,15 @@
+# DGX-2202 C5: pausa del conector de Telegram PERSONAL para probar que Telegram
+# reentrega lo llegado durante la caida (el catchUp persistente de #686). Parada de
+# 20 minutos autorizada por Dani (item 1755, 12-12). Solo `telegram-connector`:
+# `telegram-connector-professional`, `telegram-pairing` y `telegram-sync{,-professional}`
+# no se tocan, y la base generada tampoco (`replicas: 1` sigue siendo el valor que
+# renderiza `scripts/render-connectors.py`; esto es un parche de overlay, como el
+# arranque de `correo-bridge`).
+# Rollback = revert de este fichero y de su linea en el `patches:` (devuelve replicas 1).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: telegram-connector
+  namespace: whatsapp-mcp
+spec:
+  replicas: 0

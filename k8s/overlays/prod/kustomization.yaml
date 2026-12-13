@@ -24,6 +24,9 @@ patches:
   # INFRA-1739: el informe diario del bot Sauvage al grupo de admins (-1003863786655)
   # en vez del self-chat de `personal`. Rollback = revert de este fichero y su linea.
   - path: patch-sauvage-informe-grupo-admins.yaml
+  # DGX-2202 C5: telegram-connector (PERSONAL) a 0 replicas durante la prueba de
+  # reentrega de 20 min. Rollback = revert de este fichero y su linea.
+  - path: patch-pause-telegram-personal.yaml
   # SC-4836: leen CONNECTOR_SHARED_SECRET por env; Reloader los reinicia cuando su Secret cambia
   # (31-10 una rotación no llegó a los pods hasta un rollout restart manual).
   - target:
