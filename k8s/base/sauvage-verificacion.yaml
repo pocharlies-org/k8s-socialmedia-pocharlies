@@ -127,12 +127,15 @@ spec:
                 # Fotos de trabajo y el estado efimero de opencode (la DB es
                 # el unico estado duradero).
                 - { name: tmp, mountPath: /tmp }
-              # INFRA-1739: con 1Gi el proceso moria OOMKilled (exit 137) a los ~9 s
-              # de lanzar `node --import tsx src/main-pasada.ts` — job 29950890, 3/3
-              # intentos, BackoffLimitExceeded, 12-12. Sin informe diario.
+              # INFRA-1739: con 1Gi moria OOMKilled (exit 137) a los ~9 s de lanzar
+              # `node --import tsx src/main-pasada.ts` (job 29950890, 12-12, 3/3
+              # intentos, BackoffLimitExceeded). Subido a 2Gi y volvio a morir OOMKilled
+              # (exit 137) a los 28 s, justo al empezar el primer stream al modelo (job
+              # 29952330, 13-12), con menos mensajes que los dias previos: es el proceso,
+              # no los datos. Subido a 4Gi.
               resources:
                 requests: { cpu: 100m, memory: 512Mi }
-                limits: { memory: 2Gi }
+                limits: { memory: 4Gi }
           volumes:
             - name: prompt
               configMap:
