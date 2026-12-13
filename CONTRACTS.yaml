@@ -44,6 +44,19 @@ contracts:
       conversation and message, with send-time recipient snapshots for safe group
       aggregation. No receipt payload is added to messages.metadata or Hindsight
       scopes. Published migrations 033-037 remain unchanged.'
+  - id: db.social-send-idempotency.v1
+    kind: schema
+    value: social_send_idempotency
+    role: provider
+    files:
+      - mcp-server/src/infrastructure/database/migrations/057_social_send_idempotency.sql
+    status: active
+    note: 'DGX-2200 P2 (DGX-2212 decision 4). Server-side send idempotency written and
+      read by dgx-messages (http.dgx-messages.send-idempotency.v1) as the whatsappmcp
+      role: (account_id, idempotency_key) primary key, conversation_id, status
+      en_curso|enviado|incierto (CHECK), result jsonb, created_at, updated_at. No
+      expiry and no sweep. Independent of whatsapp_send_attempts
+      (http.whatsapp-connector.send-idempotency.v1), which stays as is.'
   - id: db.hindsight-name-change.v1
     kind: schema
     value: hindsight_conversation_name_change
