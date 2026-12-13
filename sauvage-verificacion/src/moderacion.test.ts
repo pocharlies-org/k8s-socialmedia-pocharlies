@@ -206,10 +206,48 @@ test('con la bandera on pero sin guia legible, la moderacion no arranca (sin avi
   assert.match(c.guiaTexto, /Pasos para poner una foto valida/);
 });
 
-// ————— C3: expulsion con aviso —————
+// ————— C3 + INFRA-1756: aviso, candidato y expulsion solo con decision —————
 
-test('C3: cada expulsion lleva su dm previo y en este orden (dm antes que ban)', async () => {
-  const { db, acciones } = fakeDb({ veredictos: [['100', 'sin_cara']] });
+test('INFRA-1756: la pasada registra candidato y NO expulsa; con decision confirmada, expulsa en la siguiente', async () => {
+  const { db, acciones } = fakeDb({
+    veredictos: [['100', 'sin_cara']],
+    reloj: relojFijo('2026-11-25T06:20:00.000Z', 150),
+  });
+  const primera = fakeApi({ enGrupo: ['100'] });
+  const p1 = await conLogs(() => ejecutarModeracion(cfg, db, primera.api).then(() => undefined));
+  assert.deepEqual(primera.ops, ['dm:100'], 'la pasada avisa y no toca el ban');
+  assert.ok(p1.includes('candidato ID=100 motivo=sin_cara'));
+  assert.deepEqual(
+    acciones.map(a => [a.user_id, a.action]),
+    [['100', 'dm'], ['100', 'candidato']],
+    'candidato registrado con motivo y fecha (at); el perfil sigue dentro'
+  );
+  // La mesa Sauvage registra la confirmacion de Dani (fila decision confirmed=true).
+  acciones.push({
+    user_id: '100',
+    action: 'decision',
+    at: '2026-11-25T12:00:00Z',
+    confirmed: true,
+    motivo: 'dani',
+  });
+  const segunda = fakeApi({ enGrupo: ['100'] });
+  const p2 = await conLogs(() => ejecutarModeracion(cfg, db, segunda.api).then(() => undefined));
+  assert.deepEqual(segunda.ops, ['ban:100'], 'expulsado en la pasada siguiente, sin repetir la guia');
+  assert.ok(p2.includes('ban ID=100'));
+  assert.equal(acciones.filter(a => a.action === 'dm').length, 1);
+});
+
+test('C3/INFRA-1756: la expulsion confirmada no se salta el dm (dm antes que ban)', async () => {
+  // Candidato confirmado por insercion manual sin dm previo (C3): primero la
+  // guia, despues el ban, en ese orden.
+  const { db, acciones } = fakeDb({
+    veredictos: [['100', 'sin_cara']],
+    acciones: [
+      { user_id: '100', action: 'candidato', at: '2026-11-25T06:30:00Z', confirmed: false, motivo: 'sin_cara' },
+      { user_id: '100', action: 'decision', at: '2026-11-25T12:00:00Z', confirmed: true, motivo: 'dani' },
+    ],
+    reloj: relojFijo('2026-11-26T06:20:00.000Z', 150),
+  });
   const { api, ops, dms } = fakeApi({ enGrupo: ['100'] });
   const logs = await conLogs(() => ejecutarModeracion(cfg, db, api).then(() => undefined));
   assert.deepEqual(ops, ['dm:100', 'ban:100']);
@@ -217,22 +255,76 @@ test('C3: cada expulsion lleva su dm previo y en este orden (dm antes que ban)',
   const iDm = logs.findIndex(l => l === 'dm ID=100');
   const iBan = logs.findIndex(l => l === 'ban ID=100');
   assert.ok(iDm >= 0 && iBan >= 0 && iDm < iBan, 'la linea dm va antes que la de ban');
-  assert.deepEqual(
-    acciones.map(a => [a.user_id, a.action]),
-    [['100', 'dm'], ['100', 'ban']]
+});
+
+test('INFRA-1756: decision confirmada sin candidato registrado no expulsa (guarda)', async () => {
+  // Solo una decision sin alta de candidato: no hay a quien expulsar; la pasada
+  // registra el candidato y espera.
+  const { db, acciones } = fakeDb({
+    veredictos: [['100', 'sin_cara']],
+    acciones: [{ user_id: '100', action: 'decision', at: '2026-11-25T12:00:00Z', confirmed: true, motivo: 'dani' }],
+    reloj: relojFijo('2026-11-26T06:20:00.000Z', 150),
+  });
+  const { api, ops } = fakeApi({ enGrupo: ['100'] });
+  await conLogs(() => ejecutarModeracion(cfg, db, api).then(() => undefined));
+  assert.ok(!ops.some(o => o.startsWith('ban:')), 'sin candidato no hay expulsion');
+  assert.ok(acciones.some(a => a.action === 'candidato'), 'queda registrado como candidato');
+});
+
+test('INFRA-1756: candidato rechazado (decision=false) → omitido motivo=rechazado, sin ban, y no se re-registra', async () => {
+  const { db, acciones } = fakeDb({
+    veredictos: [['410', 'sin_cara']],
+    acciones: [
+      { user_id: '410', action: 'dm', at: '2026-11-25T06:30:00Z', confirmed: false, motivo: null },
+      { user_id: '410', action: 'candidato', at: '2026-11-25T06:30:01Z', confirmed: false, motivo: 'sin_cara' },
+      { user_id: '410', action: 'decision', at: '2026-11-25T12:00:00Z', confirmed: false, motivo: 'dani' },
+    ],
+    reloj: relojFijo('2026-11-26T06:20:00.000Z', 150),
+  });
+  const { api, ops } = fakeApi({ enGrupo: ['410'] });
+  const p1 = await conLogs(() => ejecutarModeracion(cfg, db, api).then(() => undefined));
+  const p2 = await conLogs(() => ejecutarModeracion(cfg, db, api).then(() => undefined));
+  assert.ok(p1.includes('omitido ID=410 motivo=rechazado'));
+  assert.ok(p2.includes('omitido ID=410 motivo=rechazado'));
+  assert.deepEqual(ops, [], 'el rechazo no toca a nadie');
+  assert.ok(
+    !acciones.some(a => a.action === 'ban' || (a.action === 'candidato' && a.at >= '2026-11-26')),
+    'deja de ser candidato: ni ban ni alta nueva mientras siga el rechazo'
   );
 });
 
+test('INFRA-1756: el rechazo se cierra cuando el miembro cumple; un incumplimiento nuevo vuelve a ser candidato', async () => {
+  const { db, acciones, veredictos } = fakeDb({
+    veredictos: [['411', 'cara']],
+    acciones: [
+      { user_id: '411', action: 'dm', at: '2026-11-25T06:30:00Z', confirmed: false, motivo: null },
+      { user_id: '411', action: 'candidato', at: '2026-11-25T06:30:01Z', confirmed: false, motivo: 'sin_cara' },
+      { user_id: '411', action: 'decision', at: '2026-11-25T12:00:00Z', confirmed: false, motivo: 'dani' },
+    ],
+    reloj: relojFijo('2026-11-26T06:20:00.000Z', 150),
+  });
+  const { api } = fakeApi({ enGrupo: ['411'] });
+  // Cumple: el pendiente se cierra y el rechazo queda sin efecto.
+  const p1 = await conLogs(() => ejecutarModeracion(cfg, db, api).then(() => undefined));
+  assert.ok(p1.some(l => /^pendiente-cerrado ID=411/.test(l)));
+  // Reincumple: alta de candidato nueva (sin guia repetida: una por ciclo no cumplido).
+  veredictos[0] = ['411', 'sin_cara'];
+  const p2 = await conLogs(() => ejecutarModeracion(cfg, db, api).then(() => undefined));
+  assert.ok(p2.includes('candidato ID=411 motivo=sin_cara'));
+  assert.equal(acciones.filter(a => a.action === 'dm').length, 1);
+});
+
 test('C3: el ban no se intenta sin dm registrado (guia ya enviada no se repite)', async () => {
-  // Pasada interrumpida entre dm y ban: la siguiente pasa banea sin reenviar la guia.
+  // Pasada interrumpida entre dm y alta de candidato: la siguiente registra el
+  // candidato sin reenviar la guia (y solo expulsa con decision confirmada).
   const { db, acciones } = fakeDb({
     veredictos: [['100', 'sin_cara']],
     acciones: [{ user_id: '100', action: 'dm', at: '2026-11-01T06:30:00Z', confirmed: false, motivo: null }],
   });
   const { api, ops } = fakeApi({ enGrupo: ['100'] });
   await conLogs(() => ejecutarModeracion(cfg, db, api).then(() => undefined));
-  assert.deepEqual(ops, ['ban:100'], 'una guia por usuario mientras no cumpla');
-  assert.equal(acciones.filter(a => a.action === 'dm').length, 1);
+  assert.deepEqual(ops, [], 'una guia por usuario mientras no cumpla; sin decision no hay ban');
+  assert.deepEqual(acciones.map(a => a.action), ['dm', 'candidato']);
 });
 
 test('dudoso y no_auditar nunca se expulsan (van al informe de Dani)', async () => {
@@ -249,7 +341,7 @@ test('dudoso y no_auditar nunca se expulsan (van al informe de Dani)', async () 
   assert.deepEqual(acciones, []);
 });
 
-test('el video de la guia viaja como media nueva y su fallo no corta el aviso ni el ban', async () => {
+test('el video de la guia viaja como media nueva y su fallo no corta el aviso ni el alta de candidato', async () => {
   const { db, acciones } = fakeDb({ veredictos: [['100', 'sin_cara']] });
   const { api, ops } = fakeApi({ enGrupo: ['100'], videoFalla: true });
   const logs = await conLogs(() =>
@@ -259,10 +351,10 @@ test('el video de la guia viaja como media nueva y su fallo no corta el aviso ni
   );
   // CHAT_FORWARDS_RESTRICTED: media/send con la URL (el conector la descarga
   // y la sube), nunca forward. Su fallo se loggea aparte y el dm cuenta igual.
-  assert.deepEqual(ops, ['dm:100', 'video:100', 'ban:100']);
+  assert.deepEqual(ops, ['dm:100', 'video:100']);
   assert.ok(logs.some(l => l.startsWith('dm_video_fallo ID=100')));
   assert.ok(logs.includes('dm ID=100'));
-  assert.ok(logs.includes('ban ID=100'));
+  assert.ok(logs.includes('candidato ID=100 motivo=sin_cara'));
   assert.equal(acciones.filter(a => a.action === 'dm').length, 1);
 });
 
@@ -411,38 +503,28 @@ async function correr(
   return { r, logs };
 }
 
-test('C3/C7 (los 12 medidos el 23-11): cada ban con su dm estrictamente anterior para el mismo miembro y CERO bans sin dm', async () => {
+test('INFRA-1756 (los 12 medidos el 23-11): reciben su guia y quedan candidatos; CERO bans sin decision de Dani', async () => {
   const { db, acciones } = fakeDb({
     veredictos: DOCE_EXPULSADOS.map(id => [id, 'sin_cara'] as [string, Veredicto]),
     reloj: relojFijo('2026-11-23T06:20:17.000Z', 150),
   });
-  const { api, ops } = fakeApi({ enGrupo: DOCE_EXPULSADOS });
+  const { api } = fakeApi({ enGrupo: DOCE_EXPULSADOS });
   const { r } = await correr(cfg, db, api);
   assert.equal(r.dm, 12);
-  assert.equal(r.ban, 12);
+  assert.equal(r.candidatos, 12);
+  assert.equal(r.ban, 0, 'la pasada no expulsa por si sola (INFRA-1756)');
   for (const id of DOCE_EXPULSADOS) {
     const acts = acciones.filter(a => a.user_id === id);
     assert.deepEqual(
       acts.map(a => a.action),
-      ['dm', 'ban'],
-      `una sola guia y un solo ban para ${id}`
+      ['dm', 'candidato'],
+      `una sola guia y un solo alta de candidato para ${id}`
     );
-    assert.ok(
-      Date.parse(acts[0].at) < Date.parse(acts[1].at),
-      `el dm de ${id} es estrictamente anterior a su ban`
-    );
-    assert.ok(
-      ops.indexOf(`dm:${id}`) < ops.indexOf(`ban:${id}`),
-      `el aviso se manda antes que la expulsion de ${id}`
-    );
+    assert.ok(Date.parse(acts[0].at) < Date.parse(acts[1].at), `el dm de ${id} es estrictamente anterior`);
+    assert.equal(acts[1].motivo, 'sin_cara', `el candidato de ${id} lleva motivo`);
   }
   // La consulta de 70-qa.md «bans SIN dm previo (debe ser 0)»: 0 filas.
-  const bansSinDm = DOCE_EXPULSADOS.filter(id => {
-    const acts = acciones.filter(a => a.user_id === id);
-    const iBan = acts.findIndex(a => a.action === 'ban');
-    return iBan !== -1 && !acts.slice(0, iBan).some(a => a.action === 'dm');
-  });
-  assert.deepEqual(bansSinDm, []);
+  assert.equal(acciones.filter(a => a.action === 'ban').length, 0);
 });
 
 test('C3/C7: en la pasada siguiente los expulsados fuera no reciben guia repetida ni ban repetido', async () => {
@@ -566,14 +648,18 @@ const FILA_DM_6468: FilaAccion = {
 };
 
 test('C1 (INFRA-1561): el fallo al expulsar a un miembro no deja sin acción a los candidatos que vienen después', async () => {
-  // Un candidato de la pasada anterior (721652387: sin_cara, dentro, cero
-  // acciones) iterado detrás del miembro cuyo ban falla (6468280801).
+  // Un candidato nuevo (721652387: sin_cara, dentro, cero acciones) iterado
+  // detrás del confirmado cuyo ban falla (6468280801).
   const { db, acciones } = fakeDb({
     veredictos: [
       ['6468280801', 'sin_cara'],
       ['721652387', 'sin_cara'],
     ],
-    acciones: [FILA_DM_6468],
+    acciones: [
+      FILA_DM_6468,
+      { user_id: '6468280801', action: 'candidato', at: '2026-11-23T06:20:22.000Z', confirmed: false, motivo: 'sin_cara' },
+      { user_id: '6468280801', action: 'decision', at: '2026-11-24T12:00:00Z', confirmed: true, motivo: 'dani' },
+    ],
     reloj: relojFijo('2026-11-25T06:20:00.000Z', 150),
   });
   const { api } = fakeApi({
@@ -584,8 +670,8 @@ test('C1 (INFRA-1561): el fallo al expulsar a un miembro no deja sin acción a l
   await assert.rejects(() => correr(cfg, db, api), /ban fallo status=503 ID=6468280801/);
   assert.deepEqual(
     acciones.filter(a => a.user_id === '721652387').map(a => a.action),
-    ['dm', 'ban'],
-    'el candidato de la pasada anterior recibe su dm y luego su ban pese al fallo del otro'
+    ['dm', 'candidato'],
+    'el candidato nuevo recibe su dm y su alta pese al fallo del otro (INFRA-1756: sin decision no hay ban)'
   );
   // C2: el aviso enviado sin expulsión queda registrado como pendiente del diseño.
   assert.ok(
@@ -597,12 +683,20 @@ test('C1 (INFRA-1561): el fallo al expulsar a un miembro no deja sin acción a l
 });
 
 test('un admin (USER_ADMIN_INVALID) y la cuenta del bot (PARTICIPANT_ID_INVALID) se registran como no expulsables y no cuentan como fallo', async () => {
+  // Los dos no expulsables llegan como candidatos confirmados (la expulsion
+  // solo se intenta con decision de Dani, INFRA-1756); el tercero es nuevo.
+  const confirmados = (id: string) => [
+    { user_id: id, action: 'dm', at: '2026-11-28T06:30:00Z', confirmed: false, motivo: null },
+    { user_id: id, action: 'candidato', at: '2026-11-28T06:30:01Z', confirmed: false, motivo: 'sin_cara' },
+    { user_id: id, action: 'decision', at: '2026-11-28T12:00:00Z', confirmed: true, motivo: 'dani' },
+  ];
   const { db, acciones } = fakeDb({
     veredictos: [
       ['6468280801', 'sin_cara'],
       ['8425738595', 'sin_cara'],
       ['721652387', 'sin_cara'],
     ],
+    acciones: [...confirmados('6468280801'), ...confirmados('8425738595')],
     reloj: relojFijo('2026-11-29T22:50:00.000Z', 150),
   });
   const { api } = fakeApi({
@@ -617,7 +711,8 @@ test('un admin (USER_ADMIN_INVALID) y la cuenta del bot (PARTICIPANT_ID_INVALID)
   const { r: res } = await correr(cfg, db, api);
   assert.equal(res.fallos, 0);
   assert.equal(res.omitidos, 2);
-  assert.equal(res.ban, 1);
+  assert.equal(res.ban, 0);
+  assert.equal(res.candidatos, 1);
   assert.ok(
     acciones.some(a => a.user_id === '6468280801' && a.action === 'omitido' && a.motivo === 'no_expulsable'),
     'el admin queda registrado como no expulsable para el informe'
@@ -628,19 +723,29 @@ test('un admin (USER_ADMIN_INVALID) y la cuenta del bot (PARTICIPANT_ID_INVALID)
   );
   assert.deepEqual(
     acciones.filter(a => a.user_id === '721652387').map(a => a.action),
-    ['dm', 'ban']
+    ['dm', 'candidato']
   );
 });
 
-test('C2 (INFRA-1561): el pendiente se cierra en la pasada siguiente expulsando, sin repetir la guía', async () => {
+test('C2 (INFRA-1561): el pendiente (dm sin alta) pasa a candidato y, confirmado, se cierra expulsando sin repetir la guía', async () => {
   const { db, acciones } = fakeDb({
     veredictos: [['6468280801', 'sin_cara']],
     acciones: [FILA_DM_6468],
     reloj: relojFijo('2026-11-25T06:20:00.000Z', 150),
   });
-  const primera = fakeApi({ enGrupo: ['6468280801'], banFalla: ['6468280801'] });
-  await assert.rejects(() => correr(cfg, db, primera.api), /ban fallo status=503/);
-  // Pasada siguiente: el ban ya responde bien → se cierra expulsando.
+  // Pasada 1 (INFRA-1756): sin decision no hay ban; el pendiente queda candidato.
+  const primera = fakeApi({ enGrupo: ['6468280801'] });
+  const p1 = await correr(cfg, db, primera.api);
+  assert.deepEqual(primera.ops, [], 'sin guia repetida y sin ban: solo el alta');
+  assert.ok(p1.logs.includes('candidato ID=6468280801 motivo=sin_cara'));
+  // La mesa confirma y la siguiente pasada cierra expulsando, sin repetir guia.
+  acciones.push({
+    user_id: '6468280801',
+    action: 'decision',
+    at: '2026-11-25T12:00:00Z',
+    confirmed: true,
+    motivo: 'dani',
+  });
   const segunda = fakeApi({ enGrupo: ['6468280801'] });
   const { r } = await correr(cfg, db, segunda.api);
   assert.deepEqual(segunda.ops, ['ban:6468280801'], 'solo el ban: la guía no se reenvía');
@@ -664,7 +769,7 @@ test('C2 (INFRA-1561): el pendiente cuyo último veredicto ya es cara se cierra 
   );
 });
 
-test('readmitido por el bot que vuelve a quedarse sin cara recibe guia nueva y su ban', async () => {
+test('readmitido por el bot que vuelve a quedarse sin cara recibe guia nueva y queda candidato', async () => {
   const { db, acciones } = fakeDb({
     veredictos: [['500', 'sin_cara']],
     acciones: [
@@ -677,9 +782,11 @@ test('readmitido por el bot que vuelve a quedarse sin cara recibe guia nueva y s
   });
   const { api, ops } = fakeApi({ enGrupo: ['500'] });
   await conLogs(() => ejecutarModeracion(cfg, db, api).then(() => undefined));
-  // La ultima readmision confirmada reinicia la cuenta de guias: dm nuevo + ban.
-  assert.deepEqual(ops, ['dm:500', 'ban:500']);
+  // La ultima readmision confirmada reinicia el ciclo: dm nuevo y alta de
+  // candidato (INFRA-1756: sin decision de Dani no hay ban).
+  assert.deepEqual(ops, ['dm:500']);
   assert.equal(acciones.filter(a => a.action === 'dm').length, 2);
+  assert.ok(acciones.some(a => a.user_id === '500' && a.action === 'candidato' && a.at > '2026-10-05'));
 });
 
 test('reauditar (INFRA-1655): prueba las fotos del perfil en orden hasta la primera cara', async () => {

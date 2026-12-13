@@ -1,10 +1,11 @@
-# Bot de verificación facial del grupo Sauvage (INFRA-745 + INFRA-746 · INFRA-125)
+# Bot de verificación facial del grupo Sauvage (INFRA-745 + INFRA-746 · INFRA-125 · INFRA-1756)
 
 Cada día, a las 06:30 (Europe/Madrid), una sesión de opencode recorre a todos
 los miembros del grupo Sauvage verificado (`-1003365295248`), decide con visión
 si muestran la cara en su foto de perfil y deja un informe a Dani por mensaje
-privado (cuenta personal). La parte B —aviso por DM, expulsión, seguimiento y
-readmisión (INFRA-746)— se ejecuta en la misma pasada **detrás de
+privado (cuenta personal). La parte B —aviso por DM, alta de candidatos,
+seguimiento y readmisión (INFRA-746; desde INFRA-1756 la expulsión solo ocurre
+cuando Dani confirma al candidato)— se ejecuta en la misma pasada **detrás de
 `SAUVAGE_MODERATION`, que nace `off`**: con la bandera off el bot no escribe a
 ningún miembro ni expulsa a nadie; solo informa.
 
@@ -31,8 +32,11 @@ ningún miembro ni expulsa a nadie; solo informa.
   (migración 042, la aplica el Job PreSync `whatsapp-mcp-migrate`). Cada pasada
   arranca con `estado cargado: N veredictos previos`; si un job muere a mitad,
   la siguiente no empieza de cero (no re-audita a quien ya auditó hoy).
-  `savage_actions` es el registro de la moderación (`dm`, `ban`, `unban`,
-  `add`, `link`, `confirmado`, `omitido`, `cancelacion`) y la fuente de C3/C4/C7.
+  `savage_actions` es el registro de la moderación (`dm`, `candidato`,
+  `decision`, `ban`, `unban`, `add`, `link`, `confirmado`, `omitido`,
+  `cancelacion`) y la fuente de C3/C4/C7. `candidato` (motivo y fecha) lo
+  escribe la pasada; `decision` (confirmed=true/false) la mesa Sauvage tras
+  preguntar a Dani (INFRA-1756).
 - Evidencia de C1 (cada pasada en su propia sesión): la pasada resuelve el `ses_`
   de su sesión de opencode y deja una fila en `savage_pasadas` (cuenta, `sesion_id`,
   `pasada_at`; migración 044). El `ses_` del log del pod se lo lleva
@@ -56,20 +60,42 @@ nada que apagar en base.
 
 Con `on`, cada pasada, después del informe:
 
-1. **Aviso y expulsión (C3)**: a cada miembro con veredicto actual `sin_cara`
-   que siga dentro se le envía la guía (`/sauvage-prompt/guia-dm.md`, ConfigMap
+1. **Aviso y candidatos (C3, INFRA-1756)**: la pasada **no expulsa por sí
+   sola**. A cada miembro con veredicto actual `sin_cara` que siga dentro se le
+   envía la guía (`/sauvage-prompt/guia-dm.md`, ConfigMap
    `sauvage-verificacion-prompt`) por DM de la cuenta `professional`, con el
    vídeo explicativo como media nueva (`SAUVAGE_GUIA_VIDEO_URL`; el grupo tiene
-   `CHAT_FORWARDS_RESTRICTED`, así que nunca se reenvía tal cual) y después se
-   le expulsa con `POST /api/v1/chats/:id/ban`. Cada `ban ID=` va precedido de
-   su `dm ID=`; una guía por usuario mientras no cumpla (si una pasada muere
-   entre el dm y el ban, la siguiente banea sin reenviar la guía). `dudoso` y
-   `no_auditar` **nunca** se expulsan. El fallo de un miembro no silencia a los
-   demás (INFRA-1561): cada miembro se procesa aislado, el aviso enviado sin
-   expulsión queda registrado como `pendiente` y la pasada siguiente lo cierra
-   (expulsa si sigue sin cara, o lo cierra como `cumplido` si ya cumple). El
-   informe a Dani lleva el recuento `moderacion (candidatos=… avisados=…
-   expulsados=…)` con los candidatos sin acción listados.
+   `CHAT_FORWARDS_RESTRICTED`, así que nunca se reenvía tal cual), y queda
+   registrado como **candidato** (`candidato ID=... motivo=sin_cara`; fila
+   `candidato` en `savage_actions` con motivo y fecha). El perfil sigue dentro.
+   Cada `ban ID=` va precedido de su `dm ID=`; una guía por usuario mientras no
+   cumpla. `dudoso` y `no_auditar` **nunca** se expulsan. El fallo de un miembro
+   no silencia a los demás (INFRA-1561): cada miembro se procesa aislado, el
+   aviso enviado sin expulsión queda registrado como `pendiente` y la pasada
+   siguiente lo cierra (lo cierra como `cumplido` si ya cumple). El informe a
+   Dani lleva el recuento `moderacion (candidatos=… avisados=… expulsados=…)`
+   con los candidatos sin acción listados y la **sección `candidatos`** con
+   user_id y motivo de cada uno, para que la mesa Sauvage pregunte a Dani.
+
+   **Decisión de Dani (mesa Sauvage)**: se registra como fila `decision` tras
+   el último `candidato` (igual que la cancelación de C7, por SQL contra la BD
+   `whatsappmcp`):
+
+   ```sql
+   -- confirmar (expulsión en la siguiente pasada):
+   INSERT INTO savage_actions (user_id, action, confirmed, motivo)
+   VALUES ('<id>', 'decision', true, 'dani');
+   -- rechazar (deja de ser candidato, no se expulsa):
+   INSERT INTO savage_actions (user_id, action, confirmed, motivo)
+   VALUES ('<id>', 'decision', false, 'dani');
+   ```
+
+   Con la confirmación registrada, la siguiente pasada expulsa con
+   `POST /api/v1/chats/:id/ban` (sin reenviar la guía); con el rechazo, el
+   miembro sale de la sección de candidatos y no se expulsa ni se re-registra
+   mientras siga el incumplimiento (si cumple y vuelve a incumplir, la pasada
+   siguiente lo vuelve a proponer). Una `decision` sin candidato detrás no
+   expulsa a nadie.
 2. **Seguimiento y readmisión (C4)**: los expulsados se re-auditan cada pasada
    (foto + visión). Si su veredicto pasa a `cara`: `POST /chats/:id/unban` →
    `POST /chats/:id/members`; si el add responde `missing` (la privacidad del

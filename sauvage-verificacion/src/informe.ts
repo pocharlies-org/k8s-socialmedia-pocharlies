@@ -13,6 +13,9 @@ import { auditadosDesde, estadoModeracion, reingresosHoy, type EstadoModeracion 
  *                   parseable); se reintentan en la proxima pasada.
  *   ambiguedades  — dudoso de hoy: sin foto visible para la cuenta o foto que
  *                   el modelo no pudo decidir.
+ *   candidatos    — INFRA-1756: incumplidores dentro del grupo con user_id y
+ *                   motivo, pendientes de la confirmacion de Dani (la pasada
+ *                   ya no expulsa por si sola).
  * El total del informe es el de miembros auditados hoy y cuadra con la linea
  * `barrido total=...` de la misma pasada (C2/C5).
  */
@@ -55,6 +58,13 @@ export function construirInforme(d: ApartadosInforme): string {
       `  - candidatos sin accion (${m.sinAccion.length}):`,
       lista(m.sinAccion)
     );
+    // INFRA-1756: seccion de candidatos con user_id y motivo para que la mesa
+    // Sauvage pregunte a Dani (el rechazado no sale: ya no es candidato).
+    const det = m.candidatosDetalle.map(
+      c =>
+        `  - ${c.userId} — ${c.motivo}${c.decision === 'confirmada' ? ' — confirmado (expulsion proxima pasada)' : ' — pendiente de confirmacion de Dani'}`
+    );
+    partes.push('', `candidatos (${m.candidatosDetalle.length}):`, det.length ? det.join('\n') : '  - (ninguno)');
   }
   return partes.join('\n');
 }

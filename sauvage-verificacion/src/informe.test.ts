@@ -81,6 +81,41 @@ test('C3 (INFRA-1561): el informe lleva candidatos, avisados y expulsados y list
   const texto = construirInforme(d);
   assert.match(texto, /moderacion \(candidatos=2 avisados=1 expulsados=0\)/);
   assert.match(texto, /candidatos sin accion \(1\):\n {2}- 721652387/);
+  // INFRA-1756: seccion de candidatos con user_id y motivo (los dos pendientes).
+  assert.match(texto, /candidatos \(2\):\n {2}- 721652387 — sin_cara — pendiente de confirmacion de Dani/);
+});
+
+// INFRA-1756: el candidato rechazado deja de ser candidato (no sale); el
+// confirmado se marca como expulsion de la proxima pasada.
+test('INFRA-1756: el informe marca candidatos confirmados y oculta los rechazados', async () => {
+  const db: EstadoDb = {
+    query: async sql => {
+      if (sql.includes('savage_actions')) {
+        if (sql.includes('date_trunc')) return { rows: [] };
+        return {
+          rows: [
+            { user_id: '111', action: 'dm', at: '2026-12-11T06:30:00Z', confirmed: false, motivo: null },
+            { user_id: '111', action: 'candidato', at: '2026-12-11T06:30:01Z', confirmed: false, motivo: 'sin_cara' },
+            { user_id: '111', action: 'decision', at: '2026-12-11T12:00:00Z', confirmed: true, motivo: 'dani' },
+            { user_id: '222', action: 'dm', at: '2026-12-11T06:30:02Z', confirmed: false, motivo: null },
+            { user_id: '222', action: 'candidato', at: '2026-12-11T06:30:03Z', confirmed: false, motivo: 'sin_cara' },
+            { user_id: '222', action: 'decision', at: '2026-12-11T12:00:00Z', confirmed: false, motivo: 'dani' },
+          ],
+        };
+      }
+      return {
+        rows: [
+          { user_id: '111', verdict: 'sin_cara' },
+          { user_id: '222', verdict: 'sin_cara' },
+        ],
+      };
+    },
+  };
+  const d = await reunirInforme(db, 'professional', new Map(), new Set(['111', '222']));
+  assert.deepEqual(d.moderacion?.candidatos, ['111'], 'el rechazado (222) deja de ser candidato');
+  const texto = construirInforme(d);
+  assert.match(texto, /candidatos \(1\):\n {2}- 111 — sin_cara — confirmado \(expulsion proxima pasada\)/);
+  assert.ok(!texto.slice(texto.indexOf('candidatos (1):')).includes('222'), 'el rechazado no sale en la seccion');
 });
 
 test('C3 (INFRA-1561): sin lista de participantes el apartado de moderacion se omite (no se inventa)', async () => {

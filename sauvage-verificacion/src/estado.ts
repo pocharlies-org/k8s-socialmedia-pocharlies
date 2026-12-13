@@ -105,11 +105,43 @@ export async function veredictosActuales(
 
 export interface Accion {
   userId: string;
-  /** dm | ban | unban | add | link | confirmado | omitido | cancelacion */
+  /** dm | ban | unban | add | link | confirmado | omitido | cancelacion | candidato | decision */
   action: string;
   at: string;
   confirmed: boolean;
   motivo: string | null;
+}
+
+/** Indice de la ultima accion que cumple `p`, o -1 (la maquina de estados de B). */
+export function ultimoIndice(acts: Accion[], p: (a: Accion) => boolean): number {
+  for (let i = acts.length - 1; i >= 0; i--) if (p(acts[i])) return i;
+  return -1;
+}
+
+/**
+ * INFRA-1756: la pasada NO expulsa por si sola. Registra al incumplidor como
+ * candidato (fila `candidato` con motivo y fecha) y la expulsion ocurre en la
+ * pasada siguiente SOLO si hay una decision registrada despues (fila `decision`
+ * con confirmed=true; false = rechazado). El ciclo de candidato es el mismo de
+ * la guia: se cierra con la ultima readmision confirmada, y una decision
+ * quedada sin efecto porque el miembro cumplio (`pendiente`/`cumplido` detras)
+ * no expulsa ni rechaza un incumplimiento posterior.
+ */
+export type EstadoCandidato = 'sin' | 'pendiente' | 'confirmada' | 'rechazada';
+
+export function estadoCandidato(acts: Accion[]): EstadoCandidato {
+  const desde = ultimoIndice(acts, a => a.action === 'confirmado' && a.confirmed);
+  const cola = acts.slice(desde + 1);
+  const iCand = ultimoIndice(cola, a => a.action === 'candidato');
+  if (iCand === -1) return 'sin';
+  const iDec = ultimoIndice(cola.slice(iCand + 1), a => a.action === 'decision');
+  if (iDec === -1) return 'pendiente';
+  const iCierre = ultimoIndice(
+    cola.slice(iCand + 1 + iDec + 1),
+    a => a.action === 'pendiente' && a.motivo === 'cumplido'
+  );
+  if (iCierre !== -1) return 'sin';
+  return cola[iCand + 1 + iDec].confirmed ? 'confirmada' : 'rechazada';
 }
 
 /**
@@ -157,12 +189,23 @@ export async function accionesPorUsuario(db: EstadoDb): Promise<Map<string, Acci
  * en su historia; expulsados = con un `ban`. `sinAccion` (candidato sin dm ni
  * ban) es el hueco que hoy seria invisible: los doce medidos el 24-11 habrian
  * salido aqui.
+ *
+ * INFRA-1756: el candidato rechazado (decision=false) deja de ser candidato y
+ * no se lista; `candidatosDetalle` lleva user_id, motivo y decision para que
+ * la mesa Sauvage pregunte a Dani solo por los pendientes.
  */
+export interface CandidatoInforme {
+  userId: string;
+  motivo: string;
+  decision: 'pendiente' | 'confirmada';
+}
+
 export interface EstadoModeracion {
   candidatos: string[];
   avisados: string[];
   expulsados: string[];
   sinAccion: string[];
+  candidatosDetalle: CandidatoInforme[];
 }
 
 export async function estadoModeracion(
@@ -172,16 +215,30 @@ export async function estadoModeracion(
 ): Promise<EstadoModeracion> {
   const veredictos = await veredictosActuales(db, account);
   const acciones = await accionesPorUsuario(db);
-  const e: EstadoModeracion = { candidatos: [], avisados: [], expulsados: [], sinAccion: [] };
+  const e: EstadoModeracion = {
+    candidatos: [],
+    avisados: [],
+    expulsados: [],
+    sinAccion: [],
+    candidatosDetalle: [],
+  };
   for (const [userId, verdict] of veredictos) {
     if (verdict !== 'sin_cara' || !enGrupo.has(userId)) continue;
-    e.candidatos.push(userId);
     const acts = acciones.get(userId) ?? [];
+    const estado = estadoCandidato(acts);
+    if (estado === 'rechazada') continue; // rechazado: ya no es candidato (INFRA-1756)
+    e.candidatos.push(userId);
     const dm = acts.some(a => a.action === 'dm');
     const ban = acts.some(a => a.action === 'ban');
     if (dm) e.avisados.push(userId);
     if (ban) e.expulsados.push(userId);
     if (!dm && !ban) e.sinAccion.push(userId);
+    const iCand = ultimoIndice(acts, a => a.action === 'candidato');
+    e.candidatosDetalle.push({
+      userId,
+      motivo: (iCand !== -1 && acts[iCand].motivo) || 'sin_cara',
+      decision: estado === 'confirmada' ? 'confirmada' : 'pendiente',
+    });
   }
   return e;
 }

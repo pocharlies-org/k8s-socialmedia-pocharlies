@@ -2,8 +2,10 @@ import { readFileSync } from 'node:fs';
 import { ConnectorClient, descargarFotos, listarParticipantes, type FetchFn } from './connector-client';
 import {
   accionesPorUsuario,
+  estadoCandidato,
   guardarVeredicto,
   registrarAccion,
+  ultimoIndice,
   veredictosActuales,
   type Accion,
   type EstadoDb,
@@ -31,6 +33,12 @@ import { veredictoHastaCara, type Veredicto } from './vision';
  *                   retorno del add.
  *
  * Reglas del spec:
+ *  - INFRA-1756: la pasada NO expulsa por si sola. El incumplidor (`sin_cara`
+ *    dentro del grupo) queda registrado como CANDIDATO (fila `candidato` en
+ *    savage_actions con motivo y fecha) y sigue dentro. Solo se expulsa en la
+ *    pasada siguiente si la mesa Sauvage registro su confirmacion (fila
+ *    `decision` con confirmed=true despues del ultimo `candidato`); con
+ *    confirmed=false queda rechazado: deja de ser candidato y no se expulsa.
  *  - Solo se expulsa a quien el veredicto actual marca `sin_cara`; `dudoso` y
  *    `no_auditar` nunca se expulsan (van al informe de Dani).
  *  - Cada expulsion lleva su DM previo (C3): el ban no se intenta si no hay
@@ -44,8 +52,8 @@ import { veredictoHastaCara, type Veredicto } from './vision';
  *    anulacion_manual` y NUNCA se repite el ban.
  *
  * Formas de log exigidas por los criterios (grep del 00-spec):
- *   dm ID= | ban ID= | unban ID= | add ID= | link ID= | confirmado ID= |
- *   omitido ID=... motivo=...
+ *   dm ID= | candidato ID= | ban ID= | unban ID= | add ID= | link ID= |
+ *   confirmado ID= | omitido ID=... motivo=...
  */
 
 export interface ConfigModeracion {
@@ -128,6 +136,8 @@ export interface ModerationApi {
 export interface ResultadoModeracion {
   off: boolean;
   dm: number;
+  /** Candidatos registrados por esta pasada (INFRA-1756: la pasada no expulsa). */
+  candidatos: number;
   ban: number;
   readmitidos: number;
   omitidos: number;
@@ -135,11 +145,6 @@ export interface ResultadoModeracion {
   pendientes: number;
   /** Miembros cuyo procesamiento fallo (la pasada los reintenta). */
   fallos: number;
-}
-
-function ultimoIndice(acts: Accion[], p: (a: Accion) => boolean): number {
-  for (let i = acts.length - 1; i >= 0; i--) if (p(acts[i])) return i;
-  return -1;
 }
 
 /**
@@ -184,6 +189,7 @@ export async function ejecutarModeracion(
   const res: ResultadoModeracion = {
     off: false,
     dm: 0,
+    candidatos: 0,
     ban: 0,
     readmitidos: 0,
     omitidos: 0,
@@ -208,7 +214,8 @@ export async function ejecutarModeracion(
   const veredictos = await veredictosActuales(db, cfg.account);
   const acciones = await accionesPorUsuario(db);
 
-  // A) sin_cara dentro del grupo: aviso con guia y expulsion, una vez por usuario.
+  // A) sin_cara dentro del grupo: aviso con guia y alta como candidato, una vez
+  // por usuario; expulsion solo con la decision de Dani registrada (INFRA-1756).
   // Candidatos = ultimo veredicto por miembro (veredictosActuales, sin corte de
   // fecha): un incumplidor de una pasada anterior sigue siendo candidato mientras
   // siga dentro y sin cumplir (INFRA-1561).
@@ -254,9 +261,20 @@ export async function ejecutarModeracion(
       res.omitidos++;
       continue;
     }
+    // INFRA-1756: la pasada no expulsa. Sin candidato registrado: guia (una por
+    // ciclo) y alta como candidato. Candidato pendiente: se espera a Dani.
+    // Rechazado: omitido, no se expulsa ni se re-registra. Confirmada: expulsar.
+    const estado = estadoCandidato(acts);
+    if (estado === 'pendiente') continue;
+    if (estado === 'rechazada') {
+      console.log(`omitido ID=${userId} motivo=rechazado`);
+      await registrarAccion(db, { userId, action: 'omitido', motivo: 'rechazado' });
+      res.omitidos++;
+      continue;
+    }
     // C3: el ban no se intenta sin su dm registrado. Si la guia ya esta enviada
-    // (pasada interrumpida entre dm y ban) no se repite: una guia por usuario
-    // mientras no cumpla.
+    // (pasada interrumpida entre dm y alta/cierre) no se repite: una guia por
+    // usuario mientras no cumpla.
     const guiaPrevia = guiaYaEnviada(acts);
     let dmEstaPasada = false;
     try {
@@ -274,6 +292,12 @@ export async function ejecutarModeracion(
         await registrarAccion(db, { userId, action: 'dm' });
         res.dm++;
         dmEstaPasada = true;
+      }
+      if (estado === 'sin') {
+        console.log(`candidato ID=${userId} motivo=sin_cara`);
+        await registrarAccion(db, { userId, action: 'candidato', motivo: 'sin_cara' });
+        res.candidatos++;
+        continue;
       }
       await api.ban(userId);
       console.log(`ban ID=${userId}`);
@@ -369,7 +393,7 @@ export async function ejecutarModeracion(
   }
 
   console.log(
-    `moderacion dm=${res.dm} ban=${res.ban} readmitidos=${res.readmitidos} omitidos=${res.omitidos} pendientes=${res.pendientes} fallos=${res.fallos}`
+    `moderacion dm=${res.dm} candidatos=${res.candidatos} ban=${res.ban} readmitidos=${res.readmitidos} omitidos=${res.omitidos} pendientes=${res.pendientes} fallos=${res.fallos}`
   );
   // La pasada termina en fallo si algun miembro no pudo procesarse (main-
   // moderacion sale 1 y el CronJob lo marca), pero DESPUES de haber intentado
