@@ -9993,7 +9993,11 @@ export class BaileysClient extends EventEmitter {
     // accepted provider message into a retry (and a second group message).
     const recipients = await this.captureSendRecipients(this.sock, rawJid);
     const sent = await this.race(
-      this.sock.sendMessage(rawJid, mentions.length ? { text: content, mentions } : { text: content }, sendOpts),
+      this.sock.sendMessage(
+        rawJid,
+        mentions.length ? { text: content, mentions } : { text: content },
+        sendOpts
+      ),
       timeoutMs,
       `sendMessage timeout after ${timeoutMs}ms`
     );

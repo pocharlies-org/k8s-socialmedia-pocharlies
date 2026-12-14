@@ -23,7 +23,10 @@ test('groupMentionJids: LID, phone of a LID member, phone jid; strangers, emails
     '34633333333@s.whatsapp.net',
   ]);
   assert.deepEqual(groupMentionJids('@34677431173 mira', PARTICIPANTS), ['68642335125543@lid']);
-  assert.deepEqual(groupMentionJids('@99999999999 a@88905923739738 http://x/@88905923739738', PARTICIPANTS), []);
+  assert.deepEqual(
+    groupMentionJids('@99999999999 a@88905923739738 http://x/@88905923739738', PARTICIPANTS),
+    []
+  );
   assert.deepEqual(groupMentionJids('sin menciones', PARTICIPANTS), []);
 });
 
@@ -50,11 +53,14 @@ test('a group text with @<digits> of a member carries mentions; a 1:1 text never
   await send(GROUP, 'Hola @88905923739738');
   await send(GROUP, 'Hola a todos');
   await send('34633333333@s.whatsapp.net', 'Hola @88905923739738');
-  assert.deepEqual(sent.map(s => s.content), [
-    { text: 'Hola @88905923739738', mentions: ['88905923739738@lid'] },
-    { text: 'Hola a todos' },
-    { text: 'Hola @88905923739738' },
-  ]);
+  assert.deepEqual(
+    sent.map(s => s.content),
+    [
+      { text: 'Hola @88905923739738', mentions: ['88905923739738@lid'] },
+      { text: 'Hola a todos' },
+      { text: 'Hola @88905923739738' },
+    ]
+  );
 });
 
 test('without the group metadata the text still goes, without mentions', async () => {
