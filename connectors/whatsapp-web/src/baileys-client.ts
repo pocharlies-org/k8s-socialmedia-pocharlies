@@ -469,6 +469,7 @@ import { readArchiveSnapshot, readCurrentArchiveSnapshot } from './archive-snaps
 import { enrichArchiveGroupNames } from './archive-group-names';
 import { streamLivenessOk } from './liveness';
 import { ConnectionFailureMetric, resolveWaVersion, vmImport } from './wa-version-guard';
+import { groupMentionJids } from './group-mentions';
 
 // WhatsApp Web message status enum → human/dashboard strings.
 // proto.WebMessageInfo.Status: ERROR=0, PENDING=1, SERVER_ACK=2, DELIVERY_ACK=3, READ=4, PLAYED=5
@@ -9978,12 +9979,21 @@ export class BaileysClient extends EventEmitter {
     if (options?.quoted) sendOpts.quoted = options.quoted;
     if (options?.messageId) sendOpts.messageId = options.messageId;
     if (options?.ephemeralExpiration) sendOpts.ephemeralExpiration = options.ephemeralExpiration;
+    // DGX-2241: `@<digits>` of a group member becomes a real mention. Without the
+    // group's metadata the text still goes, as plain text.
+    const mentions =
+      this.isGroupJid(rawJid) && /@\d/.test(content)
+        ? await this.fetchGroupMetadata(rawJid).then(
+            meta => groupMentionJids(content, meta.participants || []),
+            () => []
+          )
+        : [];
     await options?.beforeSend?.();
     // The timeout covers only transport. Recipient metadata cannot turn an
     // accepted provider message into a retry (and a second group message).
     const recipients = await this.captureSendRecipients(this.sock, rawJid);
     const sent = await this.race(
-      this.sock.sendMessage(rawJid, { text: content }, sendOpts),
+      this.sock.sendMessage(rawJid, mentions.length ? { text: content, mentions } : { text: content }, sendOpts),
       timeoutMs,
       `sendMessage timeout after ${timeoutMs}ms`
     );
