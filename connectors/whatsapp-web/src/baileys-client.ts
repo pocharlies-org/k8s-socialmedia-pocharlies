@@ -1752,6 +1752,11 @@ export class BaileysClient extends EventEmitter {
     Math.max(0, parseInt(process.env.WA_RECONNECT_STALE_MESSAGES_MINUTES || '120', 10)) * 60_000;
   private lastLiveMessageAt = 0;
   private lastStaleCheckAt = 0;
+  // DGX-2237: a received message whose store has not finished within this window
+  // turns the account's sync to «pendiente» until every late one is persisted. On
+  // 14-12 the shared Postgres held every INSERT for 33 min while Messages+ said «al día».
+  private readonly ingestPendingMs = parseInt(process.env.WA_INGEST_PENDING_MS || '10000', 10);
+  private lateIngests = 0;
   // F1.7 honest voice — OFF by default. Enabled (with S3_PUBLIC_ENDPOINT) only
   // on the professional deployment: awaits the voice-note upload before the
   // NATS emit so the event carries a presigned audio URL synapse can
@@ -2174,11 +2179,13 @@ export class BaileysClient extends EventEmitter {
           void setCanonicalChatState(sentNorm, { unreadCount: 0 });
         }
         try {
-          await this.ingestMessage(msg, {
-            source: isLive ? 'live' : 'baileys_history_sync',
-            publishEvent: isLive,
-            storeMedia: isLive || appendMediaEligible(msg),
-          });
+          await this.trackIngest(
+            this.ingestMessage(msg, {
+              source: isLive ? 'live' : 'baileys_history_sync',
+              publishEvent: isLive,
+              storeMedia: isLive || appendMediaEligible(msg),
+            })
+          );
         } catch (e: any) {
           this.logger.error(`Error processing message ${msg.key?.id}: ${e?.message || e}`);
         }
@@ -2739,7 +2746,7 @@ export class BaileysClient extends EventEmitter {
       this.logger.info(`WhatsApp marked connected via ${source}`);
       this.emit('connected');
       // DGX-2192 P2: announce the connection (only on the real transition).
-      void notifyAccountState('whatsapp', 'connected');
+      void notifyAccountState('whatsapp', 'connected', this.lateIngests ? 'pendiente' : undefined);
     }
   }
 
@@ -2856,6 +2863,34 @@ export class BaileysClient extends EventEmitter {
           messageId: key.id!,
         }),
     };
+  }
+
+  /**
+   * DGX-2237: WhatsApp has the message, Messages+ does not until its row is stored.
+   * A store still running after `ingestPendingMs` announces «pendiente»; when the
+   * last late one finishes, «al_dia». Every finish re-announces (the notifier dedups),
+   * so a failed send is retried by the next message instead of sticking.
+   */
+  async trackIngest<T>(work: Promise<T>): Promise<T> {
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      this.lateIngests += 1;
+      this.announceIngestSync();
+    }, this.ingestPendingMs);
+    (timer as any).unref?.();
+    try {
+      return await work;
+    } finally {
+      clearTimeout(timer);
+      if (late) this.lateIngests -= 1;
+      this.announceIngestSync();
+    }
+  }
+
+  private announceIngestSync(): void {
+    if (this.lastState !== 'CONNECTED') return;
+    void notifyAccountState('whatsapp', 'connected', this.lateIngests ? 'pendiente' : 'al_dia');
   }
 
   private async ingestMessage(msg: WAMessage, options: IngestOptions = {}): Promise<IngestResult> {

@@ -55,11 +55,15 @@ export async function postDashboardEvent(
  *  dgx-messages' `accounts/connections` derives from the connector's /health. */
 export type ConnectorConnectionState = 'connected' | 'qr' | 'disconnected' | 'unknown';
 
-// channel → last announced connection state (only once the send returned 2xx).
+/** Sync state of the contract's optional `state`: the connector only knows whether
+ *  what it received is already persisted (DGX-2237). */
+export type ConnectorSyncState = 'al_dia' | 'pendiente';
+
+// channel → last announced connection (+ sync) state (only once the send returned 2xx).
 // One process runs one connector, so this is per-process by construction; it
 // lets the announce fire once at startup and on each change without re-sending
 // an unchanged state, while a failed send leaves it unset so the next cycle retries.
-const lastAccountState = new Map<string, ConnectorConnectionState>();
+const lastAccountState = new Map<string, string>();
 
 /** Clears the announce dedup (tests only). */
 export function resetAccountStateAnnouncementsForTests(): void {
@@ -77,30 +81,33 @@ export function resetAccountStateAnnouncementsForTests(): void {
  *
  * Body per the live contract `http.dgx-messages.connector-callbacks.account-state.v1`:
  * the connection state goes in `connector` (connected|qr|disconnected); `state`
- * is the SYNC state (al_dia|pendiente|error), which the connector has no notion
- * of and so omits (it is optional). `unknown` (INITIALIZING/CONNECTING/
+ * is the SYNC state (al_dia|pendiente|error), optional: sent only when the caller
+ * passes `sync` (DGX-2237: received messages not yet persisted). `unknown` (INITIALIZING/CONNECTING/
  * RECONNECTING) has no valid `connector` value — the dashboard derives it from
  * /health — so there is nothing to announce yet.
  */
 export async function notifyAccountState(
   channel: 'whatsapp' | 'telegram',
-  state: ConnectorConnectionState
+  state: ConnectorConnectionState,
+  sync?: ConnectorSyncState
 ): Promise<void> {
   const baseUrl = process.env.DASHBOARD_ACCOUNT_STATE_URL?.trim().replace(/\/$/, '');
   if (!baseUrl) return;
   if (state === 'unknown') return;
-  if (lastAccountState.get(channel) === state) return;
+  const key = sync ? `${state}|${sync}` : state;
+  if (lastAccountState.get(channel) === key) return;
   const account = `${channel}:${process.env.CONNECTOR_ACCOUNT?.trim() || 'personal'}`;
   try {
     const secret = requireConnectorSecret();
     const sent = await postDashboardEvent(baseUrl, secret, '/_connector/account-state', {
       account,
       connector: state,
+      ...(sync ? { state: sync } : {}),
     });
     // Fix the dedup only after a 2xx: a failed send (the four pods logged
     // `fetch failed` at cold start) must leave the account un-announced so the
     // next cycle retries the same state instead of waiting for a state change.
-    if (sent) lastAccountState.set(channel, state);
+    if (sent) lastAccountState.set(channel, key);
   } catch (error) {
     // Best effort: a down listener must never break the connector loop.
     console.warn(`[dashboard-notifier] account-state failed: ${(error as Error).message}`);
