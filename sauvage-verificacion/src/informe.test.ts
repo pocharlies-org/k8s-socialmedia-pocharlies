@@ -44,3 +44,83 @@ test('reunirInforme cuadra el total con los auditados de hoy y clasifica por ver
   assert.deepEqual(d.pendientes, ['3']);
   assert.deepEqual(d.ambiguedades, ['4']);
 });
+
+// C3 (INFRA-1561): el informe hace visible el hueco — un candidato `sin_cara`
+// dentro del grupo sin dm ni ban (los doce medidos el 24-11) sale en el
+// recuento y en la lista de candidatos sin accion.
+test('C3 (INFRA-1561): el informe lleva candidatos, avisados y expulsados y lista los candidatos sin accion', async () => {
+  const db: EstadoDb = {
+    query: async sql => {
+      if (sql.includes('savage_actions')) {
+        // reingresosHoy (con date_trunc): ninguno. accionesPorUsuario: el dm
+        // medido del 6468280801 (23-11 06:20:21 UTC), sin ban detras.
+        return sql.includes('date_trunc')
+          ? { rows: [] }
+          : {
+              rows: [
+                { user_id: '6468280801', action: 'dm', at: '2026-11-23T06:20:21Z', confirmed: false, motivo: null },
+              ],
+            };
+      }
+      // savage_verdicts (auditadosDesde y veredictosActuales comparten filas).
+      return {
+        rows: [
+          { user_id: '721652387', verdict: 'sin_cara' },
+          { user_id: '6468280801', verdict: 'sin_cara' },
+          { user_id: '999', verdict: 'cara' },
+        ],
+      };
+    },
+  };
+  // 721652387 y 6468280801 siguen dentro; 999 tambien (pero cumple).
+  const d = await reunirInforme(db, 'professional', new Map(), new Set(['721652387', '6468280801', '999']));
+  assert.equal(d.moderacion?.candidatos.length, 2, 'dos candidatos sin_cara dentro del grupo');
+  assert.deepEqual(d.moderacion?.avisados, ['6468280801']);
+  assert.deepEqual(d.moderacion?.expulsados, [], 'ningun expulsado: el hueco es el punto');
+  assert.deepEqual(d.moderacion?.sinAccion, ['721652387'], 'el candidato sin ninguna accion es visible');
+  const texto = construirInforme(d);
+  assert.match(texto, /moderacion \(candidatos=2 avisados=1 expulsados=0\)/);
+  assert.match(texto, /candidatos sin accion \(1\):\n {2}- 721652387/);
+  // INFRA-1756: seccion de candidatos con user_id y motivo (los dos pendientes).
+  assert.match(texto, /candidatos \(2\):\n {2}- 721652387 — sin_cara — pendiente de confirmacion de Dani/);
+});
+
+// INFRA-1756: el candidato rechazado deja de ser candidato (no sale); el
+// confirmado se marca como expulsion de la proxima pasada.
+test('INFRA-1756: el informe marca candidatos confirmados y oculta los rechazados', async () => {
+  const db: EstadoDb = {
+    query: async sql => {
+      if (sql.includes('savage_actions')) {
+        if (sql.includes('date_trunc')) return { rows: [] };
+        return {
+          rows: [
+            { user_id: '111', action: 'dm', at: '2026-12-11T06:30:00Z', confirmed: false, motivo: null },
+            { user_id: '111', action: 'candidato', at: '2026-12-11T06:30:01Z', confirmed: false, motivo: 'sin_cara' },
+            { user_id: '111', action: 'decision', at: '2026-12-11T12:00:00Z', confirmed: true, motivo: 'dani' },
+            { user_id: '222', action: 'dm', at: '2026-12-11T06:30:02Z', confirmed: false, motivo: null },
+            { user_id: '222', action: 'candidato', at: '2026-12-11T06:30:03Z', confirmed: false, motivo: 'sin_cara' },
+            { user_id: '222', action: 'decision', at: '2026-12-11T12:00:00Z', confirmed: false, motivo: 'dani' },
+          ],
+        };
+      }
+      return {
+        rows: [
+          { user_id: '111', verdict: 'sin_cara' },
+          { user_id: '222', verdict: 'sin_cara' },
+        ],
+      };
+    },
+  };
+  const d = await reunirInforme(db, 'professional', new Map(), new Set(['111', '222']));
+  assert.deepEqual(d.moderacion?.candidatos, ['111'], 'el rechazado (222) deja de ser candidato');
+  const texto = construirInforme(d);
+  assert.match(texto, /candidatos \(1\):\n {2}- 111 — sin_cara — confirmado \(expulsion proxima pasada\)/);
+  assert.ok(!texto.slice(texto.indexOf('candidatos (1):')).includes('222'), 'el rechazado no sale en la seccion');
+});
+
+test('C3 (INFRA-1561): sin lista de participantes el apartado de moderacion se omite (no se inventa)', async () => {
+  const db: EstadoDb = { query: async () => ({ rows: [] }) };
+  const d = await reunirInforme(db, 'professional', new Map());
+  assert.equal(d.moderacion, undefined);
+  assert.ok(!construirInforme(d).includes('moderacion'));
+});

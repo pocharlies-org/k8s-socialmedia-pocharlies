@@ -207,3 +207,49 @@ test('raw author channels migration does not widen a connector-owned existing ta
     await client.end();
   }
 });
+
+test('049 console realtime: messages_new, message_status and conversation_updated fire; a rerun keeps one trigger each', async () => {
+  const client = await database('realtime');
+  try {
+    await runMigrations(client, migrations);
+    // Production already had these triggers before the ledger knew 049: replaying it must converge.
+    await client.query(sql('049_console_realtime_notify_triggers.sql'));
+    assert.equal(
+      (
+        await client.query(
+          "SELECT count(*)::int AS n FROM pg_trigger WHERE tgname IN ('messages_notify_insert','messages_notify_status','conversations_notify_update')"
+        )
+      ).rows[0].n,
+      3
+    );
+    const seen: Array<{ channel: string; payload: any }> = [];
+    client.on('notification', n =>
+      seen.push({ channel: n.channel, payload: JSON.parse(n.payload!) })
+    );
+    for (const channel of ['messages_new', 'message_status', 'conversation_updated'])
+      await client.query(`LISTEN ${channel}`);
+    await client.query(
+      "INSERT INTO conversations(id,account,name) VALUES('audit:rt','personal','Realtime peer')"
+    );
+    const id = (
+      await client.query(
+        "INSERT INTO messages(conversation_id,wa_message_id,wa_timestamp,direction,sender_wa_id,message_type,platform,account) VALUES('audit:rt','audit-rt',now(),'INBOUND','audit:rt','TEXT','whatsapp','personal') RETURNING id"
+      )
+    ).rows[0].id;
+    await client.query("UPDATE messages SET status='delivered' WHERE id=$1", [id]);
+    await client.query("UPDATE conversations SET unread_count=7 WHERE id='audit:rt'");
+    await client.query('SELECT 1');
+    const on = (channel: string) => seen.filter(n => n.channel === channel).map(n => n.payload);
+    assert.deepEqual(
+      on('messages_new').map(p => [p.id, p.conversation_id, p.direction]),
+      [[id, 'audit:rt', 'INBOUND']]
+    );
+    assert.deepEqual(
+      on('message_status').map(p => [p.id, p.status]),
+      [[id, 'delivered']]
+    );
+    assert.ok(on('conversation_updated').some(p => p.id === 'audit:rt' && p.unread_count === 7));
+  } finally {
+    await client.end();
+  }
+});

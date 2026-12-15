@@ -1,4 +1,5 @@
 import { createHmac } from 'crypto';
+import { requireConnectorSecret } from '../crypto/connector-secret';
 
 function sign(body: string, secret: string): { ts: string; sig: string } {
   const ts = Math.floor(Date.now() / 1000).toString();
@@ -6,13 +7,16 @@ function sign(body: string, secret: string): { ts: string; sig: string } {
   return { ts, sig: `sha256=${sig}` };
 }
 
+/** POSTs a signed dashboard callback. Returns true only on a 2xx so callers
+ *  that must retry a failed send (account-state dedup) can tell success apart
+ *  from a swallowed error. */
 export async function postDashboardEvent(
   baseUrl: string | undefined,
   secret: string,
   path: string,
   payload: Record<string, unknown>
-): Promise<void> {
-  if (!baseUrl) return;
+): Promise<boolean> {
+  if (!baseUrl) return false;
   const body = JSON.stringify(payload);
   const { ts, sig } = sign(body, secret);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -35,11 +39,70 @@ export async function postDashboardEvent(
     if (!res.ok) {
       // eslint-disable-next-line no-console
       console.warn(`[dashboard-notifier] ${path} ${res.status}`);
+      return false;
     }
+    return true;
   } catch (e) {
     // eslint-disable-next-line no-console
     console.warn(`[dashboard-notifier] ${path} failed: ${(e as Error).message}`);
+    return false;
   } finally {
     if (timer) clearTimeout(timer);
+  }
+}
+
+/** Connection state a connector announces — the same classification
+ *  dgx-messages' `accounts/connections` derives from the connector's /health. */
+export type ConnectorConnectionState = 'connected' | 'qr' | 'disconnected' | 'unknown';
+
+// channel → last announced connection state (only once the send returned 2xx).
+// One process runs one connector, so this is per-process by construction; it
+// lets the announce fire once at startup and on each change without re-sending
+// an unchanged state, while a failed send leaves it unset so the next cycle retries.
+const lastAccountState = new Map<string, ConnectorConnectionState>();
+
+/** Clears the announce dedup (tests only). */
+export function resetAccountStateAnnouncementsForTests(): void {
+  lastAccountState.clear();
+}
+
+/**
+ * DGX-2192 P2: a connector announces its connection state — once at startup and
+ * on each change — to dgx-messages' private account-state callback
+ * (`/api/messages/_connector/account-state`, the 8001 listener), signed with the
+ * same HMAC as every other connector callback. Gated behind
+ * DASHBOARD_ACCOUNT_STATE_URL with no default and no fallback: unset → nothing
+ * is sent (activation is a separate step, P5). The `account` carries the
+ * DGX-2187 namespace `<channel>:<CONNECTOR_ACCOUNT>`.
+ *
+ * Body per the live contract `http.dgx-messages.connector-callbacks.account-state.v1`:
+ * the connection state goes in `connector` (connected|qr|disconnected); `state`
+ * is the SYNC state (al_dia|pendiente|error), which the connector has no notion
+ * of and so omits (it is optional). `unknown` (INITIALIZING/CONNECTING/
+ * RECONNECTING) has no valid `connector` value — the dashboard derives it from
+ * /health — so there is nothing to announce yet.
+ */
+export async function notifyAccountState(
+  channel: 'whatsapp' | 'telegram',
+  state: ConnectorConnectionState
+): Promise<void> {
+  const baseUrl = process.env.DASHBOARD_ACCOUNT_STATE_URL?.trim().replace(/\/$/, '');
+  if (!baseUrl) return;
+  if (state === 'unknown') return;
+  if (lastAccountState.get(channel) === state) return;
+  const account = `${channel}:${process.env.CONNECTOR_ACCOUNT?.trim() || 'personal'}`;
+  try {
+    const secret = requireConnectorSecret();
+    const sent = await postDashboardEvent(baseUrl, secret, '/_connector/account-state', {
+      account,
+      connector: state,
+    });
+    // Fix the dedup only after a 2xx: a failed send (the four pods logged
+    // `fetch failed` at cold start) must leave the account un-announced so the
+    // next cycle retries the same state instead of waiting for a state change.
+    if (sent) lastAccountState.set(channel, state);
+  } catch (error) {
+    // Best effort: a down listener must never break the connector loop.
+    console.warn(`[dashboard-notifier] account-state failed: ${(error as Error).message}`);
   }
 }

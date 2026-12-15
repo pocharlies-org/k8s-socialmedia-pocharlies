@@ -1,6 +1,12 @@
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import * as amqp from 'amqplib';
+import os from 'node:os';
+import path from 'node:path';
+import { resetAccountRegistryCache } from '../domain/account-registry';
 import { useTestAccounts } from '../domain/test-accounts';
-import { BrainDoc } from './brain-ingest-lib';
 import {
+  connectPublisher,
   EventPublisher,
   SynapseEvent,
   UPSERT_BATCH,
@@ -9,6 +15,26 @@ import {
   tenantForAccount,
   upsertEvents,
 } from './brain-windows-synapse';
+import { BrainDoc } from './brain-windows-lib';
+
+jest.mock('amqplib', () => ({ connect: jest.fn() }));
+
+/** A fake amqplib connection + confirm channel that records what is published. */
+function fakeBroker() {
+  const published: string[] = [];
+  const ch = Object.assign(new EventEmitter(), {
+    published,
+    publish: jest.fn((_ex: string, key: string): boolean => published.push(key) > 0),
+    waitForConfirms: jest.fn(async () => undefined),
+    close: jest.fn(async () => undefined),
+  });
+  const conn = Object.assign(new EventEmitter(), {
+    createConfirmChannel: jest.fn(async () => ch),
+    close: jest.fn(async () => undefined),
+  });
+  (amqp.connect as jest.Mock).mockResolvedValueOnce(conn);
+  return { conn, ch };
+}
 
 useTestAccounts({
   whatsapp: { personal: 'http://wa', professional: 'http://wa-pro', leila: 'http://wa-leila' },
@@ -47,6 +73,32 @@ describe('brain-windows-synapse', () => {
 
   it('rejects an account the registry does not know', () => {
     expect(() => tenantForAccount('nobody')).toThrow(/account registry/);
+  });
+
+  it('does not fall through to skirmshop when the brain instance has no tenant', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'brain-instance-'));
+    const file = path.join(dir, 'accounts.json');
+    fs.writeFileSync(
+      file,
+      JSON.stringify([
+        { channel: 'whatsapp', accountId: 'personal', connectorUrl: 'http://wa' },
+        {
+          channel: 'telegram',
+          accountId: 'sauvage',
+          connectorUrl: 'http://tg',
+          brainInstance: 'sauvage',
+        },
+      ])
+    );
+    const previous = process.env.SOCIAL_ACCOUNTS_FILE;
+    process.env.SOCIAL_ACCOUNTS_FILE = file;
+    resetAccountRegistryCache();
+    try {
+      expect(() => tenantForAccount('sauvage')).toThrow(/has no tenant/);
+    } finally {
+      process.env.SOCIAL_ACCOUNTS_FILE = previous;
+      resetAccountRegistryCache();
+    }
   });
 
   it('builds one upsert event per batch with adapter, hash and the documents', () => {
@@ -119,5 +171,41 @@ describe('brain-windows-synapse', () => {
       close: async () => undefined,
     });
     await expect(sink.push('personal', [doc('win:t:1')])).rejects.toThrow('broker down');
+  });
+
+  describe('publisher channel lost (SKIRM-870)', () => {
+    let exit: jest.SpyInstance;
+    beforeEach(() => {
+      exit = jest.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+    });
+    afterEach(() => exit.mockRestore());
+
+    it.each(['channel', 'connection'] as const)(
+      'exits non-zero when the broker closes the %s, and the restarted publisher publishes the next window',
+      async which => {
+        const first = fakeBroker();
+        await connectPublisher('amqp://synapse');
+        const target = which === 'channel' ? first.ch : first.conn;
+        target.emit('error', new Error('CHANNEL_ERROR - second close'));
+        target.emit('close');
+        // Exit (not a silent zombie): Kubernetes restarts the pod into the
+        // cursor pass, which re-pushes what the dead channel never confirmed.
+        expect(exit).toHaveBeenCalledWith(1);
+
+        const restarted = fakeBroker();
+        await synapseSink(await connectPublisher('amqp://synapse')).push('professional', [
+          doc('win:w:next', 'whatsapp'),
+        ]);
+        expect(restarted.ch.published).toEqual(['brain_window.skirmshop.upserted']);
+      }
+    );
+
+    it('does not exit when the worker closes the publisher on shutdown', async () => {
+      const { ch, conn } = fakeBroker();
+      ch.close.mockImplementation(async () => void ch.emit('close'));
+      conn.close.mockImplementation(async () => void conn.emit('close'));
+      await (await connectPublisher('amqp://synapse')).close();
+      expect(exit).not.toHaveBeenCalled();
+    });
   });
 });

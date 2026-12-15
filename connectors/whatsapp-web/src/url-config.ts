@@ -29,7 +29,20 @@ export function dashboardUrl(env = process.env): string | undefined {
   return value ? validateUrl(value, 'DASHBOARD_URL') : undefined;
 }
 
-export function whatsappSocketOptions(env = process.env): { waWebSocketUrl?: string } {
+/*
+ * Baileys caps an unanswered IQ at this socket option (Socket/socket.js
+ * waitForMessage); without it the wait runs to Baileys' own 60 s and callers
+ * read the swallowed timeout as an empty answer. 10 s: above the slowest query
+ * that does answer (~4 s profile picture over the same socket) and below the
+ * 20 s the messages console waits, so the caller gets a named timeout from the
+ * connector instead of giving up with an invented 502.
+ */
+export const BAILEYS_DEFAULT_QUERY_TIMEOUT_MS = 10_000;
+
+export function whatsappSocketOptions(env = process.env): {
+  waWebSocketUrl?: string;
+  defaultQueryTimeoutMs: number;
+} {
   if (env.WHATSAPP_ORIGIN?.trim()) {
     const origin = validateUrl(env.WHATSAPP_ORIGIN.trim(), 'WHATSAPP_ORIGIN');
     if (origin !== 'https://web.whatsapp.com') {
@@ -38,12 +51,15 @@ export function whatsappSocketOptions(env = process.env): { waWebSocketUrl?: str
       );
     }
   }
-  return env.WHATSAPP_WEBSOCKET_URL?.trim()
-    ? {
-        waWebSocketUrl: validateUrl(env.WHATSAPP_WEBSOCKET_URL.trim(), 'WHATSAPP_WEBSOCKET_URL', [
-          'ws:',
-          'wss:',
-        ]),
-      }
-    : {};
+  return {
+    ...(env.WHATSAPP_WEBSOCKET_URL?.trim()
+      ? {
+          waWebSocketUrl: validateUrl(env.WHATSAPP_WEBSOCKET_URL.trim(), 'WHATSAPP_WEBSOCKET_URL', [
+            'ws:',
+            'wss:',
+          ]),
+        }
+      : {}),
+    defaultQueryTimeoutMs: BAILEYS_DEFAULT_QUERY_TIMEOUT_MS,
+  };
 }

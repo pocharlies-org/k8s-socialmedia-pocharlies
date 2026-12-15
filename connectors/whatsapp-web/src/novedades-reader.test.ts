@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Readable, PassThrough } from 'node:stream';
-import { createCipheriv } from 'node:crypto';
+import { createCipheriv, createHmac } from 'node:crypto';
 import express from 'express';
 import pg from 'pg';
 import { jidNormalizedUser, getMediaKeys, proto } from '@whiskeysockets/baileys';
@@ -1063,7 +1063,7 @@ test('avatar redirects validate the next host before fetching and cap actual byt
   }
 });
 
-test('connector decrypts rc13 media fixtures and rejects actual bytes beyond a false declared length', async () => {
+test('connector decrypts media fixtures and rejects actual bytes beyond a false declared length', async () => {
   const client = Object.create(BaileysClient.prototype) as BaileysClient;
   const warnings: string[] = [];
   let writes = 0;
@@ -1078,7 +1078,7 @@ test('connector decrypts rc13 media fixtures and rejects actual bytes beyond a f
     },
   });
   const mediaKey = Buffer.alloc(32, 7);
-  const { cipherKey, iv } = await getMediaKeys(mediaKey, 'image');
+  const { cipherKey, iv, macKey } = await getMediaKeys(mediaKey, 'image');
   const original = globalThis.fetch;
   const message = {
     key: { id: 'private-id', remoteJid: CHANNEL_A },
@@ -1095,7 +1095,10 @@ test('connector decrypts rc13 media fixtures and rejects actual bytes beyond a f
     for (const size of [13, NOVEDADES_MEDIA_MAX_BYTES + 1]) {
       const plain = Buffer.alloc(size, 4);
       const cipher = createCipheriv('aes-256-cbc', cipherKey, iv);
-      const encrypted = Buffer.concat([cipher.update(plain), cipher.final()]);
+      const ciphertext = Buffer.concat([cipher.update(plain), cipher.final()]);
+      // WhatsApp media ends with HMAC-SHA256(macKey, iv || ciphertext)[0..10]; Baileys 7.1 checks it.
+      const mac = createHmac('sha256', macKey).update(iv).update(ciphertext).digest().subarray(0, 10);
+      const encrypted = Buffer.concat([ciphertext, mac]);
       globalThis.fetch = async () => new Response(encrypted);
       if (size === 13) {
         const result = await client.downloadNovedadesMedia(message);

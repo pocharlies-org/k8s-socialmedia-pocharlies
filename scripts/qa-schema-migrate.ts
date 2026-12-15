@@ -6,10 +6,11 @@
  * prueba), dejando el runner y el repo intactos.
  *
  * SKIRM-261: con QA_SANDBOX_PROFILE=1 mide cada migración (duración y los locks
- * que deja tomados en la transacción única del runner). Como todo va en una sola
- * transacción, un lock que choca con el INSERT (RowExclusiveLock) se mantiene
- * hasta el COMMIT: el informe dice desde qué migración y cuánto tiempo quedaría
- * bloqueada la escritura en cada tabla.
+ * que deja tomados en la transacción del runner). Como todo va en una sola
+ * transacción (solo la corta un fichero `-- migrate:no-transaction`), un lock que
+ * choca con el INSERT (RowExclusiveLock) se mantiene hasta el COMMIT: el informe
+ * dice desde qué migración y cuánto tiempo quedaría bloqueada la escritura en
+ * cada tabla.
  */
 import { readFileSync, readdirSync } from 'fs';
 import { join } from 'path';

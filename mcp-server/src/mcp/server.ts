@@ -624,10 +624,13 @@ export class MCPServer {
       );
     }
     const mutates = definition.effect !== 'read' && definition.effect !== 'compute';
+    // manageNotifications escribe solo la tabla local de políticas (DGX-1999): nunca
+    // llega al proveedor, así que el gate de canal/cuenta (anti-misrouteo de envíos) no aplica.
     if (
       mutates &&
       definition.handler !== 'sendCurrentChat' &&
-      definition.handler !== 'deliverCurrentChat'
+      definition.handler !== 'deliverCurrentChat' &&
+      definition.handler !== 'manageNotifications'
     ) {
       if (typeof args.channel !== 'string' || !args.channel.trim()) {
         throw this.canonicalError('invalid_request', 'channel is required for every write');
@@ -855,6 +858,8 @@ export class MCPServer {
         return this.canonicalEditMessage(args);
       case 'markRead':
         return this.canonicalMarkRead(args);
+      case 'manageNotifications':
+        return this.handleManageNotifications(args);
       case 'createDraft':
         this.requireChannel(args, 'whatsapp');
         return this.handleDraftReply({
@@ -1649,7 +1654,7 @@ export class MCPServer {
     const channelName = this.channel(args);
     const accountIdValue = this.account(args);
     const conversationTarget = this.target(args);
-    const source = this.readSource(args, channelName === 'instagram' ? 'provider' : 'index');
+    const source = this.readSource(args, 'index');
     if (channelName === 'whatsapp') {
       if (source === 'provider') {
         return this.jsonResponse(
@@ -1693,10 +1698,23 @@ export class MCPServer {
       });
     }
     if (source === 'index') {
-      throw this.canonicalError(
-        'unsupported_capability',
-        'Instagram messages are not available from the local index'
-      );
+      // DGX-2020: IG DMs live in the same `messages` table (webhook ingestion +
+      // backfill). Reading the index avoids the Graph #100 of the provider path
+      // (direct conversation-node reads are not authorized under an
+      // Instagram-Login token). Accepts both the DB id and the raw `sender-recipient`.
+      const instagramAccount = normalizeAccount(accountIdValue, 'instagram');
+      const chatId = conversationTarget.startsWith('ig_')
+        ? conversationTarget
+        : `ig_${instagramAccount}_thread_${conversationTarget}`;
+      return this.handleWhatsAppGetMessages({
+        chatId,
+        rawChatId: true,
+        platform: 'instagram',
+        account: requireAccount('instagram', instagramAccount).namespace,
+        limit: args.limit,
+        before: args.before === undefined ? undefined : String(args.before),
+        after: args.after === undefined ? undefined : String(args.after),
+      });
     }
     return this.handleInstagramGetConversationMessages({
       account: accountIdValue,
@@ -2256,6 +2274,8 @@ export class MCPServer {
                 'audio/ogg'
                   ? { voiceNote: true }
                   : {}),
+                fileName: pickString(attachmentValue, ['name']) || undefined,
+                mimeType: pickString(attachmentValue, ['mimeType']) || undefined,
                 account: accountIdValue,
                 replyTo: args.replyTo ?? undefined,
                 threadId: args.threadId ?? undefined,
@@ -3605,7 +3625,8 @@ export class MCPServer {
   private async openModerationAudit(entry: {
     account: string;
     chatId: string;
-    userId: string;
+    /** The moderated member; null for chat lifecycle (INFRA-278, migration 046). */
+    userId?: string;
     action: string;
     restriction?: string;
     until?: string;
@@ -3622,7 +3643,7 @@ export class MCPServer {
           actor.sub || actor.name || null,
           socialAccountId('telegram', entry.account),
           entry.chatId,
-          entry.userId,
+          entry.userId ?? null,
           entry.action,
           entry.restriction ?? null,
           entry.until ?? null,
@@ -3686,6 +3707,50 @@ export class MCPServer {
           ...common,
           isForum: args.enabled,
         });
+      case 'deleteChat':
+      case 'leaveChat': {
+        // INFRA-278: same guards and audit as social_moderate_members —
+        // confirm + idempotencyKey refused before the connector, one
+        // moderation_audit row per attempt (failures included), and
+        // audit_unavailable denies the mutation when the row cannot be written.
+        const chatId = this.moderationNumericId('target', args.target);
+        if (args.confirm !== true) {
+          throw this.canonicalError(
+            'confirmation_required',
+            `${action} requiere confirm: true; ninguna llamada salió a Telegram`
+          );
+        }
+        if (typeof args.idempotencyKey !== 'string' || args.idempotencyKey.length === 0) {
+          throw this.canonicalError(
+            'confirmation_required',
+            `${action} requiere idempotencyKey; ninguna llamada salió a Telegram`
+          );
+        }
+        const auditId = await this.openModerationAudit({
+          account: common.account,
+          chatId,
+          action,
+        });
+        const lifecyclePath =
+          action === 'deleteChat'
+            ? `/api/v1/chats/${encodeURIComponent(chatId)}/delete`
+            : `/api/v1/chats/${encodeURIComponent(chatId)}/leave`;
+        let data: any;
+        try {
+          data = await this.classifiedConnectorCall(
+            this.tgUrl(common.account),
+            'POST',
+            lifecyclePath,
+            undefined,
+            { idempotencyKey: args.idempotencyKey }
+          );
+        } catch (error) {
+          await this.closeModerationAudit(auditId, error);
+          throw error;
+        }
+        await this.closeModerationAudit(auditId, null);
+        return this.jsonResponse(data);
+      }
       default:
         throw this.canonicalError('invalid_request', `Unsupported chat action '${action}'`);
     }
@@ -3820,8 +3885,8 @@ export class MCPServer {
             similarity: r.similarity,
             rank: r.rank,
           })),
-          // Which branch answered: `semantic` = the brain (INFRA-486),
-          // `text` = Postgres full-text, with why the brain did not.
+          // Which branch answered: `semantic` = Hindsight (INFRA-486/SC-4304),
+          // `text` = Postgres full-text, with why the semantic backend did not.
           mode,
           ...(fallbackReason ? { fallbackReason } : {}),
         },
@@ -3983,21 +4048,29 @@ export class MCPServer {
     includeMetadata?: boolean;
     includeAttachments?: boolean;
     account?: string;
+    /** DGX-2020: IG ids are already account-scoped (`ig_<acct>_thread_…`) — no accountKey prefix. */
+    rawChatId?: boolean;
+    /** DGX-2020: the index holds IG rows too; defaults to 'whatsapp'. */
+    platform?: string;
   }) {
     const limit = Math.max(1, Math.min(args.limit || 100, 500));
     const order = args.order === 'asc' ? 'ASC' : 'DESC';
-    const chatId = accountKey(normalizeAccount(args.account), args.chatId);
+    const platform = args.platform === 'instagram' ? 'instagram' : 'whatsapp';
+    const chatId = args.rawChatId
+      ? args.chatId
+      : accountKey(normalizeAccount(args.account), args.chatId);
     const before = await this.resolveWhatsAppCursor(chatId, args.before);
     const after = await this.resolveWhatsAppCursor(chatId, args.after);
 
     const where = [
       args.conversationIds ? `conversation_id = ANY($1::text[])` : `conversation_id = $1`,
-      `platform = 'whatsapp'`,
+      `platform = $3`,
       `account = $2`,
     ];
     const params: any[] = [
       args.conversationIds || chatId,
       normalizeAccount(args.account, 'whatsapp'),
+      platform,
     ];
 
     if (before) {
@@ -5268,6 +5341,8 @@ export class MCPServer {
     filePath: string;
     caption?: string;
     voiceNote?: boolean;
+    fileName?: string;
+    mimeType?: string;
     replyTo?: number | string;
     threadId?: number | string;
     account?: string;
@@ -5281,6 +5356,8 @@ export class MCPServer {
         filePath: args.filePath,
         caption: args.caption,
         voiceNote: args.voiceNote || false,
+        fileName: args.fileName,
+        mimeType: args.mimeType,
         replyTo: args.replyTo,
         threadId: args.threadId,
       }
@@ -6255,6 +6332,53 @@ export class MCPServer {
       `/api/v1/messages/read/${encodeURIComponent(bareWhatsAppJid(args.chatId))}`
     );
     return this.jsonResponse(data);
+  }
+
+  /** DGX-1999: política de notificaciones iOS por chat (tabla `notification_policies`). */
+  private async handleManageNotifications(args: Record<string, any>) {
+    const action = args.action;
+    if (action === 'list') {
+      const { rows } = await this.dbClient.query(
+        'SELECT chat_id, mode, coalesce_s FROM notification_policies ORDER BY chat_id'
+      );
+      return this.jsonResponse({ policies: rows });
+    }
+    if (action !== 'set' && action !== 'get') {
+      throw new McpError(
+        ErrorCode.InvalidParams,
+        'social_manage_notifications: action debe ser set|get|list.'
+      );
+    }
+    if (!args.target) {
+      throw new McpError(
+        ErrorCode.InvalidParams,
+        'social_manage_notifications requiere target (conversationId).'
+      );
+    }
+    if (action === 'get') {
+      const { rows } = await this.dbClient.query(
+        'SELECT chat_id, mode, coalesce_s FROM notification_policies WHERE chat_id = $1',
+        [args.target]
+      );
+      return this.jsonResponse({ policy: rows[0] ?? null });
+    }
+    const mode = args.mode;
+    if (!['instant', 'silent', 'digest'].includes(mode)) {
+      throw new McpError(ErrorCode.InvalidParams, 'mode debe ser instant|silent|digest.');
+    }
+    const coalesceS = Number(args.coalesceS ?? 0);
+    if (!Number.isInteger(coalesceS) || coalesceS < 0 || coalesceS > 3600) {
+      throw new McpError(ErrorCode.InvalidParams, 'coalesceS debe ser un entero de 0 a 3600.');
+    }
+    const { rows } = await this.dbClient.query(
+      `INSERT INTO notification_policies (chat_id, mode, coalesce_s)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (chat_id) DO UPDATE
+         SET mode = EXCLUDED.mode, coalesce_s = EXCLUDED.coalesce_s, updated_at = NOW()
+       RETURNING chat_id, mode, coalesce_s`,
+      [String(args.target), mode, coalesceS]
+    );
+    return this.jsonResponse({ policy: rows[0] });
   }
 
   private async handleMessagingStatus() {

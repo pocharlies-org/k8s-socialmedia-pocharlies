@@ -121,3 +121,72 @@ test('getMessages still propagates a peer Telegram truly rejects (PEER_ID_INVALI
 
   await assert.rejects(() => wrapper.getMessages('5820052734', 10), /PEER_ID_INVALID/);
 });
+
+/**
+ * DGX-2081: sendPoll had no input-cache warm-up (getMessages does, SC-1500). A
+ * group not already in mtcute's cache made resolvePeer throw and the send died
+ * (502). sendPoll must reindex the cache (getPeer) and retry, like getMessages.
+ */
+function sendPollWrapper(client: Record<string, unknown>): TelegramClientWrapper {
+  return Object.assign(Object.create(TelegramClientWrapper.prototype), {
+    client,
+    connected: true,
+    logger: { warn: () => {}, error: () => {} },
+  }) as TelegramClientWrapper;
+}
+
+test('sendPoll reindexes the input cache (getPeer) and retries when resolvePeer throws PEER_ID_INVALID', async () => {
+  let resolveAttempts = 0;
+  const getPeerCalls: unknown[] = [];
+  const calls: unknown[] = [];
+  const client: Record<string, unknown> = {
+    resolvePeer: async () => {
+      resolveAttempts += 1;
+      if (resolveAttempts === 1) throw new Error('Telegram API error 400: PEER_ID_INVALID');
+      return { type: 'channel', id: 2024610122 };
+    },
+    getPeer: async (peer: unknown) => {
+      getPeerCalls.push(peer);
+      return { type: 'channel', id: 2024610122 };
+    },
+    call: async (req: unknown) => {
+      calls.push(req);
+      return { messages: [{ id: 555 }] };
+    },
+  };
+  const id = await sendPollWrapper(client).sendPoll('-1002024610122', 'Pregunta', ['Si', 'No'], false);
+  assert.equal(id, '555');
+  assert.equal(getPeerCalls.length, 1, 'the input cache must be reindexed once');
+  assert.equal((calls[0] as { _: string })._, 'messages.sendMedia');
+});
+
+test('sendPoll reindexes the cache when resolvePeer reports the peer missing from the local cache', async () => {
+  let resolveAttempts = 0;
+  const client: Record<string, unknown> = {
+    resolvePeer: async () => {
+      resolveAttempts += 1;
+      if (resolveAttempts === 1) throw new Error('Peer 2024610122 is not found in local cache');
+      return { type: 'channel', id: 2024610122 };
+    },
+    getPeer: async () => ({ type: 'channel', id: 2024610122 }),
+    call: async () => ({ messages: [{ id: 777 }] }),
+  };
+  const id = await sendPollWrapper(client).sendPoll('-1002024610122', 'Pregunta', ['Si', 'No'], false);
+  assert.equal(id, '777');
+});
+
+test('sendPoll still propagates an error that is not a cold-cache peer (e.g. flood wait)', async () => {
+  const client: Record<string, unknown> = {
+    resolvePeer: async () => {
+      throw new Error('Telegram API error 420: FLOOD_WAIT_30');
+    },
+    getPeer: async () => {
+      throw new Error('getPeer must not run for a non-peer error');
+    },
+    call: async () => ({ messages: [{ id: 1 }] }),
+  };
+  await assert.rejects(
+    () => sendPollWrapper(client).sendPoll('-1001', 'q', ['a', 'b'], false),
+    /FLOOD_WAIT_30/
+  );
+});

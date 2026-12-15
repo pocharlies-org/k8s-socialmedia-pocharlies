@@ -1362,3 +1362,41 @@ test('HTTP: client errors keep their status, failureClass and details', async ()
     });
   }
 });
+
+// ---------------------------------------------------------------------------
+// DGX-2119: the announcement group of a community, registered on connect
+// ---------------------------------------------------------------------------
+
+test('DGX-2119: the announcement group of a community is registered before its first message', async () => {
+  useAccount('personal');
+  const state = provider();
+  const { calls, restore } = stubPool();
+  const { client } = makeClient(state);
+  try {
+    await (
+      client as unknown as { registerCommunityAnnouncementConversations(): Promise<void> }
+    ).registerCommunityAnnouncementConversations();
+    const inserts = calls.filter(call => /INSERT INTO conversations/i.test(call.sql));
+    assert.equal(
+      inserts.length,
+      1,
+      'only the announcement group: not the community parent nor its ordinary groups'
+    );
+    assert.deepEqual(inserts[0].params, [
+      ANNOUNCE,
+      'Avisos',
+      2,
+      new Date(1_790_000_000_000),
+      'personal',
+      'whatsapp:personal',
+      ANNOUNCE,
+    ]);
+    assert.match(
+      inserts[0].sql,
+      /ON CONFLICT \(id\) DO UPDATE/,
+      'an existing conversation keeps its messages; only name and size are refreshed'
+    );
+  } finally {
+    restore();
+  }
+});

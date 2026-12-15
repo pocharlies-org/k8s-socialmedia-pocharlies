@@ -252,6 +252,20 @@ export class DatabaseRepository {
     const scope = options.channel ? 'c.account_id = $3' : 'c.account = $3';
     const scopeValue = options.channel ? socialAccountId(options.channel, account) : account;
     const platform = options.channel || 'whatsapp';
+    // DGX-2172: with a channel the row's own account_id (filled by the
+    // migration-008 trigger from the id shape) is the provider account, so a
+    // registered conversation with no messages yet — a community's announcement
+    // channel, DGX-2119 — must list like any other. The messages EXISTS stays
+    // only on the legacy `account` scope, where WhatsApp and Instagram share
+    // the namespace and it is what keeps foreign-platform rows out.
+    const hasScopedMessages = options.channel
+      ? ''
+      : `AND EXISTS (
+           SELECT 1 FROM messages scope
+           WHERE scope.conversation_id = c.id
+             AND scope.platform = $4
+             AND ($5::TEXT IS NULL OR scope.account = $5)
+         )`;
 
     const result = await this.client.query(
       `SELECT c.*,
@@ -269,12 +283,7 @@ export class DatabaseRepository {
                          AND (p.name ILIKE $2 OR p.push_name ILIKE $2 OR p.id ILIKE $2)))
          AND ${scope}
          AND c.merged_into IS NULL
-         AND EXISTS (
-           SELECT 1 FROM messages scope
-           WHERE scope.conversation_id = c.id
-             AND scope.platform = $4
-             AND ($5::TEXT IS NULL OR scope.account = $5)
-         )
+         ${hasScopedMessages}
        ORDER BY c.last_message_at DESC NULLS LAST
        LIMIT $6`,
       [type || null, searchPattern, scopeValue, platform, namespace, limit]

@@ -75,22 +75,22 @@ async function boot(env: NodeJS.ProcessEnv): Promise<Booted> {
   const log: WebhookLog = { warn: (obj, msg) => logs.push({ obj, msg }) };
   const accounts = loadAccounts({ env, storeEnabled: false, onFatal: () => {}, info: () => {} });
 
-  // registerInstagramIds calls graph.instagram.com once per account at boot; a
-  // 500 keeps the id taken from the env and nothing leaves the machine.
+  // registerInstagramIds calls graph.instagram.com once per account at boot and the
+  // DGX-2020 peer-username lookup calls it per DM; a 500 on that host keeps ids from
+  // the env, makes the lookup fail fast, and nothing leaves the machine (the stub
+  // stays for the app's life; requests to the local test server pass through).
   const realFetch = globalThis.fetch;
-  globalThis.fetch = (async () => new Response('{}', { status: 500 })) as typeof fetch;
-  let app: Awaited<ReturnType<typeof createInstagramApp>>;
-  try {
-    app = await createInstagramApp({
-      env,
-      accounts,
-      credentialStore: null,
-      publisher: { publish: (account, event) => published.push({ account, event }) },
-      log,
-    });
-  } finally {
-    globalThis.fetch = realFetch;
-  }
+  globalThis.fetch = (async (url: string | URL, init?: RequestInit) =>
+    String(url).includes('graph.instagram.com') || String(url).includes('graph.facebook.com')
+      ? new Response('{}', { status: 500 })
+      : realFetch(url, init)) as typeof fetch;
+  const app = await createInstagramApp({
+    env,
+    accounts,
+    credentialStore: null,
+    publisher: { publish: (account, event) => published.push({ account, event }) },
+    log,
+  });
   const server: Server = await new Promise(resolve => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });

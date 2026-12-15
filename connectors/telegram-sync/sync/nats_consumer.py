@@ -12,11 +12,15 @@ POST /messages/edit, and the ones Telegram dispatches) and are recorded on the
 row like the WhatsApp connector does: content = new text, is_edited = true, the
 replaced text appended to metadata.edit_history, metadata.edited_at.
 
-Caveats (inherent to the connector's NATS contract):
-  - core NATS, at-most-once: messages lost while this consumer is down are
-    recovered by history.run's periodic backfill, not replayed here; an edit
-    lost that way is not (the backfill never rewrites an existing row).
-  - no delete/reaction events are published, so those are not captured.
+Delivery (DGX-2202): both subjects are captured by the JetStream stream
+`telegram` (declared here, idempotent; a stream also stores the connector's
+plain core publishes, so the publisher and its other core subscribers are
+untouched) and read through one durable consumer per account and subject. What
+the connector publishes while this process is down is delivered when it comes
+back; history.run's 30-min backfill stays as the safety net. Without JetStream
+the old core subscription (at-most-once) is used and logged.
+
+Caveat: no delete/reaction events are published, so those are not captured.
 """
 from __future__ import annotations
 
@@ -28,6 +32,7 @@ import ssl
 
 import asyncpg
 import nats
+from nats.js.api import ConsumerConfig, DiscardPolicy, RetentionPolicy, StorageType
 
 from sync import db, mapping, media_download, avatar_sync
 from sync.connector_client import ConnectorClient
@@ -37,6 +42,13 @@ logger = logging.getLogger(__name__)
 SUBJECT = "telegram.MessageReceived"
 # CONTRACT: nats.telegram-connector.message-edited.v1
 EDIT_SUBJECT = "telegram.MessageEdited"
+# CONTRACT: nats.telegram-sync.jetstream-stream.v1
+STREAM = "telegram"
+# 72 h / 256 MiB: a sync down for a weekend still catches up; older is the backfill's.
+STREAM_MAX_AGE_S = 72 * 3600
+STREAM_MAX_BYTES = 256 * 1024 * 1024
+# A payload that keeps raising is dropped after this many tries instead of looping.
+MAX_DELIVER = 5
 
 
 def _tls_context(nats_url: str) -> ssl.SSLContext | None:
@@ -160,8 +172,32 @@ async def run(pool: asyncpg.Pool, connector: ConnectorClient, account: str) -> N
             return
         await _handle_edit(event, pool, account)
 
-    await nc.subscribe(SUBJECT, cb=_cb)
-    await nc.subscribe(EDIT_SUBJECT, cb=_edit_cb)
+    try:
+        js = nc.jetstream()
+        try:
+            await js.add_stream(
+                name=STREAM, subjects=[SUBJECT, EDIT_SUBJECT],
+                storage=StorageType.FILE, retention=RetentionPolicy.LIMITS,
+                discard=DiscardPolicy.OLD, max_age=STREAM_MAX_AGE_S,
+                max_bytes=STREAM_MAX_BYTES,
+            )
+        except Exception as e:
+            # Exists with another config (the other account's sync wins the race,
+            # or an operator tuned it): use it as it is if it is there.
+            await js.stream_info(STREAM)
+            logger.info("JetStream stream %s already present (%s)", STREAM, e)
+        # Auto-ack after the callback returns; a raise is redelivered (max MAX_DELIVER).
+        # One config per call: nats-py fills filter/deliver subject into the object.
+        await js.subscribe(SUBJECT, durable=f"telegram-sync-{account}", stream=STREAM,
+                           cb=_cb, config=ConsumerConfig(max_deliver=MAX_DELIVER))
+        await js.subscribe(EDIT_SUBJECT, durable=f"telegram-sync-{account}-edit",
+                           stream=STREAM, cb=_edit_cb,
+                           config=ConsumerConfig(max_deliver=MAX_DELIVER))
+        logger.info("JetStream durable consumers attached for account=%s", account)
+    except Exception as e:
+        logger.warning("JetStream unavailable (%s): core subscribe, at-most-once", e)
+        await nc.subscribe(SUBJECT, cb=_cb)
+        await nc.subscribe(EDIT_SUBJECT, cb=_edit_cb)
 
     # Keep the task alive forever; nats-py handles reconnects under the hood.
     try:

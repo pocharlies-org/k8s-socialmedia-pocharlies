@@ -53,6 +53,7 @@ jobs:
       TELEGRAM_SYNC_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/postgres
       TELEGRAM_MEDIA_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/postgres
       PYTHONPYCACHEPREFIX: /tmp/telegram-sync-pycache
+      NATS_TEST_URL: nats://127.0.0.1:14222
     defaults:
       run:
         working-directory: connectors/telegram-sync
@@ -61,6 +62,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      # DGX-2202 C2: a JetStream NATS for tests/test_durable_consumer.py. A service
+      # container cannot take `-js`, so the pinned, checksummed binary runs here.
+      - name: JetStream NATS
+        working-directory: /tmp
+        run: |
+          curl -sSL -o nats.tgz https://github.com/nats-io/nats-server/releases/download/v2.10.29/nats-server-v2.10.29-linux-amd64.tar.gz
+          echo "e314da74a83a1d3876db8814c27eb990fe729640fd6452025b441bcede8390da  nats.tgz" | sha256sum -c -
+          tar xzf nats.tgz
+          nohup nats-server-v2.10.29-linux-amd64/nats-server -js -p 14222 -sd /tmp/nats-js >/tmp/nats.log 2>&1 &
       # faster-whisper (the transcriber, imported lazily) is left out: no test
       # loads it and it drags in the CTranslate2 wheels.
       - run: pip install pytest==8.3.3 $(grep -v '^faster-whisper' requirements.txt)

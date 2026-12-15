@@ -1,6 +1,7 @@
 /**
  * Instagram Event Publisher — Multi-account.
  * NATS subjects include account name: instagram.{account}.{type}.received
+ * (webhook events) or instagram.{account}.{type}.sent (our own sends, DGX-1978).
  *
  * INFRA-290 (P3 of INFRA-112): events arriving while NATS is unreachable are no
  * longer discarded. They go into a bounded in-memory retainer (entry cap + age
@@ -271,7 +272,8 @@ export class InstagramEventPublisher {
    * prefix; production always lands on the subjects consumers already read.
    */
   protected subjectFor(account: string, event: WebhookEvent): string {
-    return `instagram.${account}.${event.type}.received`;
+    const dir = event.direction === 'OUTBOUND' ? 'sent' : 'received';
+    return `instagram.${account}.${event.type}.${dir}`;
   }
 
   publish(account: string, event: WebhookEvent): void {
@@ -283,11 +285,18 @@ export class InstagramEventPublisher {
       eventType: event.type,
       senderId: event.senderId,
       senderUsername: event.senderUsername,
+      // DGX-2028: the whitelist dropped it — the consumer never saw the peer name
+      // of a phone-reply echo and filed the thread under the numeric IGSID.
+      peerUsername: event.peerUsername,
+      // DGX-2032: profile picture of whoever names the thread (inbox avatar).
+      senderAvatarUrl: event.senderAvatarUrl,
+      peerAvatarUrl: event.peerAvatarUrl,
       conversationId: event.conversationId,
       messageId: event.messageId,
       text: event.text,
       mediaId: event.mediaId,
       timestamp: event.timestamp,
+      direction: event.direction ?? 'INBOUND',
     });
     const key = `ig:${account}:${event.type}:${event.messageId ?? stableHash({ s: event.senderId, c: event.conversationId, t: event.timestamp, x: event.text })}`;
 

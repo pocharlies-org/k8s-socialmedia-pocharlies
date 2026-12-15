@@ -1,0 +1,35 @@
+diff --git a/tl/binary/reader.js b/tl/binary/reader.js
+index 5a4ae3fcd31143a5d23e557dcdf445eb4c4f654d..bbf7c89199a8c9a0f251d7971496f548abe303b3 100644
+--- a/tl/binary/reader.js
++++ b/tl/binary/reader.js
+@@ -3273,6 +3273,13 @@ var m = {
+     var flags = r.uint();
+     return { _: "pollResults", min: !!(flags & 1), hasUnreadVotes: !!(flags & 64), canViewStats: !!(flags & 128), results: flags & 2 ? r.vector(r.object) : void 0, totalVoters: flags & 4 ? r.int() : void 0, recentVoters: flags & 8 ? r.vector(r.object) : void 0, solution: flags & 16 ? r.string() : void 0, solutionEntities: flags & 16 ? r.vector(r.object) : void 0, solutionMedia: flags & 32 ? r.object() : void 0 };
+   },
++  2960997428: function(r) {
++    var flags = r.uint();
++    return { _: "messages.MessageVotes", gid: flags & 1 ? r.long() : void 0, results: r.vector(r.object), solution: flags & 2 ? r.string() : void 0, solutionDate: flags & 4 ? r.int() : void 0, scores: flags & 8 ? r.vector(r.object) : void 0, closed: flags & 16 ? r.boolean() : void 0 };
++  },
++  3044472974: function(r) {
++    return { _: "pollAnswerScores", option: r.bytes(), votes: r.int() };
++  },
+   4030849616: function(r) {
+     return { _: "chatOnlines", onlines: r.int() };
+   },
+diff --git a/tl/binary/writer.js b/tl/binary/writer.js
+index d24606688816d3792ec93516327ef40447d0c94a..4eb04f1e26b46de858fb793bb3e034f95df1459e 100644
+--- a/tl/binary/writer.js
++++ b/tl/binary/writer.js
+@@ -14677,6 +14677,12 @@ var m = {
+     w.int(h(v, "msgId"));
+     w.vector(w.bytes, h(v, "options"));
+   },
++  "messages.votePoll": function(w, v) {
++    w.uint(1416782470);
++    w.object(h(v, "peer"));
++    w.int(h(v, "msgId"));
++    w.vector(w.int, h(v, "options"));
++  },
+   "messages.getPollResults": function(w, v) {
+     w.uint(3986940731);
+     w.object(h(v, "peer"));

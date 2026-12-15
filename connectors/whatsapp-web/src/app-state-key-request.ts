@@ -6,29 +6,44 @@
  * archive / pin / mute of those collections (dgx-messages showed chats pinned forever:
  * the unpin mutation rode on a collection blocked since v58).
  *
- * The connector fills the gap: when Baileys logs the park, ask the primary device for
- * the missing key once per socket. Baileys resumes the parked collection on its own when
- * the key arrives (creds.update myAppStateKeyId → resync of blockedCollections).
+ * The connector fills the gap: when an app-state key the page needs is absent from the
+ * keystore, ask the primary device for it once per socket. Baileys resumes the parked
+ * collection on its own when the key arrives (creds.update myAppStateKeyId → resync of
+ * blockedCollections).
+ *
+ * SKIRM-867: the ask used to hang off Baileys' park log line, which in rc13 named the
+ * missing key (`failed to find key "AAAAAAvU" to decode mutation`). 7.1.0 (SC-7338)
+ * rewrote the decode path: applyAppStatePage resolves all referenced ids with one
+ * keys.get('app-state-sync-key', ids) and throws `app-state sync key is missing` without
+ * ids — the log parse silently stopped asking. The keystore read is now the seam: it is
+ * the only place the missing ids are known.
  */
-import { generateMessageIDV2, generateWAMessageFromContent, proto } from '@whiskeysockets/baileys';
+import {
+  generateMessageIDV2,
+  generateWAMessageFromContent,
+  proto,
+  type SignalKeyStore,
+} from '@whiskeysockets/baileys';
 
-/** Baileys' getKey error: `failed to find key "AAAAAAvU" to decode mutation` (base64 key id).
- * The quotes may arrive escaped — the park line reaches us as a JSON.stringified pino object. */
-const MISSING_KEY_RE = /failed to find key ["\\]+([A-Za-z0-9+/=]+)/g;
-
-/** The key ids one pino warn call (the park line carries the error stack) names as missing. */
-export function extractMissingKeyIds(args: unknown[]): string[] {
-  const text = args
-    .map(a => {
-      if (typeof a === 'string') return a;
-      try {
-        return JSON.stringify(a);
-      } catch {
-        return String(a);
+/** Wraps the keys store handed to Baileys as authState.keys so every
+ * `get('app-state-sync-key', ids)` that cannot serve an id hands that id to
+ * onMissing. Reads of other types and their results pass through untouched. */
+export function withAppStateKeyRequests(
+  keys: SignalKeyStore,
+  onMissing: (ids: string[]) => void
+): SignalKeyStore {
+  const origGet = keys.get.bind(keys);
+  return {
+    ...keys,
+    get: async (type, ids) => {
+      const res = await origGet(type, ids);
+      if (type === 'app-state-sync-key') {
+        const missing = ids.filter(id => !res[id]);
+        if (missing.length) onMissing(missing);
       }
-    })
-    .join(' ');
-  return [...new Set([...text.matchAll(MISSING_KEY_RE)].map(m => m[1]))];
+      return res;
+    },
+  };
 }
 
 /** Raw content never reaches the wire through `sendMessage` in Baileys rc13 (no `message`

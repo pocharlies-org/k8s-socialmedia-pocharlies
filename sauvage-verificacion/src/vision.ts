@@ -28,7 +28,7 @@ export interface VisionOptions {
   url: string;              // http://litellm.litellm.svc.cluster.local:4000/v1/chat/completions
   apiKey: string;           // OPENAI_API_KEY del pod (clave virtual `socialmedia`)
   model: string;            // qwen38-flash-next-uncensored (supports_vision medido)
-  photoBase64: string;      // jpeg tal cual lo devolvio GET /peers/:id/photo
+  photoBase64: string;      // jpeg tal cual lo devolvio GET /peers/:id/photos
   prompt: string;           // criterio determinista (ConfigMap, montado en el pod)
   fetchImpl: FetchFn;
   reintentos?: number;      // intentos totales (default 3)
@@ -115,4 +115,26 @@ export async function veredictoDeVision(opts: VisionOptions): Promise<ResultadoV
   }
 
   return { verdict: 'no_auditar', rawText: ultimoTexto, intentos: reintentos, fallo: ultimoFallo };
+}
+
+/**
+ * Veredicto con TODAS las fotos del perfil (INFRA-1655): se prueban en el
+ * orden del conector (la actual primero) hasta la primera `cara`; si ninguna
+ * la da vale el veredicto de la primera, que es el que habria dado la foto
+ * principal antes de este cambio (un fallo de vision en la 1a foto no se
+ * maquilla con la 2a). El rawText marca que foto decidio, para poder
+ * re-auditarla. `fotos` no vacia: lo garantiza descargarFotos (ok:true).
+ */
+export async function veredictoHastaCara(
+  fotos: string[],
+  opts: Omit<VisionOptions, 'photoBase64'>
+): Promise<ResultadoVision> {
+  let primero: ResultadoVision | null = null;
+  for (let i = 0; i < fotos.length; i++) {
+    const v = await veredictoDeVision({ ...opts, photoBase64: fotos[i] });
+    const marcado = { ...v, rawText: `foto ${i + 1}/${fotos.length}: ${v.rawText}` };
+    if (!primero) primero = marcado;
+    if (v.verdict === 'cara') return marcado;
+  }
+  return primero!;
 }

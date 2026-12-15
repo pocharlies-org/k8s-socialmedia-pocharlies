@@ -14,6 +14,7 @@ import {
   InstagramEvent,
   InstagramIngestionService,
 } from '../application/instagram-ingestion.service';
+import { storageFromEnv } from '../infrastructure/storage/minio-client';
 
 const logger = pino({
   transport: { target: 'pino-pretty', options: { colorize: true } },
@@ -43,7 +44,7 @@ type BackfillConfig = {
 type Conversation = {
   id: string;
   updated_time?: string;
-  participants?: { data?: Array<{ id?: string; username?: string }> };
+  participants?: { data?: Array<{ id?: string; username?: string; profile_picture_url?: string }> };
   messages?: { data?: InstagramMessage[] };
 };
 
@@ -105,7 +106,9 @@ function configFromEnv(): BackfillConfig {
     includeMedia: boolEnv('INSTAGRAM_BACKFILL_INCLUDE_MEDIA', true),
     includeComments: boolEnv('INSTAGRAM_BACKFILL_INCLUDE_COMMENTS', true),
     includeMentions: boolEnv('INSTAGRAM_BACKFILL_INCLUDE_MENTIONS', true),
-    maxConversations: intEnv('INSTAGRAM_BACKFILL_MAX_CONVERSATIONS', 50),
+    // 50 con los campos de perfil ya devolvía 500 de Meta («reduce the amount of
+    // data») — mismo tope que el conector (connectors/instagram getConversations).
+    maxConversations: intEnv('INSTAGRAM_BACKFILL_MAX_CONVERSATIONS', 20),
     maxMessagesPerConversation: intEnv('INSTAGRAM_BACKFILL_MAX_MESSAGES_PER_CONVERSATION', 100),
     maxMedia: intEnv('INSTAGRAM_BACKFILL_MAX_MEDIA', 100),
     maxCommentsPerMedia: intEnv('INSTAGRAM_BACKFILL_MAX_COMMENTS_PER_MEDIA', 100),
@@ -180,12 +183,18 @@ function messageToEvent(
   message: InstagramMessage
 ): InstagramEvent {
   const from = message.from || {};
+  // DGX-2032: the thread's peer is the participant that is not the message author —
+  // their profile picture is what the inbox shows, in either direction.
+  const peer = conversation.participants?.data?.find(
+    p => p.id && p.id !== from.id && p.profile_picture_url
+  );
   return {
     platform: 'instagram',
     account,
     eventType: 'dm',
     senderId: from.id || 'unknown',
     senderUsername: from.username,
+    peerAvatarUrl: peer?.profile_picture_url,
     conversationId: conversation.id,
     messageId: message.id,
     text: message.message || message.text || '',
@@ -247,8 +256,10 @@ async function backfill(config: BackfillConfig, service: InstagramIngestionServi
   };
 
   if (config.includeDms && config.maxConversations > 0) {
+    // DGX-2032: sin `fields` Graph no devuelve participants y el backfill escribía
+    // nombres pero nunca avatares (peerAvatarUrl siempre vacío).
     const conversations = await fetchJson<{ data?: Conversation[] }>(
-      `${base}/conversations?limit=${config.maxConversations}`
+      `${base}/conversations?limit=${config.maxConversations}&fields=id,participants{id,username,profile_picture_url},updated_time`
     ).catch(error => {
       logger.warn({ error: String(error) }, 'instagram DMs unavailable; continuing without DMs');
       return { data: [] };
@@ -332,7 +343,10 @@ async function main() {
   }
 
   const pool = config.dryRun ? null : new Pool({ connectionString: config.databaseUrl, max: 4 });
-  const service = pool ? new InstagramIngestionService(pool) : null;
+  // DGX-2032: same object storage wiring as the ingestion service — without it the
+  // backfill writes names but never avatars.
+  const storage = storageFromEnv();
+  const service = pool ? new InstagramIngestionService(pool, storage) : null;
   try {
     if (pool) await pool.query('SELECT 1');
     const stats = await backfill(config, service);

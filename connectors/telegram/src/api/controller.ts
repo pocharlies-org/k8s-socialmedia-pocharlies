@@ -33,6 +33,18 @@ function respondRateLimit(res: Response, error: unknown): boolean {
   return true;
 }
 
+/** Error mapping shared by the download routes: 429/503 with Retry-After, 504 deadline, 502 rest. */
+function respondDownloadError(res: Response, error: unknown): void {
+  if (respondRateLimit(res, error)) return;
+  const retryAfter = telegramDownloadRetryAfter(error);
+  if (retryAfter !== null) {
+    res.set('Retry-After', String(retryAfter));
+    res.status(503).json({ error: 'Telegram media temporarily unavailable', retryAfter });
+    return;
+  }
+  res.status(isTelegramDownloadTimeout(error) ? 504 : 502).json({ error: String(error) });
+}
+
 function downloadRoute(
   download: (req: Request) => Promise<Buffer | null>,
   absent: string,
@@ -52,14 +64,7 @@ function downloadRoute(
           ...(contentType ? { contentType } : {}),
         });
       } catch (error) {
-        if (respondRateLimit(res, error)) return;
-        const retryAfter = telegramDownloadRetryAfter(error);
-        if (retryAfter !== null) {
-          res.set('Retry-After', String(retryAfter));
-          res.status(503).json({ error: 'Telegram media temporarily unavailable', retryAfter });
-          return;
-        }
-        res.status(isTelegramDownloadTimeout(error) ? 504 : 502).json({ error: String(error) });
+        respondDownloadError(res, error);
       }
     })();
   };
@@ -106,7 +111,7 @@ function actorFromBody(value: unknown): string | undefined {
   return actor ? actor.slice(0, 200) : undefined;
 }
 
-/** Error of an edit → status + failureClass (+ Telegram's code), the WhatsApp shape. */
+/** Format edit and message action errors with an HTTP status, failureClass, and optional Telegram code. */
 function mutationErrorResponse(res: Response, error: unknown): void {
   const e = error instanceof MessageMutationError ? error : classifyEditError(error);
   if (e.status >= 500) logger.error(`Error editing message: ${e.message}`);
@@ -279,15 +284,42 @@ export function createRouter(
   });
 
   /**
-   * GET /chats/:id/participants - Get chat participants
+   * GET /chats/:id/muted — DGX-2150: whether the chat is muted ON TELEGRAM
+   * (the user's own mute, read live from the dialog). The notification
+   * dispatch consults it at decision time so the network's mute outranks the
+   * local `notification_policies` row.
+   */
+  // CONTRACT: http.telegram-connector.chat-muted.v1
+  router.get('/chats/:id/muted', (req: Request, res: Response): void => {
+    void (async () => {
+      try {
+        const muted = await client.getChatMuted(req.params.id);
+        res.json({ muted });
+      } catch (e) {
+        logger.error(`Error getting chat mute state: ${String(e)}`);
+        res.status(500).json({ error: String(e) });
+      }
+    })();
+  });
+
+  /**
+   * GET /chats/:id/participants - Get ONE page of chat participants.
+   *
+   * v2 (INFRA-745): optional `offset` pages past MTProto's 200-per-call cap
+   * (the bot sauvage-verificacion sweeps a ~350-member group with it), and
+   * the 200 gains `total` — the real member count Telegram reports, not the
+   * page length. v1 stays intact for callers that pass no `offset`: they get
+   * the same `participants` array as always.
    */
   // CONTRACT: http.telegram-connector.chats-participants.v1
+  // CONTRACT: http.telegram-connector.chats-participants.v2
   router.get('/chats/:id/participants', (req: Request, res: Response): void => {
     void (async () => {
       try {
         const limit = parseInt(req.query.limit as string) || 100;
-        const participants = await client.getParticipants(req.params.id, limit);
-        res.json({ participants });
+        const offset = parseInt(req.query.offset as string) || 0;
+        const { participants, total } = await client.getParticipants(req.params.id, limit, offset);
+        res.json({ participants, total });
       } catch (e) {
         res.status(500).json({ error: String(e) });
       }
@@ -518,6 +550,32 @@ export function createRouter(
   });
   moderationRoute('unrestrict', (chat, user) => client.unrestrictChatMember(chat, user));
 
+  /**
+   * Chat lifecycle (INFRA-278). POST /chats/:id/delete deletes a
+   * supergroup/channel (mtcute channels.deleteChannel); POST /chats/:id/leave
+   * exits it with this account. Numeric ids only, the sending gate applies and
+   * failures answer the moderation failureClass table — never a 500. Never
+   * reachable under /api/public.
+   */
+  // CONTRACT: http.telegram-connector.chat-lifecycle.v1
+  const lifecycleRoute = (
+    action: 'delete' | 'leave',
+    run: (chatId: string) => Promise<unknown>
+  ): void => {
+    router.post(`/chats/:id/${action}`, requireSending, (req: Request, res: Response): void => {
+      void (async () => {
+        try {
+          res.json(await run(requireNumericTarget('chat_id', req.params.id)));
+        } catch (e) {
+          moderationErrorResponse(res, e, action === 'delete' ? 'deleteChat' : 'leaveChat');
+        }
+      })();
+    });
+  };
+
+  lifecycleRoute('delete', chat => client.deleteManagedChat(chat));
+  lifecycleRoute('leave', chat => client.leaveManagedChat(chat));
+
   router.get('/chats/:id/moderation/admin-rights', (req: Request, res: Response): void => {
     void (async () => {
       try {
@@ -554,11 +612,50 @@ export function createRouter(
   });
 
   /**
+   * GET /emojis/custom - Custom emojis this account can use as forum-topic icons
+   * (read, ungated). Feeds the console's topic-icon picker so it only offers emojis
+   * the account can actually apply.
+   */
+  // CONTRACT: http.telegram-connector.emojis-custom.v1
+  router.get('/emojis/custom', (req: Request, res: Response): void => {
+    void (async () => {
+      try {
+        if (!client.isClientConnected()) {
+          res.status(503).json({ error: 'Not connected to Telegram' });
+          return;
+        }
+        const emojis = await client.getAvailableCustomEmojis();
+        res.json(emojis);
+      } catch (e) {
+        logger.error(`Error getting custom emojis: ${String(e)}`);
+        res.status(500).json({ error: String(e) });
+      }
+    })();
+  });
+
+  /**
    * Parse a :topicId path param. Topic ids are the top message id, always positive.
    */
   function parseTopicId(raw: unknown): number | null {
     const n = Number(raw);
     return Number.isInteger(n) && n > 0 ? n : null;
+  }
+
+  /**
+   * Guard común de las cuatro rutas de tópico: conexión + :topicId del path.
+   * Devuelve el id, o null si ya se ha respondido (503 / 400).
+   */
+  function topicGuard(req: Request, res: Response): number | null {
+    if (!client.isClientConnected()) {
+      res.status(503).json({ error: 'Not connected to Telegram' });
+      return null;
+    }
+    const topicId = parseTopicId(req.params.topicId);
+    if (topicId === null) {
+      res.status(400).json({ error: 'Invalid topicId' });
+      return null;
+    }
+    return topicId;
   }
 
   /**
@@ -601,26 +698,31 @@ export function createRouter(
     (req: Request, res: Response): void => {
       void (async () => {
         try {
-          if (!client.isClientConnected()) {
-            res.status(503).json({ error: 'Not connected to Telegram' });
-            return;
-          }
+          const topicId = topicGuard(req, res);
+          if (topicId === null) return;
 
-          const topicId = parseTopicId(req.params.topicId);
-          if (topicId === null) {
-            res.status(400).json({ error: 'Invalid topicId' });
-            return;
-          }
-
-          const { title, closed, hidden, clearIcon } = req.body;
+          const { title, closed, hidden, clearIcon, iconEmojiId } = req.body;
           if (
             title === undefined &&
             closed === undefined &&
             hidden === undefined &&
-            clearIcon === undefined
+            clearIcon === undefined &&
+            iconEmojiId === undefined
           ) {
             res.status(400).json({ error: 'Nothing to update' });
             return;
+          }
+          // iconEmojiId is a custom-emoji id as a decimal string (no Long across the JSON
+          // boundary). It and clearIcon both write the icon and are mutually exclusive.
+          if (iconEmojiId !== undefined) {
+            if (typeof iconEmojiId !== 'string' || !/^[1-9][0-9]*$/.test(iconEmojiId)) {
+              res.status(400).json({ error: 'iconEmojiId must be a numeric string' });
+              return;
+            }
+            if (clearIcon !== undefined) {
+              res.status(400).json({ error: 'iconEmojiId and clearIcon are mutually exclusive' });
+              return;
+            }
           }
 
           const topic = await client.editForumTopic(req.params.id, topicId, {
@@ -628,6 +730,7 @@ export function createRouter(
             closed,
             hidden,
             clearIcon,
+            iconEmojiId,
           });
           res.json(topic);
         } catch (e) {
@@ -647,16 +750,8 @@ export function createRouter(
     (req: Request, res: Response): void => {
       void (async () => {
         try {
-          if (!client.isClientConnected()) {
-            res.status(503).json({ error: 'Not connected to Telegram' });
-            return;
-          }
-
-          const topicId = parseTopicId(req.params.topicId);
-          if (topicId === null) {
-            res.status(400).json({ error: 'Invalid topicId' });
-            return;
-          }
+          const topicId = topicGuard(req, res);
+          if (topicId === null) return;
           if (typeof req.body.closed !== 'boolean') {
             res.status(400).json({ error: 'closed must be a boolean' });
             return;
@@ -685,16 +780,8 @@ export function createRouter(
     (req: Request, res: Response): void => {
       void (async () => {
         try {
-          if (!client.isClientConnected()) {
-            res.status(503).json({ error: 'Not connected to Telegram' });
-            return;
-          }
-
-          const topicId = parseTopicId(req.params.topicId);
-          if (topicId === null) {
-            res.status(400).json({ error: 'Invalid topicId' });
-            return;
-          }
+          const topicId = topicGuard(req, res);
+          if (topicId === null) return;
           if (typeof req.body.pinned !== 'boolean') {
             res.status(400).json({ error: 'pinned must be a boolean' });
             return;
@@ -724,16 +811,8 @@ export function createRouter(
     (req: Request, res: Response): void => {
       void (async () => {
         try {
-          if (!client.isClientConnected()) {
-            res.status(503).json({ error: 'Not connected to Telegram' });
-            return;
-          }
-
-          const topicId = parseTopicId(req.params.topicId);
-          if (topicId === null) {
-            res.status(400).json({ error: 'Invalid topicId' });
-            return;
-          }
+          const topicId = topicGuard(req, res);
+          if (topicId === null) return;
 
           const result = await client.deleteForumTopic(req.params.id, topicId);
           res.json(result);
@@ -1018,6 +1097,123 @@ export function createRouter(
   });
 
   /**
+   * Polls (DGX-2081). The console shows the real recuento and lets the operator
+   * vote and create polls; before this the connector dropped Telegram's poll
+   * counts on ingest and exposed no vote/send path, so messages+ showed every
+   * option at 0. Results are read live (messages.getPollResults) because
+   * Telegram only ships counts with a message when they are viewable.
+   */
+  // CONTRACT: http.telegram-connector.poll-results.v1 — GET /poll/results?chatId=&msgId= →
+  //   {question, options:[{text, voters|null, chosen}], totalVoters|null, multiple, closed}
+  router.get('/poll/results', (req: Request, res: Response): void => {
+    void (async () => {
+      const chatId = String(req.query.chatId ?? '');
+      const msgId = /^[1-9]\d{0,9}$/.test(String(req.query.msgId ?? ''))
+        ? Number(req.query.msgId)
+        : 0;
+      if (!TELEGRAM_PEER_RE.test(chatId) || msgId === 0) {
+        res.status(400).json({ error: 'Invalid chatId or msgId', failureClass: 'invalid_request' });
+        return;
+      }
+      try {
+        res.json(await client.pollResults(chatId, msgId));
+      } catch (e) {
+        if (e instanceof MessageMutationError) mutationErrorResponse(res, e);
+        else if (!respondRateLimit(res, e)) {
+          logger.error(`Error reading poll results ${chatId}/${msgId}: ${String(e)}`);
+          res
+            .status(502)
+            .json({ error: 'Failed to read poll results', failureClass: 'connector_error' });
+        }
+      }
+    })();
+  });
+
+  // CONTRACT: http.telegram-connector.poll-vote.v1 — body {chatId, messageId, options:[0-based indices]}
+  //   (the complete selection; [] retracts) → {voted, retracted}
+  router.post('/poll/vote', requireSending, (req: Request, res: Response): void => {
+    void (async () => {
+      // Declared before the try so the catch can name the failing chat/message (DGX-2081).
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const chatId = String(body.chatId ?? '');
+      const messageId = parseTopicId(body.messageId);
+      try {
+        const raw = body.options;
+        const options = Array.isArray(raw) ? raw : [];
+        if (
+          !TELEGRAM_PEER_RE.test(chatId) ||
+          messageId === null ||
+          !Array.isArray(raw) ||
+          options.some(
+            o => !Number.isInteger(o) || (o as number) < 0 || (o as number) > 2147483647
+          ) ||
+          new Set(options).size !== options.length
+        ) {
+          res.status(400).json({
+            error: 'chatId, messageId and options (unique 0-based indices) are required',
+            failureClass: 'invalid_request',
+          });
+          return;
+        }
+        res.json(await client.votePoll(chatId, messageId, options as number[]));
+      } catch (e) {
+        if (e instanceof MessageMutationError) mutationErrorResponse(res, e);
+        else if (!respondRateLimit(res, e)) {
+          logger.error(`Error voting poll ${chatId}/${messageId}: ${String(e)}`);
+          res
+            .status(502)
+            .json({ error: 'Failed to vote in the poll', failureClass: 'connector_error' });
+        }
+      }
+    })();
+  });
+
+  // CONTRACT: http.telegram-connector.poll-send.v1 — body {chatId, question, options:[string],
+  //   multiple?, topicId?} → {sent, messageId}
+  router.post('/poll', requireSending, (req: Request, res: Response): void => {
+    void (async () => {
+      // Declared before the try so the catch can name the failing chat (DGX-2081).
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const chatId = String(body.chatId ?? '');
+      try {
+        const question = typeof body.question === 'string' ? body.question.trim() : '';
+        const raw = body.options;
+        const options = Array.isArray(raw) ? raw.filter(o => typeof o === 'string') : [];
+        const topicId = parseTopicId(body.topicId) ?? undefined;
+        if (
+          !TELEGRAM_PEER_RE.test(chatId) ||
+          !question ||
+          options.length < 2 ||
+          options.length > 12 ||
+          new Set(options).size !== options.length
+        ) {
+          res.status(400).json({
+            error: 'chatId, question and 2-12 unique options are required',
+            failureClass: 'invalid_request',
+          });
+          return;
+        }
+        const messageId = await client.sendPoll(
+          chatId,
+          question,
+          options,
+          body.multiple === true,
+          topicId
+        );
+        res.json({ sent: true, messageId });
+      } catch (e) {
+        if (e instanceof MessageMutationError) mutationErrorResponse(res, e);
+        else if (!respondRateLimit(res, e)) {
+          logger.error(`Error sending poll to ${chatId}: ${String(e)}`);
+          res
+            .status(502)
+            .json({ error: 'Failed to send the poll', failureClass: 'connector_error' });
+        }
+      }
+    })();
+  });
+
+  /**
    * POST /messages/edit - Edit one of our own text messages.
    * NOTE: Must be registered BEFORE the POST /messages/:chatId route.
    *
@@ -1079,6 +1275,74 @@ export function createRouter(
       }
     })();
   });
+
+  const messageAction =
+    (action: 'read' | 'pin' | 'report') => async (req: Request, res: Response) => {
+      const { chatId, msgId } = req.params;
+      const messageId = /^[1-9]\d{0,9}$/.test(msgId) ? Number(msgId) : 0;
+      const { pin, option = '', comment = '' } = req.body ?? {};
+      if (
+        !/^-?\d{1,16}$/.test(chatId) ||
+        !Number.isSafeInteger(Number(chatId)) ||
+        messageId === 0 ||
+        messageId > 2147483647 ||
+        (action === 'pin' && typeof pin !== 'boolean') ||
+        (action === 'report' &&
+          (typeof option !== 'string' ||
+            !/^[A-Za-z0-9_-]{0,1024}$/.test(option) ||
+            typeof comment !== 'string' ||
+            comment.length > 500))
+      ) {
+        res.status(400).json({ error: 'Invalid message action', failureClass: 'invalid_request' });
+        return;
+      }
+      try {
+        if (action === 'read') {
+          res.json(await client.messageActions(chatId, messageId));
+          return;
+        }
+        const result =
+          action === 'pin'
+            ? { pinned: await client.messagePin(chatId, messageId, pin) }
+            : await client.reportMessage(
+                chatId,
+                messageId,
+                Buffer.from(option, 'base64url'),
+                comment
+              );
+        if ('pinned' in result && result.pinned !== pin) {
+          res.status(502).json({
+            error: 'Telegram has not confirmed the new pin state',
+            failureClass: 'not_confirmed',
+          });
+          return;
+        }
+        if ('pinned' in result || result.step === 'reported') {
+          logger.info(
+            { chatId, messageId, actor: actorFromBody(req.body?.actor), action },
+            'Telegram message action confirmed'
+          );
+        }
+        res.json(result);
+      } catch (e) {
+        if (e instanceof MessageMutationError) mutationErrorResponse(res, e);
+        else if (!respondRateLimit(res, e)) {
+          const timeout = isTelegramDownloadTimeout(e);
+          res.status(timeout ? 504 : 422).json({
+            error: timeout
+              ? 'Telegram did not confirm the action in time'
+              : 'Telegram refused this message action',
+            failureClass: timeout ? 'not_confirmed' : 'action_forbidden',
+          });
+        }
+      }
+    };
+  // CONTRACT: http.telegram-connector.message-actions.v1
+  router.get('/messages/:chatId/:msgId/actions', messageAction('read'));
+  // CONTRACT: http.telegram-connector.messages-pin.v1
+  router.post('/messages/:chatId/:msgId/pin', requireSending, messageAction('pin'));
+  // CONTRACT: http.telegram-connector.messages-report.v1
+  router.post('/messages/:chatId/:msgId/report', requireSending, messageAction('report'));
 
   /**
    * POST /messages/callback - Click a Telegram inline callback button.
@@ -1178,17 +1442,29 @@ export function createRouter(
   router.post('/messages/media/send', requireSending, (req: Request, res: Response): void => {
     void (async () => {
       try {
-        const { chatId, filePath, caption, voiceNote, videoNote, sticker, replyTo, threadId } =
-          req.body as {
-            chatId?: string;
-            filePath?: string;
-            caption?: string;
-            voiceNote?: boolean;
-            videoNote?: boolean;
-            sticker?: boolean;
-            replyTo?: string | number;
-            threadId?: string | number;
-          };
+        const {
+          chatId,
+          filePath,
+          caption,
+          voiceNote,
+          videoNote,
+          sticker,
+          fileName,
+          mimeType,
+          replyTo,
+          threadId,
+        } = req.body as {
+          chatId?: string;
+          filePath?: string;
+          caption?: string;
+          voiceNote?: boolean;
+          videoNote?: boolean;
+          sticker?: boolean;
+          fileName?: string;
+          mimeType?: string;
+          replyTo?: string | number;
+          threadId?: string | number;
+        };
         if (!chatId || !filePath) {
           res.status(400).json({ error: 'Missing chatId or filePath' });
           return;
@@ -1210,6 +1486,8 @@ export function createRouter(
           voiceNote,
           videoNote,
           sticker,
+          fileName,
+          mimeType,
           replyTo: parsedReplyTo ?? undefined,
           threadId: parsedThreadId ?? undefined,
         });
@@ -1352,6 +1630,53 @@ export function createRouter(
       'No photo',
       'image/jpeg'
     )(req, res);
+  });
+
+  /**
+   * GET /peers/:id/photos?limit=N - Download up to N profile photos of a user
+   * (INFRA-1655), most recent first: photos[0] is the current profile photo.
+   * The bot Sauvage audits every visible photo, not just the main one.
+   */
+  // CONTRACT: http.telegram-connector.peers-photos.v1
+  router.get('/peers/:id/photos', (req: Request, res: Response): void => {
+    if (!client.isClientConnected()) {
+      res.status(503).json({ error: 'Not connected to Telegram' });
+      return;
+    }
+    const requested = Number.parseInt(String(req.query.limit ?? ''), 10);
+    const limit = Number.isFinite(requested) ? Math.min(10, Math.max(1, requested)) : 5;
+    void (async () => {
+      try {
+        const buffers = await client.downloadPeerPhotos(req.params.id, limit);
+        if (!buffers.length) {
+          res.status(404).json({ error: 'No photos' });
+          return;
+        }
+        res.json({
+          photos: buffers.map(b => ({ data: b.toString('base64'), size: b.length })),
+          contentType: 'image/jpeg',
+        });
+      } catch (error) {
+        respondDownloadError(res, error);
+      }
+    })();
+  });
+
+  /**
+   * GET /chats/:id/bot-commands - Comandos de los bots visibles en este chat
+   * (DGX-1921). En un grupo, los de todos los bots del grupo; en un privado,
+   * los del bot. `[]` si no hay bots.
+   */
+  // CONTRACT: http.telegram-connector.chats-bot-commands.v1
+  router.get('/chats/:id/bot-commands', (req: Request, res: Response): void => {
+    if (!client.isClientConnected()) {
+      res.status(503).json({ error: 'Not connected to Telegram' });
+      return;
+    }
+    void client
+      .getBotCommands(req.params.id)
+      .then(commands => res.json({ commands }))
+      .catch(e => res.status(500).json({ error: String(e) }));
   });
 
   /**

@@ -871,6 +871,27 @@ export const SOCIAL_TOOL_REGISTRY: readonly SocialToolDefinition[] = [
     destructive: true,
   }),
   tool({
+    name: 'social_manage_notifications',
+    title: 'Manage iOS notifications',
+    description:
+      'Per-chat iOS notification policy for the house (DGX-1999): set/get/list. mode `instant` = banner normal por mensaje entrante (con `coalesceS` de segundos para agrupar ráfagas en un banner), `silent` = nada (defecto: un chat sin fila es silent), `digest` = un banner al día con resumen LLM de las últimas 24 h. `target` es el conversationId tal cual lo dan los eventos/`social_list_conversations` (jid de WhatsApp o id de Telegram).',
+    effect: 'internalWrite',
+    authScope: 'social.write',
+    capability: 'notifications.manage',
+    handler: 'manageNotifications',
+    inputSchema: objectSchema(
+      {
+        action: { type: 'string', enum: ['set', 'get', 'list'] },
+        target: { type: 'string' },
+        mode: { type: 'string', enum: ['instant', 'silent', 'digest'] },
+        coalesceS: { type: 'integer', minimum: 0, maximum: 3600 },
+      },
+      ['action']
+    ),
+    idempotent: true,
+    openWorld: false,
+  }),
+  tool({
     name: 'social_create_draft',
     title: 'Create draft',
     description: 'Create a persisted AI-assisted reply draft.',
@@ -1236,7 +1257,13 @@ export const SOCIAL_TOOL_REGISTRY: readonly SocialToolDefinition[] = [
   tool({
     name: 'social_manage_chat',
     title: 'Manage Telegram chat',
-    description: 'Change Telegram title, description, photo or forum mode.',
+    description:
+      'Change Telegram title, description, photo or forum mode; deleteChat deletes the ' +
+      'supergroup/channel and leaveChat exits it with this account. deleteChat and leaveChat ' +
+      'require confirm=true and idempotencyKey: a missing or false confirm is refused with ' +
+      'confirmation_required and nothing goes out to Telegram. Both write one audit row ' +
+      '(also failed attempts) under the verified caller; if the row cannot be written the ' +
+      'mutation is refused with audit_unavailable. The four setting actions are unchanged.',
     effect: 'externalWrite',
     authScope: 'social.write',
     capability: 'chats.manage',
@@ -1246,12 +1273,26 @@ export const SOCIAL_TOOL_REGISTRY: readonly SocialToolDefinition[] = [
         ...writeProperties,
         action: {
           type: 'string',
-          enum: ['setTitle', 'setDescription', 'setPhoto', 'setForumEnabled'],
+          enum: [
+            'setTitle',
+            'setDescription',
+            'setPhoto',
+            'setForumEnabled',
+            'deleteChat',
+            'leaveChat',
+          ],
         },
         title: { type: 'string', minLength: 1 },
         description: { type: 'string' },
         mediaUrl: { type: 'string', format: 'uri' },
         enabled: { type: 'boolean' },
+        confirm: {
+          type: 'boolean',
+          description:
+            'Must be true for deleteChat and leaveChat; missing or false is refused with ' +
+            'confirmation_required before any connector call. Not required for the four ' +
+            'setting actions.',
+        },
       },
       ['channel', 'accountId', 'target', 'action'],
       {

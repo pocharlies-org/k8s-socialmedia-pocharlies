@@ -32,7 +32,7 @@
 import { Pool } from 'pg';
 import pino from 'pino';
 import { MinIOClient } from '../infrastructure/storage/minio-client';
-import { runVoicePass, VoiceDeps, VoiceRowTally } from './voice-transcribe-lib';
+import { runVoicePass, sttFromEnv, VoiceDeps, VoiceRowTally } from './voice-transcribe-lib';
 import { backfillCountQuery, backfillMarkQuery, backfillReportQuery } from './voice-backfill-lib';
 
 const logger = pino({ transport: { target: 'pino-pretty', options: { colorize: true } } });
@@ -49,7 +49,6 @@ const ACCOUNT = process.env.VOICE_ACCOUNT || undefined;
 const MARK_MAX_ROWS = parseInt(process.env.VOICE_BACKFILL_MAX_ROWS || '0', 10);
 const RUN_AFTER_MARK = (process.env.VOICE_RUN_AFTER_MARK ?? 'true').toLowerCase() !== 'false';
 
-const STT_URL = process.env.VOICE_STT_URL || 'http://stt-turbo.llm.svc.cluster.local:8000';
 const LANGUAGE = process.env.VOICE_LANGUAGE ?? 'es';
 const BATCH = parseInt(process.env.VOICE_BATCH || '20', 10);
 const CONCURRENCY = parseInt(process.env.VOICE_CONCURRENCY || '2', 10);
@@ -94,7 +93,7 @@ async function main(): Promise<void> {
   // 3. Consume the queue (unless this run was just for reporting).
   if (!DRY_RUN && RUN_AFTER_MARK) {
     const minio = new MinIOClient(
-      process.env.MINIO_ENDPOINT || 'whatsapp-mcp-minio.whatsapp-mcp.svc.cluster.local',
+      process.env.MINIO_ENDPOINT || '',
       process.env.MINIO_ACCESS_KEY || process.env.AWS_ACCESS_KEY_ID || '',
       process.env.MINIO_SECRET_KEY || process.env.AWS_SECRET_ACCESS_KEY || '',
       process.env.MINIO_BUCKET || 'socialmedia-media',
@@ -103,7 +102,7 @@ async function main(): Promise<void> {
     const deps: VoiceDeps = {
       pool,
       download: url => minio.downloadFile(url),
-      stt: { url: STT_URL, timeoutMs: STT_TIMEOUT_MS },
+      stt: { ...sttFromEnv(), timeoutMs: STT_TIMEOUT_MS },
       now: () => new Date(),
       logger,
     };

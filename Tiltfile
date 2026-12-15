@@ -103,9 +103,7 @@ if not is_prod:
 k8s_resource("telegram-sync", resource_deps=[])
 
 # ── Infrastructure (no builds, just show status) ──────────────────────────────
-k8s_resource("whatsapp-mcp-postgres", labels=["infra"])
 k8s_resource("whatsapp-mcp-nats",     labels=["infra"])
-k8s_resource("whatsapp-mcp-minio",    labels=["infra"])
 
 # ── Labels for Tilt UI grouping ───────────────────────────────────────────────
 k8s_resource("whatsapp-connector",       labels=["connectors"])

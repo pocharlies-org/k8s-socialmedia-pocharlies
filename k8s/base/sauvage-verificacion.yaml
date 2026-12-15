@@ -17,7 +17,7 @@
 # criterio es un git diff, sin rebuild.
 #
 # El bot habla con Telegram SOLO por las rutas HTTP del conector (barrido
-# GET /chats/:id/participants y foto GET /peers/:id/photo por `professional`;
+# GET /chats/:id/participants y fotos GET /peers/:id/photos por `professional`;
 # informe POST /messages/:chatId por `personal`), firmadas con
 # CONNECTOR_SHARED_SECRET del mismo Secret. Cero clientes MTProto en el bot
 # (lo afirma sauvage-verificacion/src/sin-mtproto.test.ts).
@@ -55,7 +55,12 @@ spec:
       labels:
         app: sauvage-verificacion
     spec:
-      backoffLimit: 0
+      # SC-5165 (SC-5013): 0 -> 2. Con 0, un pull transitorio (ImagePullBackOff
+      # del 11-08) o un fallo de red/LLM (11-07) era fallo definitivo y Keep
+      # paginaba. Con 2 el Job reintenta el pod (restartPolicy Never = pods
+      # nuevos) antes de dar la pasada por fallida. concurrencyPolicy Forbid
+      # sigue: los reintentos nunca solapan con la pasada siguiente.
+      backoffLimit: 2
       # ~350 miembros x (foto + vision con reintentos): 2 h de techo. Si se
       # agota, la pasada queda interrumpida y la siguiente reanuda desde el
       # estado (C6).
@@ -78,9 +83,17 @@ spec:
                 - -c
                 - |
                   cd /app/sauvage-verificacion
+                  # SC-5165 (SC-5013): sin esto el job no emitia nada a stdout y
+                  # no quedaba evidencia en Loki de ningun run (ni exito ni
+                  # fallo). Marcadores de inicio/fin + stderr volcado a stdout;
+                  # el exit code de opencode es el del contenedor.
+                  echo "sauvage-verificacion: inicio $(date -u -Is)"
                   opencode run --pure --auto --print-logs \
                     -m litellm/qwen38-flash-next-uncensored \
-                    "$(cat /sauvage-prompt/prompt-pasada.md)"
+                    "$(cat /sauvage-prompt/prompt-pasada.md)" 2>&1
+                  rc=$?
+                  echo "sauvage-verificacion: fin rc=$rc $(date -u -Is)"
+                  exit $rc
               env:
                 # Mismo patron que el Job PreSync y los CronJobs de voz: el
                 # kubelet expande $(DB_USER)/$(DB_PASSWORD) del envFrom.
@@ -114,9 +127,15 @@ spec:
                 # Fotos de trabajo y el estado efimero de opencode (la DB es
                 # el unico estado duradero).
                 - { name: tmp, mountPath: /tmp }
+              # INFRA-1739: con 1Gi moria OOMKilled (exit 137) a los ~9 s de lanzar
+              # `node --import tsx src/main-pasada.ts` (job 29950890, 12-12, 3/3
+              # intentos, BackoffLimitExceeded). Subido a 2Gi y volvio a morir OOMKilled
+              # (exit 137) a los 28 s, justo al empezar el primer stream al modelo (job
+              # 29952330, 13-12), con menos mensajes que los dias previos: es el proceso,
+              # no los datos. Subido a 4Gi.
               resources:
-                requests: { cpu: 100m, memory: 256Mi }
-                limits: { memory: 1Gi }
+                requests: { cpu: 100m, memory: 512Mi }
+                limits: { memory: 4Gi }
           volumes:
             - name: prompt
               configMap:

@@ -20,7 +20,7 @@ interface MessageReceivedEvent {
 
 /**
  * Telegram: la fila de `messages` la inserta `telegram-sync` al recibir el MISMO
- * evento de NATS (core, at-most-once: `connectors/telegram-sync/sync/nats_consumer.py`),
+ * evento de NATS (`connectors/telegram-sync/sync/nats_consumer.py`, JetStream durable desde DGX-2202),
  * así que el SELECT del embedding puede llegar antes que el INSERT y el mensaje se
  * perdería para siempre. Se reintenta con estas esperas. WhatsApp no lo necesita:
  * el conector escribe su fila antes de publicar.

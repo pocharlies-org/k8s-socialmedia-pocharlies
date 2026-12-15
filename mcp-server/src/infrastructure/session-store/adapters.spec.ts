@@ -1,9 +1,10 @@
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   applyBaileysAuthDir,
   deserializeBaileysAuthPayload,
+  sanitizeBaileysAuthDir,
   serializeBaileysAuthDir,
 } from '@mcp-socialmedia/shared';
 import { deserializeMtcuteSession, serializeMtcuteSession } from '@mcp-socialmedia/shared';
@@ -36,6 +37,57 @@ describe('SC-552 baileys auth-state adapter', () => {
       /unsafe file name/
     );
     expect(() => deserializeBaileysAuthPayload({})).toThrow(/missing `files`/);
+  });
+
+  test('serialize skips baileys .tmp/.bak atomic-write companions', async () => {
+    const src = await mkdtemp(join(tmpdir(), 'baileys-comp-'));
+    await writeFile(join(src, 'creds.json'), '{}');
+    await writeFile(join(src, 'session-1.json'), '{"a":1}');
+    await writeFile(join(src, 'session-1.json.tmp'), '{"a":'); // in-flight write
+    await writeFile(join(src, 'session-1.json.bak'), '{"a":0}'); // rotated backup
+    const payload = await serializeBaileysAuthDir(src);
+    expect(Object.keys(payload.files).sort()).toEqual(['creds.json', 'session-1.json']);
+  });
+
+  test('apply writes atomically: complete content, no leftover .tmp', async () => {
+    const dst = await mkdtemp(join(tmpdir(), 'baileys-atomic-'));
+    await writeFile(join(dst, 'session-1.json'), '{"old":true}');
+    await applyBaileysAuthDir(
+      { files: { 'session-1.json': Buffer.from('{"new":true}').toString('base64') } },
+      dst
+    );
+    // Target is the complete new content, never a partial overwrite.
+    expect(await readFile(join(dst, 'session-1.json'), 'utf-8')).toBe('{"new":true}');
+    expect((await readdir(dst)).filter(f => f.endsWith('.tmp'))).toEqual([]);
+  });
+
+  test('sanitize discards a truncated session file and keeps the rest', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'baileys-sani-'));
+    await writeFile(join(dir, 'creds.json'), '{"me":1}');
+    await writeFile(join(dir, 'session-good.json'), '{"k":1}');
+    await writeFile(join(dir, 'session-bad.json'), '{"preKeyPublic":{"ty":'); // cut mid-JSON
+    const logs: string[] = [];
+    const discarded = await sanitizeBaileysAuthDir(dir, m => logs.push(m));
+    expect(discarded).toEqual(['session-bad.json']);
+    expect((await readdir(dir)).sort()).toEqual(['creds.json', 'session-good.json']);
+    expect(logs[0]).toMatch(/session-bad\.json/);
+  });
+
+  test('sanitize never discards creds.json (a corrupt pairing stays loud)', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'baileys-creds-'));
+    await writeFile(join(dir, 'creds.json'), '{"noiseKey":');
+    const discarded = await sanitizeBaileysAuthDir(dir, () => {});
+    expect(discarded).toEqual([]);
+    expect((await readdir(dir))).toContain('creds.json');
+  });
+
+  test('sanitize leaves a corrupt file that has a valid .bak for baileys to recover', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'baileys-bak-'));
+    await writeFile(join(dir, 'session-x.json'), '{"a":'); // corrupt primary
+    await writeFile(join(dir, 'session-x.json.bak'), '{"a":1}'); // valid backup
+    const discarded = await sanitizeBaileysAuthDir(dir, () => {});
+    expect(discarded).toEqual([]);
+    expect((await readdir(dir)).sort()).toEqual(['session-x.json', 'session-x.json.bak']);
   });
 });
 

@@ -89,6 +89,22 @@ function provider(options: {
       : userAddress(entry) === userAddress(written);
   const state = { blocked: [...options.blocked], writes: [] as string[], reads: 0 };
   const mapping = options.mapping ?? {};
+  // The provider's answer as Baileys' query() returns it: the raw iq node whose
+  // <item jid> entries fetchBlocklist would have mapped (an unanswered query is
+  // `undefined`, which readBlocklist must never turn into an empty list).
+  const blocklistNode = (jids: string[]) => ({
+    tag: 'iq',
+    attrs: { id: 'test', type: 'result', xmlns: 'blocklist', to: 's.whatsapp.net' },
+    content: jids.length
+      ? [
+          {
+            tag: 'list',
+            attrs: {},
+            content: jids.map(jid => ({ tag: 'item', attrs: { jid } })),
+          },
+        ]
+      : [],
+  });
   const socket = {
     signalRepository: {
       lidMapping: {
@@ -96,9 +112,9 @@ function provider(options: {
         getLIDForPN: async (pn: string) => mapping[pn] ?? null,
       },
     },
-    fetchBlocklist: async () => {
+    query: async () => {
       state.reads += 1;
-      return [...state.blocked];
+      return blocklistNode([...state.blocked]);
     },
     updateBlockStatus: async (jid: string, action: string) => {
       state.writes.push(`${action}:${jid}`);
@@ -289,8 +305,8 @@ test('Baileys cannot map PN ↔ LID → 422 identity_unresolved; other refusals 
 });
 
 test('an unusable blocklist answer is 502 on the read and on the write', async () => {
-  for (const answer of [null, undefined, 'no-list', 7]) {
-    const socket = { fetchBlocklist: async () => answer, signalRepository: { lidMapping: {} } };
+  for (const answer of [null, 'no-list', 7]) {
+    const socket = { query: async () => answer, signalRepository: { lidMapping: {} } };
     await assert.rejects(
       readContactBlocked(socket, '123@s.whatsapp.net'),
       fails(502, 'provider_invalid_response')
@@ -300,6 +316,21 @@ test('an unusable blocklist answer is 502 on the read and on the write', async (
       fails(502, 'provider_invalid_response')
     );
   }
+});
+
+test('a blocklist query WhatsApp never answers is 504 timeout, never an empty list', async () => {
+  // Baileys resolves an unanswered query to `undefined` once the socket's
+  // defaultQueryTimeoutMs (10 s, url-config.ts) ends the wait; the read must
+  // fail with that named cause while the caller is still listening.
+  const socket = { query: async () => undefined, signalRepository: { lidMapping: {} } };
+  await assert.rejects(
+    readContactBlocked(socket, '123@s.whatsapp.net'),
+    fails(504, 'timeout', /did not answer the blocklist query/)
+  );
+  await assert.rejects(
+    setContactBlocked(socket, '123@s.whatsapp.net', false),
+    fails(504, 'timeout', /did not answer the blocklist query/)
+  );
 });
 
 // ---------------------------------------------------------------------------

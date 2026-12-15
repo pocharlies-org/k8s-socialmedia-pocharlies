@@ -50,9 +50,9 @@ bindings:
     accounts: [personal, professional, skirmshop, barbelpapis]
 
   # Leila (lays84.mv@gmail.com) — solo su cuenta. `personal` y `professional`
-  # deliberadamente NO. Su WhatsApp se empareja a mano por el QR de
-  # https://whatsapp-leila.lan.e-dani.com/qr/page (criterio 2 de SC-1144:
-  # pendiente del operador; la cuenta esta desplegada pero SIN emparejar).
+  # deliberadamente NO. Su WhatsApp se retiro el 07-12 (item 348: Dani ya no usa
+  # el numero; el conector nunca emparejo) y queda `enabled: false` como
+  # telegram:leila. El binding se mantiene: el nombre `leila` sigue declarado.
   - sub: 66ec6f4f-5f2c-44f6-a3db-0dccba6e1748
     label: leila
     accounts: [leila]

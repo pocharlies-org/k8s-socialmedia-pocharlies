@@ -18,13 +18,8 @@ import { join } from 'path';
 import { PostgresCredentialStore } from '@mcp-socialmedia/shared';
 import { BaileysClient } from '../baileys-client';
 import { getPool } from '../db-writer';
-import { scrubSignalSessionLogs } from '../signal-log-scrub';
 import { createPairingApp, pairingApiEnabledFromEnv, pairingStoreAvailable } from './app';
 import { SessionPool } from './session-pool';
-
-if (!scrubSignalSessionLogs()) {
-  console.error('signal-log-scrub: could not install SessionEntry inspect redaction');
-}
 
 async function main(): Promise<void> {
   const PORT = parseInt(process.env.PORT || '3001', 10);

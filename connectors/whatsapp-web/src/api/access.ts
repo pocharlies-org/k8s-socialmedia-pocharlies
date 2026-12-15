@@ -38,7 +38,9 @@ export function createConnectorAccess(
     password: process.env.UI_AUTH_PASSWORD || '',
   },
   adminToken = process.env.WA_MANUAL_OPEN_ADMIN_TOKEN || sharedSecret,
-  ssoAuthUrl = DEFAULT_UI_SSO_AUTH_URL
+  ssoAuthUrl = DEFAULT_UI_SSO_AUTH_URL,
+  // INFRA-1662: estado del stream para el livenessProbe (kubelet reinicia el pod con 503).
+  liveness?: () => boolean
 ): RequestHandler {
   const hmac = createHMACAuth(sharedSecret);
   return (req, res, next): void => {
@@ -49,6 +51,10 @@ export function createConnectorAccess(
       authorization || req.headers['x-connector-signature'] || req.headers['x-connector-timestamp']
     );
     if (health && !hasCredentials) {
+      if (liveness && !liveness()) {
+        res.status(503).json({ status: 'down' });
+        return;
+      }
       res.json({ status: 'alive' });
       return;
     }

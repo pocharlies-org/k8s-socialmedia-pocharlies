@@ -43,9 +43,10 @@ export interface SocialAccount {
    */
   profile: string;
   /**
-   * Brain instance this account's messages are ingested into (brain-ingest
-   * job). Every account sharing a DB namespace must agree, because the job
-   * ingests per namespace. Defaults to 'personal'.
+   * Brain instance of this account's conversation windows (it picks the
+   * Synapse tenant, brain-windows-synapse). Every account sharing a DB
+   * namespace must agree, because the windows are built per namespace.
+   * Defaults to 'personal'.
    */
   brainInstance: string;
   capabilities: Record<string, boolean>;
@@ -242,6 +243,12 @@ export function defaultRegistry(env: NodeJS.ProcessEnv = process.env): SocialAcc
       accountId: 'leila',
       connectorUrl: env.WHATSAPP_LEILA_URL || 'http://whatsapp-connector-leila:3001',
       brainInstance: 'leila',
+      // 07-12 (item 348): Dani ya no usa el número de Leila. El conector
+      // whatsapp-connector-leila se retira (nunca llegó a emparejarse). La cuenta
+      // queda apagada, como telegram:leila (SC-4749), para no perder el namespace
+      // `leila:` ni su historial. Debe batir con k8s/base/social-accounts.json
+      // (account-registry.spec.ts).
+      enabled: false,
     },
     {
       channel: 'telegram',
@@ -357,7 +364,7 @@ export function socialAccountId(channel: AccountChannel, accountId: string): str
   return `${channel}:${accountId}`;
 }
 
-/** Brain instance for a DB namespace (brain-ingest). Undeclared → undefined. */
+/** Brain instance for a DB namespace (brain-windows). Undeclared → undefined. */
 export function brainInstanceForNamespace(namespace: string): string | undefined {
   return getAccounts(undefined, true).find(a => a.namespace === namespace)?.brainInstance;
 }
