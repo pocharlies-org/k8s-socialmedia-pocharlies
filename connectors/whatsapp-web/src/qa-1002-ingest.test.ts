@@ -277,6 +277,53 @@ test('media request hash: fileName only when set (old keys replay the same send)
 // Ingest
 // ---------------------------------------------------------------------------
 
+// DGX-2106: db-writer marks every AUDIO/PTT row pending, but the voice event
+// used to be gated on live ingest, so an audio replayed by the reconnect
+// backfill (media stored, row pending) never reached `voice-transcribe` and
+// sat "en cola" forever in the console.
+test('a history-replayed voice note publishes eventos.whatsapp.voice.pending', async () => {
+  const { restore } = stubPool(route);
+  const saved = {
+    url: process.env.SYNAPSE_EVENTOS_URL,
+    secret: process.env.WHATSAPP_WEBHOOK_SECRET,
+  };
+  process.env.SYNAPSE_EVENTOS_URL = 'http://gateway.test/eventos';
+  process.env.WHATSAPP_WEBHOOK_SECRET = 's3cr3t';
+  const originalFetch = globalThis.fetch;
+  const posted: string[] = [];
+  globalThis.fetch = (async (_url: unknown, init: unknown) => {
+    posted.push(String((init as { body?: unknown })?.body));
+    return { ok: true, status: 202, text: async () => '' };
+  }) as unknown as typeof fetch;
+  try {
+    const { handlers } = makeClient();
+    await handlers['messages.upsert']({
+      type: 'append',
+      messages: [
+        waMessage({
+          key: { remoteJid: '2222@lid', id: 'AUD1', fromMe: false },
+          message: { audioMessage: { ptt: true, seconds: 102, mimetype: 'audio/ogg' } },
+        }),
+      ],
+    });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const event = posted.find(body => body.includes('eventos.whatsapp.voice.pending'));
+    assert.ok(event, `no voice event published: ${JSON.stringify(posted)}`);
+    assert.match(event, /"messageId":"77"/);
+    assert.match(event, /"waMessageId":"AUD1"/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    restore();
+    for (const [key, value] of [
+      ['SYNAPSE_EVENTOS_URL', saved.url],
+      ['WHATSAPP_WEBHOOK_SECRET', saved.secret],
+    ] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 test('our own media send (append upsert) is stored like live media; history and old appends are not', async () => {
   const { calls, restore } = stubPool(route);
   try {
@@ -436,8 +483,12 @@ test('WhatsApp own account 0@s.whatsapp.net is named "WhatsApp"', async () => {
     );
     const conv = calls.find(c => /INSERT INTO conversations/i.test(c.sql))!;
     assert.equal(conv.params[1], 'WhatsApp');
+    // INFRA-1611: the synthetic 'WhatsApp' is a push name, so it lands in
+    // push_name (params[3]), not the alias column `name` (params[2], unset).
+    // The reader falls back to push_name, so the chat still reads "WhatsApp".
     const part = calls.find(c => /INSERT INTO participants/i.test(c.sql))!;
-    assert.equal(part.params[2], 'WhatsApp');
+    assert.equal(part.params[2], undefined, 'a push name never writes the alias column');
+    assert.equal(part.params[3], 'WhatsApp');
   } finally {
     restore();
   }
@@ -618,6 +669,33 @@ test('GET /chats/:jid/photo: a picture hidden by privacy (not-authorized) is 404
       });
       assert.equal(r.status, 500, 'a real failure is still not "no photo"');
     });
+  } finally {
+    restore();
+  }
+});
+
+// DGX-1587: reading on the phone never reaches the linked session (read state is
+// per-device), so the DB badge stuck at "1" forever. Sending in the chat proves it
+// was open: the fromMe upsert must zero the badge in the store and in the DB.
+test('a message WE send zeroes the phantom unread badge (store + DB)', async () => {
+  const routeCanonical = (sql: string): Rows =>
+    /WITH RECURSIVE hop/i.test(sql)
+      ? [{ id: 'professional:2222@lid', external_id: '2222@lid' }]
+      : route(sql);
+  const { calls, restore } = stubPool(routeCanonical);
+  try {
+    const { client, handlers } = makeClient();
+    const norm = priv(client).normalizeJid('2222@lid');
+    priv(client).chatStore.set(norm, { id: norm, name: 'X', unreadCount: 5 });
+    await handlers['messages.upsert']({
+      type: 'notify',
+      messages: [waMessage({ key: { remoteJid: '2222@lid', id: 'SENT-1', fromMe: true }, message: { conversation: 'va' } })],
+    });
+    await new Promise(r => setTimeout(r, 50)); // setCanonicalChatState is fire-and-forget
+    assert.equal(priv(client).chatStore.get(norm)?.unreadCount, 0, 'in-memory store cleared');
+    const zero = calls.find(c => /UPDATE conversations SET[\s\S]*unread_count = CASE/.test(c.sql));
+    assert.ok(zero, 'DB badge zeroed');
+    assert.equal(zero.params[1], 0);
   } finally {
     restore();
   }

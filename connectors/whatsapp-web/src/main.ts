@@ -15,8 +15,8 @@ import {
   EventType,
   PostgresCredentialStore,
   requireConnectorSecret,
+  notifyAccountState,
 } from '@mcp-socialmedia/shared';
-import { scrubSignalSessionLogs } from './signal-log-scrub';
 import { getPool } from './db-writer';
 import {
   CredentialWriteBack,
@@ -24,17 +24,6 @@ import {
   credentialSessionKeyFromEnv,
   sessionPathForSub,
 } from './credential-session';
-
-// F0.8: redact libsignal SessionEntry console dumps (privKey/rootKey/chainKey
-// Buffers) BEFORE any Baileys socket can open/close a session. Display-only;
-// see signal-log-scrub.ts for the root cause. A failure to patch is loud but
-// non-fatal: the connector must keep delivering messages regardless.
-if (!scrubSignalSessionLogs()) {
-  console.error(
-    'signal-log-scrub: could not install SessionEntry inspect redaction — ' +
-      'libsignal shape changed; session logs may leak private keys'
-  );
-}
 
 const SESSION_PATH = process.env.SESSION_PATH || join(process.cwd(), 'session-data');
 const ENCRYPTION_KEY =
@@ -91,7 +80,13 @@ async function main(): Promise<void> {
 
   const app = express();
   app.use(express.json({ limit: '15mb' })); // large enough for base64 voice notes
-  app.use(createConnectorAccess(CONNECTOR_SHARED_SECRET));
+  // INFRA-1662: el health anónimo (el que consulta el livenessProbe) lo corta este
+  // middleware, no el del router: el callback del stream va aquí.
+  app.use(
+    createConnectorAccess(CONNECTOR_SHARED_SECRET, undefined, undefined, undefined, () =>
+      client.isLivenessOk()
+    )
+  );
   // SC-705: the mcp-server forwards the verified caller identity
   // (`x-user-sub`, from the gateway JWT) on every connector call. Phase 1.5
   // logs it (observable proof the header traverses gateway→mcp-server→
@@ -209,6 +204,11 @@ async function main(): Promise<void> {
   }
 
   await client.connect();
+
+  // DGX-2192 P2: announce the startup state once (no-op unless
+  // DASHBOARD_ACCOUNT_STATE_URL is set). Transitions are announced from the
+  // client; the notifier dedups, so this never double-sends an unchanged state.
+  void notifyAccountState('whatsapp', client.deriveConnectionState());
 
   const shutdown = (): void => {
     console.log('Shutting down...');

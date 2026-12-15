@@ -1,7 +1,7 @@
 # ARCHITECTURE.md — k8s-socialmedia-pocharlies
 
 > `mcp-socialmedia` (el repo GitHub histórico se llama `whatsappmcp`): conectores de WhatsApp, Telegram e Instagram, servidor MCP y
-> manifiestos. Guarda mensajes en Postgres+pgvector, caché Redis, ficheros MinIO, eventos NATS. **Monorepo código + k8s.**
+> manifiestos. Guarda mensajes en Postgres+pgvector, caché Redis, ficheros en OVH Object Storage (S3), eventos NATS. **Monorepo código + k8s.**
 > Escrito por `architect` (SC-1426).
 
 ## 1. Clientes y versiones
@@ -11,9 +11,10 @@
 | `whatsapp-connector` (Baileys, :3001), `telegram-connector` (gramjs, :3002), `telegram-sync` (telethon, :3080), `instagram-connector` (:3003) | `connectors/*` | imágenes por `tag@digest` (p. ej. instagram `sha-985a199ea567@sha256:38c14176…`; pool `v1.3.57`) | ArgoCD app `socialmedia` |
 | `mcp-server` (:3000) y `mcp-sse` (:3010), superficie en `contracts/socialmedia-tools.json` | `mcp-server/src` | digest del `mcp-server`, compartido con los CronJobs de digest | ídem |
 | Puente Synapse | `connectors/whatsapp-synapse-bridge` | digest | ídem |
+| Workers residentes por evento: `brain-windows` (ventanas → `brain_window.*`, despierta con el `pg_notify('brain_windows_changes')` de la migración 045, SC-5926) y `whatsapp-voice-transcribe` (consume `eventos.whatsapp.voice.pending`, DGX-1640) | `mcp-server/src/jobs/brain-windows.ts`, `voice-transcribe-worker.ts`; `k8s/base/manifest.yaml`, `whatsapp-voice.yaml` | el pin de `mcp-server` | ídem (Deployment `replicas: 1`; nada de CronJob que relea por reloj) |
 | `correo-bridge` (:8080), provider de `correo.connector.v1` (DGX-1235) | `connectors/correo-bridge`, `k8s/base/correo-bridge.yaml` | inerte (`replicas: 0`); el pin `tag@digest` entra con su primer release | ídem |
 | API de emparejamientos por sub: `social-api` (:3020, imagen `mcp-server`), `whatsapp-pairing` (:3001, imagen del conector, `src/pairing/main.ts`), `telegram-pairing` (:3002) | `k8s/base/social-pairing.yaml` | `social-api`: el `images:` del overlay prod (el pin de `mcp-server`); `whatsapp-pairing` y `telegram-pairing`: sus propias secciones de `k8s/overlays/prod/patch-image.yaml`, que no siguen a los conectores de la casa | ídem |
-| `dgx-messages` (consola, ns `messages`) | fuera de este repo | su propia imagen | cliente de `social-api` (`SOCIAL_API_ALLOWED_AZP=dgx-messages`, `networkpolicy-social-pairing.yaml`); lee los adjuntos de `socialmedia-media` (:9000, `networkpolicy.yaml`) |
+| `dgx-messages` (consola, ns `messages`) | fuera de este repo | su propia imagen | cliente de `social-api` (`SOCIAL_API_ALLOWED_AZP=dgx-messages,oauth2-proxy`, `networkpolicy-social-pairing.yaml`); lee los adjuntos de `socialmedia-media` (:9000, `networkpolicy.yaml`) |
 
 `whatsapp-cloud-connector` (:3004, `connectors/whatsapp-cloud`) no está desplegado: CI construye su imagen pero no hay manifiesto en `k8s/` (la Cloud API se
 eliminó el 27-05, ver `CLAUDE.md`); su código sigue en el repo y usa `verifyMetaSignature` (§4).
@@ -23,12 +24,14 @@ Los clientes de producto (Hermes, Claude, Synapse) consumen el MCP vía AgentGat
 
 ## 2. Dependencias, en ambos sentidos
 
-- **Depende de** — Postgres compartido + pgvector, Redis/Valkey, MinIO, NATS (`whatsapp-mcp-nats.whatsapp-mcp`), LiteLLM, Meta Graph/Cloud
-  API, Baileys parcheado (`patches/@whiskeysockets__baileys@7.0.0-rc13.patch`), Harbor, 1Password/ExternalSecrets.
-- **Búsqueda semántica → `skirmshop-brain`** (API `POST /instances/{instancia}/search`, `BRAIN_SEARCH_URL`; clave con alcance
-  `BRAIN_MESSAGING_SEARCH_KEY`, Secret `whatsapp-mcp-brain-search` (item 1Password `brain-messaging-search`) montado solo en `mcp-sse`, INFRA-637:
-  el brain exige `filters.account`). Hacia el otro lado, el brain depende de
-  `brain-windows` (este repo) para su contenido.
+- **Frontera con Synapse (DGX-1982)** — este repo y `dgx-messages` son un producto que se instala sin la plataforma: la regla y
+  la tabla «Dónde va cada cosa» viven en `dgx-messages/ARCHITECTURE.md` §«Frontera con Synapse» (fuente única; aquí no se copian).
+  Un arreglo de las épicas DGX-1982/1983/1984 que mueva una pieza de aquí actualiza esa tabla en el mismo cambio.
+- **Depende de** — Postgres compartido + pgvector, Redis/Valkey, OVH Object Storage (`skirmshop-drive`, legacy `socialmedia-media`), NATS (`whatsapp-mcp-nats.whatsapp-mcp`), LiteLLM, Meta Graph/Cloud
+  API, Baileys 7.1.0 parcheado (`patches/@whiskeysockets__baileys@7.1.0.patch` + `patches/protococktail@1.1029496320.1.patch`), Harbor, 1Password/ExternalSecrets.
+- **Búsqueda semántica → Hindsight** (banco `personal`, ruta de máquina `/hindsight-personal` de AgentGateway con el principal
+  `socialmedia-hindsight` de solo lectura; SC-4304 S8; SC-5827 retiró el Brain y Qdrant). Hacia el otro lado, Hindsight depende de
+  `brain-windows` (este repo) para su contenido: publica `brain_window.*` por Synapse y `synapse-adapter-hindsight` lo retiene.
 - **Núcleo de «correo» (DGX-1235)** — `correo-bridge` mete en el núcleo (`correo-machine.correo`, `POST /v2/mensajes/{conector}` de
   `correo.ingest.v2`) cada mensaje 1:1 de las cuentas profesionales de WhatsApp y Telegram, sin texto, y le sirve la lectura en vivo de
   `correo.connector.v1`. Hacia el otro lado, el núcleo llama a sus rutas de lectura con la clave de cada conector.
@@ -38,7 +41,7 @@ Los clientes de producto (Hermes, Claude, Synapse) consumen el MCP vía AgentGat
 - **Consumidor nuevo `sauvage-verificacion` (INFRA-745, INFRA-125 A)** — CronJob `sauvage-verificacion-diaria`
   (ns `whatsapp-mcp`, miembro del workspace `sauvage-verificacion/`, imagen `whatsappmcp-sauvage-verificacion`):
   auditoría diaria de la cara visible en la foto de perfil de los miembros del grupo Sauvage verificado e informe a
-  Dani. Depende de: rutas HTTP del conector Telegram (`GET /chats/:id/participants`, `GET /peers/:id/photo` por
+  Dani. Depende de: rutas HTTP del conector Telegram (`GET /chats/:id/participants`, `GET /peers/:id/photos` por
   `professional`; `POST /messages/:chatId` por `personal`, firma `CONNECTOR_SHARED_SECRET`), LiteLLM con
   `qwen38-flash-next-uncensored` (`OPENAI_API_KEY` = clave `socialmedia`; el alta del alias en la clave es de devops),
   y Postgres `whatsappmcp` (tablas propias de la migración 042). Cero clientes MTProto: la sesión es propiedad del
@@ -65,7 +68,7 @@ Los clientes de producto (Hermes, Claude, Synapse) consumen el MCP vía AgentGat
 | Python (telethon) | `connectors/telegram-sync` | ingesta Telegram | — |
 | `scripts/render-connectors.py` | PyYAML 6.0.2 | **genera** `generated/connectors.yaml` desde una fuente única | editar el generado a mano |
 | Kustomize base + overlays | — | render | Helm |
-| Búsqueda semántica de mensajes | brain (`/instances/{instancia}/search`) | la lectura **ya no usa pgvector ni embeddings de LiteLLM**; sin clave o con el brain caído contesta Postgres full-text y lo dice (`fallbackReason`); el escritor (`EmbeddingJob` → `message_embeddings`, pgvector) sigue activo y queda como deuda: retirarlo es otro cambio, con el cierre de INFRA-486 | embeber el query en este repo |
+| Búsqueda semántica de mensajes | Hindsight (banco `personal`, `/hindsight-personal`) | la lectura **ya no usa pgvector ni embeddings de LiteLLM**; sin Hindsight configurado, sin banco para la cuenta o con Hindsight caído contesta Postgres full-text y lo dice (`fallbackReason`); el escritor (`EmbeddingJob` → `message_embeddings`, pgvector) sigue activo y queda como deuda: retirarlo es otro cambio, con el cierre de INFRA-486 | embeber el query en este repo |
 
 ## 4. Componentes compartidos
 
@@ -86,7 +89,7 @@ Los clientes de producto (Hermes, Claude, Synapse) consumen el MCP vía AgentGat
 | Eventos efímeros al dashboard (escribiendo, reacciones entrantes), firmados con la clave del conector | `notifyDashboard(path, payload)` | `shared/src/utils/dashboard-notifier.ts` | `baileys-client.ts` (whatsapp-web) y `telegram-client.ts` |
 | Clave opaca por cuenta (`personal` sin prefijo, el resto namespaceadas — migración 002) | `mcp-server/src/domain/account.ts` (`accountKey` / `normalizeAccount`) — **la única con guard**: `accountKey` lanza `Cross-account identifier` si el id ya está namespaced a otra cuenta (SKIRM-107); sin `normalizeAccount` dentro, porque la búsqueda sin cuenta (`inEveryNamespace`, `brainScopes`) recorre también cuentas deshabilitadas | `mcp-server/src/domain/` | MCP y job de embeddings. Dos **espejos sin guard** de la misma regla (no pueden importar TS): `connectors/whatsapp-web/src/db-writer.ts` `accountKey` y `connectors/telegram-sync/sync/db.py` `account_key`. No llevan el guard porque cada proceso escribe solo su cuenta (`CONNECTOR_ACCOUNT`) y los ids vienen del proveedor (un JID nativo no lleva estos prefijos); cambiar la regla en una sin las otras deja mensajes sin embedding |
 | Recuperación de medios de Telegram (reintento con espera creciente, estado en `messages.metadata`) | `media_recovery.run` + `db.pending_media` / `db.media_transaction` / `db.media_result` | `connectors/telegram-sync/sync/` | `telegram-sync` (una tarea por cuenta, junto al consumidor NATS y la historia); pide el mensaje exacto a `GET /api/v1/messages/single/:chatId/:msgId` y los bytes a `.../messages/media/...` del conector |
-| Andamiaje de un puente NATS (dedup, jid propio, helpers de config, `normalizeJid`, suscripción con reconexión) | `DedupCache`, `MeCache`, `requireEnv`/`optionalEnv`/`httpUrl`/`intEnv`/`trackingOptInBaseUrl`/`ConfigError`, `normalizeJid`, `NatsSubscriber` (DGX-1235 B0) | `shared/src/bridge/` | `whatsapp-synapse-bridge` y `correo-bridge`; el filtro, el cliente del gateway y las métricas siguen en cada puente |
+| Andamiaje de un puente NATS (dedup, jid propio, helpers de config, `normalizeJid`, suscripción con reconexión) | `DedupCache`, `MeCache`, `requireEnv`/`optionalEnv`/`httpUrl`/`intEnv`/`ConfigError`, `normalizeJid`, `NatsSubscriber` (DGX-1235 B0) | `shared/src/bridge/` | `whatsapp-synapse-bridge` y `correo-bridge`; el filtro, el cliente del gateway y las métricas siguen en cada puente |
 
 ## 5. Cómo se construye aquí
 
@@ -110,8 +113,9 @@ Total de casos Jest: **pendiente de medir**.
 
 ## 7. CI/CD y despliegue
 
-- `ci.yml` (`arc-k8s`): render-check del generado, tests de Node/Python (el job de `telegram-sync` levanta un PostgreSQL 16 efímero, `TELEGRAM_SYNC_TEST_DATABASE_URL`); `release.yml` (`workflow_dispatch`) →
+- `ci.yml` (`arc-k8s`): render-check del generado, tests de Node/Python (el job de `telegram-sync` levanta un PostgreSQL 16 efímero, `TELEGRAM_SYNC_TEST_DATABASE_URL`, y un `nats-server -js` fijado por sha256, `NATS_TEST_URL`); `release.yml` (`workflow_dispatch`) →
   `reusable-release.yml@5cbfd9dd…`; `release-instagram.yml`, `release-telegram-albums.yml`, `promote-telegram-albums.yml`, `deploy-stg.yml`.
+- Promoción a producción (dos trampas del dispatch, DGX-1999, 01-12): hay que pasar SIEMPRE `image_tag` explícito (sin ella el workflow intenta usar `deploy/prod` como tag y muere en «Determine image tag»), y un re-dispatch sobre el MISMO head muere en colisión del tag inmutable `sha-<commit>` (el build no es reproducible: otro digest) — ante un fallo, subir el head con un commit nuevo y pedir el siguiente `image_tag` libre (el siguiente libre se ve con `crane ls harbor.lan.e-dani.com/homelab/whatsappmcp-mcp-server | sort -V | tail`; las sesiones liberan tags en paralelo y el contador se pisa).
 - Despliegue: build de imagen → PR que sube `tag@digest` en `k8s/overlays/prod` → merge a `deploy/prod` → ArgoCD. **Validación en producción**:
   `social_list_accounts`/`social_validate_account` vía `/social`, un mensaje de prueba, estado de sesión de WhatsApp. Synced ≠ funcionando.
   Pendiente de ejecutar.
@@ -149,17 +153,26 @@ Total de casos Jest: **pendiente de medir**.
   Telegram lleva `DATABASE_URL` desde B2 (`render-connectors.py`); sin clave no abre la base. Sin purga todavía (pocas filas: solo respuestas
   de Postia); el seguimiento para extraer el núcleo común de `send-idempotency` a `shared` es del tech-lead (B2.9).
 - Nombres heredados: directorio `mcp-socialmedia`, repo `whatsappmcp`, imágenes `whatsappmcp-*`: no renombrar (rompe pins y contratos).
-- Hosts `*.lan.e-dani.com` de los conectores de WhatsApp (`whatsapp`, `whatsapp-pro`, `whatsapp-leila`; IngressRoutes generadas por `render-connectors.py`): `/api/public` va a `connector-public-api-deny`; `/qr` **y el resto del host** (`/api/v1/*`, `/status`) van tras `sso-chain` (ns `keycloak`, SKIRM-110; antes solo `/qr`, y `GET /api/v1/auth/qr` de leila respondía 200 sin credencial en la LAN). Los clientes de máquina no usan esos hosts: llaman al Service interno (`<conector>.whatsapp-mcp.svc.cluster.local:3001`, con el HMAC); un cliente nuevo que apunte a un host `.lan` recibe la redirección a Keycloak.
+- Hosts `*.lan.e-dani.com` de los conectores de WhatsApp (`whatsapp`, `whatsapp-pro`; IngressRoutes generadas por `render-connectors.py`): `/api/public` va a `connector-public-api-deny`; `/qr` **y el resto del host** (`/api/v1/*`, `/status`) van tras `sso-chain` (ns `keycloak`, SKIRM-110; antes solo `/qr`, y `GET /api/v1/auth/qr` de leila respondía 200 sin credencial en la LAN). Los clientes de máquina no usan esos hosts: llaman al Service interno (`<conector>.whatsapp-mcp.svc.cluster.local:3001`, con el HMAC); un cliente nuevo que apunte a un host `.lan` recibe la redirección a Keycloak.
 - WhatsApp Web personal usa sesión persistente: perderla exige re-emparejar (`http.whatsapp-pairing…`).
+- **Telegram recupera lo perdido al reiniciar (DGX-2202).** Los conectores de la casa guardan el estado de mtcute (pts/qts/date/seq, peers y
+  la auth key) en `/app/persistent-session/mtcute.sqlite` (`node:sqlite`, fichero 0600) sobre su PVC `telegram-session-local-<cuenta>`
+  (`local-path-retain`, hostPath `/opt/local-path-provisioner` en sauvage, `Prune=false,Delete=false`) y arrancan con `updates.catchUp`; el
+  Secret sigue mandando sobre la clave (`sessionForce` en cada arranque). Una réplica y `Recreate`: nunca dos pods con la misma sesión.
+  telegram-sync lee `telegram.MessageReceived`/`MessageEdited` del stream JetStream `telegram` (72 h / 256 MiB, contrato
+  `nats.telegram-sync.jetstream-stream.v1`) con durables por cuenta; el backfill de 30 min es la red. **Al desmantelar un conector de
+  Telegram** (condición de security, DGX-2202): ArgoCD no borra el PVC ni el PV `Retain`, y la carpeta guarda la auth key en claro: borrar el
+  PVC y el PV a mano y, en sauvage, `/opt/local-path-provisioner/pvc-<uid>_whatsapp-mcp_telegram-session-local-<cuenta>`; revocar además la
+  sesión en Telegram si la cuenta no vuelve.
 - `auto-reply-worker` personal está deshabilitado (tombstone): las respuestas de WhatsApp Business las lleva Synapse.
-- `leila` comparte la instancia `personal` del brain y se aísla por `filters.account` (cada fragmento y cada fila se ligan a la cuenta de su consulta). Una instancia por cuenta (decisión INFRA-487) espera al ingest de `leila` en su vault: INFRA-554 (y INFRA-602 para los 43 puntos `account=leila`). `BRAIN_MESSAGING_SEARCH_KEY` (INFRA-637) llega a `mcp-sse` por el ExternalSecret `whatsapp-mcp-brain-search` (item `brain-messaging-search`, el mismo que lee el brain: lo compara por igualdad), con `secretKeyRef` **sin `optional`**: `mcp-sse` es `Recreate` con `hostPort: 3010`, así que sin el Secret el pod no arranca y cae todo `/social`; el item se crea antes de fusionar. Con el brain caído o un valor distinto (401) la búsqueda cae a texto con `fallbackReason`. `mcp-sse` espera al brain `BRAIN_SEARCH_TIMEOUT_MS=30000` (INFRA-743; el código corta a 10 s por defecto y las lecturas frías de Qdrant tardan 2–50 s, INFRA-744); lo que hay delante lo admite (AgentGateway `/social` `requestTimeout: 120s`). `mcp-server` no la monta: nadie lo llama (el gateway va a `mcp-sse:3010`). ArgoCD no evalúa la salud de un ExternalSecret aquí: la sync-wave `-1` del ES ordena su creación, no espera al Secret.
+- `leila` no tiene banco en Hindsight (solo `personal`): su búsqueda semántica contesta la de texto con `fallbackReason`; su `brainInstance` (INFRA-554) solo decide el tenant de Synapse de sus ventanas.
 - Envío 1:1 sin tctoken (SKIRM-92): `outbound_history` cuenta cualquier OUTBOUND no fallido de la conversación canónica (enviado desde el móvil del dueño o por el conector tras el guard). Un envío que WhatsApp rechaza con 463 solo deja de contar si `setMessageStatus` (`'failed'`) llega después de que exista la fila; un ack muy temprano la deja contando.
 - Medios de Telegram (SKIRM-101): el estado de reintento vive en `messages.metadata` (`media_status` retry/stored/unavailable/deleted,
   `media_attempts`, `media_next_retry` en epoch), sin tabla ni columna. Cada fallo espera 30 s duplicando por intento hasta 3600 s, o el `Retry-After` de un
   429 si es mayor. La 8.ª falla contada (`MEDIA_RECOVERY_MAX_ATTEMPTS`, 8 por defecto) deja el mensaje `unavailable` y `pending_media` y los elegibles del
   atraso ya no lo eligen (siguen en `total_missing`); un 429 o un 503 del conector espera pero no cuenta. El recuperador corre cada `MEDIA_RECOVERY_INTERVAL_S` (60 s por defecto: sus dos consultas barren `messages` en `personal`, 0,3 a 0,8 s)
   y toma 5 mensajes por ciclo. Tiempo real e historia no cambian: solo el recuperador reintenta; comparten con él `db.media_transaction`
-  (`SELECT … FOR UPDATE` del mensaje, que se mantiene durante la descarga y la subida a MinIO: `idle_in_transaction_session_timeout` debe ser 0 o
+  (`SELECT … FOR UPDATE` del mensaje, que se mantiene durante la descarga y la subida a S3: `idle_in_transaction_session_timeout` debe ser 0 o
   mayor que `CONNECTOR_MEDIA_TIMEOUT`, 150 s). `attachments` de prod solo guarda la clave en `file_url` (no hay `storage_key`). El primer arranque lanza el
   atraso entero. El conector corta una descarga de medio a los 120 s y la foto de perfil a los 20 s (504), un `FLOOD_WAIT` sale como 429 y se conserva
   el `Proxy` de `telegramReadClient`: mtcute pasa `floodSleepThreshold: Infinity` explícito en sus descargas y `withParams()` deja ganar los parámetros explícitos.
@@ -177,10 +190,10 @@ Total de casos Jest: **pendiente de medir**.
   el Deployment `mcp-server` es el ingestor y no firma). Ausente o vacía, el proceso no arranca. El valor por defecto del repositorio (`dev-secret-change-in-production`) registra un error,
   una vez por proceso, y arranca; con `CONNECTOR_SECRET_STRICT=true` en el Deployment, lo rechaza y el proceso no arranca. Así un pin de la imagen nunca depende del orden en que se cambia la
   clave, y el estricto se activa donde y cuando la clave propia ya está puesta.
-  **Cómo se activa**: por Deployment, igual en `mcp-sse` y en los tres conectores de WhatsApp, en `k8s/overlays/prod` (parche del Deployment, junto al pin de su imagen en
-  `patch-image.yaml`), **nunca en `base/`**: una variable nueva en la plantilla del pod reinicia los tres conectores fuera de la ventana (SKIRM-88). Orden: (1) la clave propia en el Secret,
+  **Cómo se activa**: por Deployment, igual en `mcp-sse` y en los dos conectores de WhatsApp, en `k8s/overlays/prod` (parche del Deployment, junto al pin de su imagen en
+  `patch-image.yaml`), **nunca en `base/`**: una variable nueva en la plantilla del pod reinicia los dos conectores fuera de la ventana (SKIRM-88). Orden: (1) la clave propia en el Secret,
   (2) comprobar por sha256, sin imprimirla, que ya no es el valor por defecto, (3) `mcp-sse`: pin de la imagen de `mcp-server` y el interruptor en el mismo commit, (4) un conector cada vez
-  (leila, professional, personal) con su pin y su interruptor en el mismo commit, con `restartCount` estable y la sesión sin re-emparejar. El interruptor se retira cuando el estricto pase a
+  (professional, personal) con su pin y su interruptor en el mismo commit, con `restartCount` estable y la sesión sin re-emparejar. El interruptor se retira cuando el estricto pase a
   ser el valor por defecto (SC-2149). Prueba de cierre: un GET firmado con el valor por defecto a `/api/public/chats` responde 401 en cada conector.
 - `/api/public/*` del conector de Telegram (SKIRM-111): `dialogs`, `messages/:chatId` y `send/:chatId` exigen la firma HMAC del conector (`createPublicRouter` en
   `connectors/telegram/src/api/public-routes.ts`, con el `authMiddleware` de `/api/v1`; no hay ruta de Traefik hacia Telegram, llegan los pods del namespace, el dashboard y el host). Un GET firma `{}`;
@@ -209,7 +222,7 @@ Total de casos Jest: **pendiente de medir**.
 - Un borrado que llega antes de su post (SKIRM-106): para un post de canal o un estado, `handleInboundMutation` anota en memoria (`noteRevokeBeforePost` en `statuses.ts`) el revoke que no encontró fila, con clave `<chat>|<id de WhatsApp>` tal como llega (antes de componer el id y sin prefijo de cuenta, así ni el orden de llegada ni el id compuesto dan la tumba a otro canal), y `ingestMessage` la consume (`takeRevokeBeforePost`) justo después de guardar el post y lo marca borrado como cualquier revoke (el contenido se queda y sale `message-update DELETED`). Como mucho 2000 anotaciones (sale la más antigua) y 24 h de vida. **Límite**: no sobrevive a un reinicio y cubre la carrera dentro de un proceso (lote de reconexión, historia); una tumba durable sería una migración 022 aparte. Dos líneas `info` para medirla: «found no post: remembered» y «arrived before its post: applied».
 - **Serving por sub (SC-705/SC-1144, WhatsApp por usuario).** Un usuario humano no comparte el proceso del
   conector de casa: cada sesión emparejada se sirve desde SU Deployment nombrado
-  (`whatsapp-connector-<accountId>`, p. ej. `whatsapp-connector-leila` en ns `whatsapp-mcp`),
+  (`whatsapp-connector-<accountId>` en ns `whatsapp-mcp`; el único que hubo, el de `leila`, se retiró el 07-12, item 348),
   generado desde `k8s/base/social-accounts.json` con `python3 scripts/render-connectors.py` (única vía a
   `k8s/base/generated/connectors.yaml`; nunca a mano — CI `--check`). La sesión del almacén cifrado
   (`shared/src/session-store/`, tabla `user_channel_credentials` en la DB `whatsappmcp`) se selecciona por
@@ -242,8 +255,8 @@ Total de casos Jest: **pendiente de medir**.
 - **Serving por sub en Telegram (SC-705/SC-1145, P2 del mismo camino).** Mismo patrón que WhatsApp (arriba) con tres
   particularidades. (1) La entrada del registro lleva `deploy.sessionSecretKey: null` **obligado**: por defecto el
   renderizador pediría la clave `TELEGRAM_SESSION_STRING_<ID>` del Secret `whatsapp-mcp-secrets`, que no existe para
-  los subs → `CreateContainerConfigError`; el generador emite connector+sync por cuenta (`telegram-connector-<id>` :3002,
-  `telegram-sync-<id>` :3080 en sauvage), y el bloque `deploy` de Telegram **no admite env extra** (a diferencia del de
+  los subs → `CreateContainerConfigError`; el generador emite connector+sync por cuenta (`telegram-connector-<id>` :3002 y
+  `telegram-sync-<id>` :3080, los dos en sauvage), y el bloque `deploy` de Telegram **no admite env extra** (a diferencia del de
   WhatsApp): flag, session key y vaciado van en el overlay. (2) **H2 — vaciado `TELEGRAM_SESSION_STRING=""`** en
   `k8s/overlays/prod/patch-credential-store.yaml`: con `sessionSecretKey: null` la sesión de casa entraría por el
   `envFrom` compartido y `resolveCredential` (`connectors/telegram/src/credential-session.ts`) haría

@@ -57,7 +57,9 @@ def retry_after(response: httpx.Response) -> float:
 
 
 def is_throttled(error: Exception) -> bool:
-    return isinstance(error, httpx.HTTPStatusError) and error.response.status_code in (429, 503)
+    # 401/403 = the connector refused our HMAC (e.g. a rotated CONNECTOR_SHARED_SECRET not yet
+    # rolled out): not the message's fault, so like a throttle it waits without spending an attempt.
+    return isinstance(error, httpx.HTTPStatusError) and error.response.status_code in (401, 403, 429, 503)
 
 # Default in-cluster connector service per account (overridable via CONNECTOR_BASE_URL).
 _DEFAULT_BASE = {
@@ -136,6 +138,12 @@ class ConnectorClient:
         r = await self._get_v1("/dialogs")
         r.raise_for_status()
         return r.json().get("dialogs", [])
+
+    async def get_bot_commands(self, chat_id: str) -> list[dict]:
+        """[{command, description, bot}] — DGX-1921. [] when the chat has no bots."""
+        r = await self._get_v1(f"/chats/{chat_id}/bot-commands")
+        r.raise_for_status()
+        return r.json().get("commands", [])
 
     async def get_messages(self, chat_id: str, limit: int = 100,
                            offset_id: Optional[int] = None) -> list[dict]:

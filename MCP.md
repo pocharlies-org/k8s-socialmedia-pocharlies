@@ -253,7 +253,7 @@ Other canonical operations arrive from this MCP contract through Tool Search.
 ## Pairing API (per-user, outside the MCP contract)
 
 The tools above act on the configured house accounts (`personal`,
-`professional`, `leila` — see `CLAUDE.md`); pairing a user's own WhatsApp or
+`professional` — see `CLAUDE.md`); pairing a user's own WhatsApp or
 Telegram device is not an MCP tool. It is a separate REST surface,
 `social-api`: every request is keyed by the `sub` claim of a Keycloak JWT, the
 session is served by a per-sub pool (`whatsapp-pairing`, `telegram-pairing`)

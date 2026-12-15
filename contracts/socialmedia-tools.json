@@ -2,7 +2,7 @@
   "schemaVersion": "2.0",
   "service": "socialmedia",
   "digestAlgorithm": "sha256",
-  "digest": "sha256:d6465bb5a49b38085ae01e1393c445a6d896a4bae850c17eda3cdbbfe25a2323",
+  "digest": "sha256:9bfbd65cc7e13d4e9da39e821c8521e4deafe072875856bda2302f2526a00b3d",
   "tools": [
     {
       "name": "social_approve_draft",
@@ -7568,7 +7568,7 @@
     {
       "name": "social_manage_chat",
       "title": "Manage Telegram chat",
-      "description": "Change Telegram title, description, photo or forum mode.",
+      "description": "Change Telegram title, description, photo or forum mode; deleteChat deletes the supergroup/channel and leaveChat exits it with this account. deleteChat and leaveChat require confirm=true and idempotencyKey: a missing or false confirm is refused with confirmation_required and nothing goes out to Telegram. Both write one audit row (also failed attempts) under the verified caller; if the row cannot be written the mutation is refused with audit_unavailable. The four setting actions are unchanged.",
       "effect": "externalWrite",
       "authScope": "social.write",
       "capability": "chats.manage",
@@ -7607,7 +7607,9 @@
               "setTitle",
               "setDescription",
               "setPhoto",
-              "setForumEnabled"
+              "setForumEnabled",
+              "deleteChat",
+              "leaveChat"
             ]
           },
           "title": {
@@ -7623,6 +7625,10 @@
           },
           "enabled": {
             "type": "boolean"
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true for deleteChat and leaveChat; missing or false is refused with confirmation_required before any connector call. Not required for the four setting actions."
           }
         },
         "required": [
@@ -8939,6 +8945,170 @@
       }
     },
     {
+      "name": "social_manage_notifications",
+      "title": "Manage iOS notifications",
+      "description": "Per-chat iOS notification policy for the house (DGX-1999): set/get/list. mode `instant` = banner normal por mensaje entrante (con `coalesceS` de segundos para agrupar ráfagas en un banner), `silent` = nada (defecto: un chat sin fila es silent), `digest` = un banner al día con resumen LLM de las últimas 24 h. `target` es el conversationId tal cual lo dan los eventos/`social_list_conversations` (jid de WhatsApp o id de Telegram).",
+      "effect": "internalWrite",
+      "authScope": "social.write",
+      "capability": "notifications.manage",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "set",
+              "get",
+              "list"
+            ]
+          },
+          "target": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "instant",
+              "silent",
+              "digest"
+            ]
+          },
+          "coalesceS": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3600
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ok",
+          "status",
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "accepted",
+              "delivered",
+              "read",
+              "conflict",
+              "outcome_unknown",
+              "failed"
+            ]
+          },
+          "data": {},
+          "meta": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "source": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "asOf",
+                  "completeness"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "providerQuery",
+                      "providerSync",
+                      "localIndex"
+                    ]
+                  },
+                  "asOf": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "completeness": {
+                    "type": "string",
+                    "enum": [
+                      "complete",
+                      "partial",
+                      "unknown"
+                    ]
+                  }
+                }
+              },
+              "replayed": {
+                "type": "boolean"
+              },
+              "partialErrors": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "properties": {
+                    "channel": {
+                      "type": "string",
+                      "enum": [
+                        "whatsapp",
+                        "telegram",
+                        "instagram"
+                      ],
+                      "description": "Provider channel. Numeric targets never imply a channel."
+                    },
+                    "accountId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Configured provider account, for example 'personal', 'professional' or 'leila' (WhatsApp), 'skirmshop'/'barbelpapis' (Instagram). With SOCIAL_IDENTITY_BINDING=on it must be bound to the verified caller."
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "error": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {}
+            }
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
       "name": "social_manage_session",
       "title": "Manage provider session",
       "description": "Renew a WhatsApp QR session, repair a WhatsApp group encryption session, or start Instagram pairing for the verified user (action=startPairing on channel=instagram returns the Instagram Login authorize link; it needs no accountId and only works when the call carries the gateway-verified user identity).",
@@ -9339,6 +9509,314 @@
       }
     },
     {
+      "name": "social_moderate_members",
+      "title": "Moderate Telegram members",
+      "description": "Ban, unban, kick, restrict or unrestrict one member of a Telegram supergroup or channel, or read this account's own admin rights (get_admin_rights). Telegram only. target (chat) and userId are numeric Telegram ids — marked ids like -1001234567890 included — never @usernames. ban, kick and restrict require reason and confirm=true: a missing or false confirm is refused with confirmation_required and nothing goes out to Telegram. Every mutation writes one audit row (also failed ones) under the verified caller; if the audit row cannot be written the mutation is refused with audit_unavailable. get_admin_rights reads rights and is not audited.",
+      "effect": "destructive",
+      "authScope": "social.write",
+      "capability": "members.moderate",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "type": "string",
+            "enum": [
+              "whatsapp",
+              "telegram",
+              "instagram"
+            ],
+            "description": "Provider channel. Numeric targets never imply a channel."
+          },
+          "accountId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Configured provider account, for example 'personal', 'professional' or 'leila' (WhatsApp), 'skirmshop'/'barbelpapis' (Instagram). With SOCIAL_IDENTITY_BINDING=on it must be bound to the verified caller."
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Provider-native peer, group, conversation or media target."
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Replay key. Reusing it with a different payload returns conflict."
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "ban",
+              "unban",
+              "kick",
+              "restrict",
+              "unrestrict",
+              "get_admin_rights"
+            ]
+          },
+          "userId": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "Numeric Telegram user id of the member (never @username). Required for every action except get_admin_rights, where it does not apply."
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "Why: required for ban, kick and restrict; stored in the audit row."
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time",
+            "description": "ISO-8601 end of the ban or restriction. Only ban and restrict."
+          },
+          "restriction": {
+            "type": "string",
+            "enum": [
+              "mute",
+              "no_media",
+              "no_invite",
+              "read_only"
+            ],
+            "description": "Closed restriction set (mute = no sending of any kind; no_media = everything of mute except plain messages; no_invite = cannot invite; read_only = mute + no invite, pin or change info). Required for restrict, refused for other actions."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Must be true for ban, kick and restrict; missing or false is refused with confirmation_required before any connector call."
+          }
+        },
+        "required": [
+          "channel",
+          "accountId",
+          "target",
+          "action"
+        ],
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "action": {
+                  "enum": [
+                    "ban",
+                    "unban",
+                    "kick",
+                    "restrict",
+                    "unrestrict"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "userId"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "action": {
+                  "enum": [
+                    "ban",
+                    "kick",
+                    "restrict"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "reason"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "action": {
+                  "const": "restrict"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "restriction"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "action": {
+                  "enum": [
+                    "ban",
+                    "unban",
+                    "kick",
+                    "unrestrict",
+                    "get_admin_rights"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "not": {
+                "required": [
+                  "restriction"
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "action": {
+                  "enum": [
+                    "unban",
+                    "kick",
+                    "unrestrict",
+                    "get_admin_rights"
+                  ]
+                }
+              }
+            },
+            "then": {
+              "not": {
+                "required": [
+                  "until"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ok",
+          "status",
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "accepted",
+              "delivered",
+              "read",
+              "conflict",
+              "outcome_unknown",
+              "failed"
+            ]
+          },
+          "data": {},
+          "meta": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "source": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "asOf",
+                  "completeness"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "providerQuery",
+                      "providerSync",
+                      "localIndex"
+                    ]
+                  },
+                  "asOf": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "completeness": {
+                    "type": "string",
+                    "enum": [
+                      "complete",
+                      "partial",
+                      "unknown"
+                    ]
+                  }
+                }
+              },
+              "replayed": {
+                "type": "boolean"
+              },
+              "partialErrors": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "properties": {
+                    "channel": {
+                      "type": "string",
+                      "enum": [
+                        "whatsapp",
+                        "telegram",
+                        "instagram"
+                      ],
+                      "description": "Provider channel. Numeric targets never imply a channel."
+                    },
+                    "accountId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Configured provider account, for example 'personal', 'professional' or 'leila' (WhatsApp), 'skirmshop'/'barbelpapis' (Instagram). With SOCIAL_IDENTITY_BINDING=on it must be bound to the verified caller."
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "error": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {}
+            }
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
       "name": "social_pin_message",
       "title": "Pin message",
       "description": "Pin or unpin a message in its chat (WhatsApp) for 24 h, 7 days (default) or 30 days. Everyone in the chat sees it; WhatsApp shows the newest 3. In a group whose info only admins may edit, only admins pin (not_group_admin).",
@@ -9589,6 +10067,22 @@
           },
           "shareToFeed": {
             "type": "boolean"
+          },
+          "coverUrl": {
+            "type": "string",
+            "format": "uri"
+          },
+          "thumbOffset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "collaborators": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "maxItems": 3
           }
         },
         "required": [
@@ -14317,6 +14811,178 @@
         "destructiveHint": false,
         "idempotentHint": true,
         "openWorldHint": false
+      }
+    },
+    {
+      "name": "social_update_content",
+      "title": "Update Instagram caption",
+      "description": "Replace the caption of a published Instagram photo, video or reel by media id (Graph API POST /{ig-media-id} with caption; reels count as videos). Comments, likes and insights are kept. Instagram only.",
+      "effect": "externalWrite",
+      "authScope": "social.write",
+      "capability": "content.update",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "type": "string",
+            "enum": [
+              "whatsapp",
+              "telegram",
+              "instagram"
+            ],
+            "description": "Provider channel. Numeric targets never imply a channel."
+          },
+          "accountId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Configured provider account, for example 'personal', 'professional' or 'leila' (WhatsApp), 'skirmshop'/'barbelpapis' (Instagram). With SOCIAL_IDENTITY_BINDING=on it must be bound to the verified caller."
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Provider-native peer, group, conversation or media target."
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Replay key. Reusing it with a different payload returns conflict."
+          },
+          "caption": {
+            "type": "string",
+            "maxLength": 2200
+          }
+        },
+        "required": [
+          "channel",
+          "accountId",
+          "target",
+          "caption"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ok",
+          "status",
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "accepted",
+              "delivered",
+              "read",
+              "conflict",
+              "outcome_unknown",
+              "failed"
+            ]
+          },
+          "data": {},
+          "meta": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "source": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "asOf",
+                  "completeness"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "providerQuery",
+                      "providerSync",
+                      "localIndex"
+                    ]
+                  },
+                  "asOf": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "completeness": {
+                    "type": "string",
+                    "enum": [
+                      "complete",
+                      "partial",
+                      "unknown"
+                    ]
+                  }
+                }
+              },
+              "replayed": {
+                "type": "boolean"
+              },
+              "partialErrors": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "properties": {
+                    "channel": {
+                      "type": "string",
+                      "enum": [
+                        "whatsapp",
+                        "telegram",
+                        "instagram"
+                      ],
+                      "description": "Provider channel. Numeric targets never imply a channel."
+                    },
+                    "accountId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Configured provider account, for example 'personal', 'professional' or 'leila' (WhatsApp), 'skirmshop'/'barbelpapis' (Instagram). With SOCIAL_IDENTITY_BINDING=on it must be bound to the verified caller."
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "error": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {}
+            }
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
       }
     },
     {

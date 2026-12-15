@@ -1,17 +1,21 @@
 import { ConnectorClient } from './connector-client';
 import type { EstadoDb } from './estado';
-import { auditadosDesde } from './estado';
+import { auditadosDesde, estadoModeracion, reingresosHoy, type EstadoModeracion } from './estado';
 
 /**
  * Informe diario a Dani (C5), por la cuenta personal.
  *
  * Cuatro apartados, con esos nombres exactos (los busca el criterio):
- *   incumplidores — sin_cara de hoy: candidatos a expulsion cuando exista B.
- *   reingresos    — cero hasta que exista la parte B (INFRA-746).
+ *   incumplidores — sin_cara de hoy: expulsados por B tras su aviso (C3).
+ *   reingresos    — readmisiones CONFIRMADAS hoy por la lista de
+ *                   participantes (C4, savage_actions confirmado=true).
  *   pendientes    — no_auditar de hoy: sin veredicto usable (504, modelo, no
  *                   parseable); se reintentan en la proxima pasada.
  *   ambiguedades  — dudoso de hoy: sin foto visible para la cuenta o foto que
  *                   el modelo no pudo decidir.
+ *   candidatos    — INFRA-1756: incumplidores dentro del grupo con user_id y
+ *                   motivo, pendientes de la confirmacion de Dani (la pasada
+ *                   ya no expulsa por si sola).
  * El total del informe es el de miembros auditados hoy y cuadra con la linea
  * `barrido total=...` de la misma pasada (C2/C5).
  */
@@ -22,11 +26,16 @@ export interface ApartadosInforme {
   reingresos: string[];
   pendientes: string[];
   ambiguedades: string[];
+  /**
+   * Recuento de la moderacion (INFRA-1561 C3): hace visible el hueco — un
+   * candidato `sin_cara` dentro del grupo sin `dm` ni `ban` sale en `sinAccion`.
+   */
+  moderacion?: EstadoModeracion;
 }
 
 export function construirInforme(d: ApartadosInforme): string {
   const lista = (xs: string[]) => (xs.length ? xs.map(x => `  - ${x}`).join('\n') : '  - (ninguno)');
-  return [
+  const partes = [
     `Informe Sauvage · verificacion de cara visible · total=${d.total}`,
     '',
     `incumplidores (${d.incumplidores.length}):`,
@@ -40,26 +49,52 @@ export function construirInforme(d: ApartadosInforme): string {
     '',
     `ambiguedades (${d.ambiguedades.length}):`,
     lista(d.ambiguedades),
-  ].join('\n');
+  ];
+  if (d.moderacion) {
+    const m = d.moderacion;
+    partes.push(
+      '',
+      `moderacion (candidatos=${m.candidatos.length} avisados=${m.avisados.length} expulsados=${m.expulsados.length}):`,
+      `  - candidatos sin accion (${m.sinAccion.length}):`,
+      lista(m.sinAccion)
+    );
+    // INFRA-1756: seccion de candidatos con user_id y motivo para que la mesa
+    // Sauvage pregunte a Dani (el rechazado no sale: ya no es candidato).
+    const det = m.candidatosDetalle.map(
+      c =>
+        `  - ${c.userId} — ${c.motivo}${c.decision === 'confirmada' ? ' — confirmado (expulsion proxima pasada)' : ' — pendiente de confirmacion de Dani'}`
+    );
+    partes.push('', `candidatos (${m.candidatosDetalle.length}):`, det.length ? det.join('\n') : '  - (ninguno)');
+  }
+  return partes.join('\n');
 }
 
 /**
- * Reune los apartados desde el estado de hoy. `reingresos` es cero por
- * construccion hasta INFRA-746: no hay expulsiones que readmitir.
+ * Reune los apartados desde el estado de hoy. `reingresos` sale de
+ * savage_actions (confirmado=true de hoy, C4): la confirmacion la dio la
+ * lista de participantes, nunca el retorno del add.
  */
 export async function reunirInforme(
   db: EstadoDb,
   account: string,
-  nombres: Map<string, string>
+  nombres: Map<string, string>,
+  /**
+   * Ids dentro del grupo (lista de participantes). Cuando se pasa, el informe
+   * lleva el recuento de moderacion (INFRA-1561 C3): sin el, se omite el
+   * apartado (no se puede decir quien sigue dentro).
+   */
+  enGrupo?: Set<string>
 ): Promise<ApartadosInforme> {
   const hoy = await auditadosDesde(db, account);
+  const reingresos = await reingresosHoy(db);
   const nombre = (id: string) => nombres.get(id) ?? id;
   return {
     total: hoy.length,
     incumplidores: hoy.filter(v => v.verdict === 'sin_cara').map(v => nombre(v.userId)),
-    reingresos: [],
+    reingresos: reingresos.map(nombre),
     pendientes: hoy.filter(v => v.verdict === 'no_auditar').map(v => nombre(v.userId)),
     ambiguedades: hoy.filter(v => v.verdict === 'dudoso').map(v => nombre(v.userId)),
+    moderacion: enGrupo ? await estadoModeracion(db, account, enGrupo) : undefined,
   };
 }
 

@@ -1,6 +1,7 @@
 """History importer / backfill — pulls Telegram history through the connector
-into PostgreSQL. This is the SAFETY NET for the at-most-once NATS realtime path:
-anything the live consumer missed (consumer downtime, connector restart) is
+into PostgreSQL. This is the SAFETY NET for the NATS realtime path (JetStream
+durable since DGX-2202; core at-most-once if JetStream is unavailable): anything
+the live consumer missed (downtime past the stream's 72 h, connector restart) is
 recovered here within one cycle.
 
 Session-less: enumerates chats via GET /api/v1/dialogs and pages each chat's
@@ -15,7 +16,7 @@ import os
 
 import asyncpg
 
-from sync import db, mapping, media_download, avatar_sync
+from sync import db, mapping, media_download, avatar_sync, bot_commands
 from sync.connector_client import ConnectorClient
 
 logger = logging.getLogger(__name__)
@@ -138,6 +139,11 @@ async def run(pool: asyncpg.Pool, connector: ConnectorClient) -> None:
                         avatars_done += 1
                 except Exception as e:
                     logger.warning("dialog state sync failed for %s: %s", dialog.get("name"), e)
+
+                try:
+                    await bot_commands.sync_bot_commands(connector, pool, dialog)
+                except Exception as e:
+                    logger.warning("bot commands sync failed for %s: %s", dialog.get("name"), e)
 
                 try:
                     await import_chat(connector, pool, dialog)

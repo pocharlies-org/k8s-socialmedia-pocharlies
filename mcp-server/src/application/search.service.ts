@@ -2,19 +2,14 @@ import { Pool } from 'pg';
 import type pino from 'pino';
 import { createServiceLogger } from './service-logger';
 import { accountKey, normalizeAccount, stripAccount, type Account } from '../domain/account';
-import { getAccounts, brainInstanceForNamespace } from '../domain/account-registry';
+import { getAccounts } from '../domain/account-registry';
 import { mediaTypePredicate, messageTypesFor, type MediaType } from './media-type-filter';
+import { semanticProviderFromEnv } from '../infrastructure/hindsight-client';
 import {
-  HindsightClient,
-  hindsightConfigFromEnv,
-  isSocialmediaConversationDocumentId,
-  messageIdFromHindsightDocumentId,
-  semanticProviderFromEnv,
-  socialmediaChatTag,
-  socialmediaConversationDocumentId,
-  socialmediaScopeTag,
-  type HindsightRecallHit,
-} from '../infrastructure/hindsight-client';
+  HindsightBoundaryRecall,
+  boundaryRecallConfigFromEnv,
+} from '../infrastructure/hindsight-boundary-recall';
+import { chunkMessageIds, resolveChunks } from './hindsight-chunks';
 
 export interface SearchResult {
   messageId: string;
@@ -57,84 +52,21 @@ export function searchLimit(limit: unknown): number {
 }
 
 /**
- * Semantic search lives in the brain (INFRA-486/487, Dani 04-10-2026): one
- * vector index for the WhatsApp/Telegram conversations, the Qdrant collections
- * that `brain-windows` already feeds (ADR 0002). This service no longer embeds
- * anything: it asks `POST /instances/{instance}/search` for the conversation
- * chunks that match, scoped to the tool's account/channel/chat/dates, and
- * resolves their `message_ids` against `messages` here, where the filters the
- * brain does not have (sender, mediaType, deletions, the exact time window) live.
+ * Semantic search lives in Hindsight (SC-4304 S8; SC-5827 retiró el Brain y
+ * Qdrant): the `personal` bank holds the conversation chunks that the
+ * brain-windows worker feeds through Synapse (ADR 0002). This service does not
+ * embed anything: it recalls the chunks that match, scoped to the tool's
+ * account/channel/chat/dates, and resolves their `message_ids` against
+ * `messages` here, where the filters Hindsight does not have (sender,
+ * mediaType, deletions, the exact time window) live. Without Hindsight
+ * configured the tool answers by keyword only and says so in `fallbackReason`.
  */
-export interface BrainSearchConfig {
-  url: string;
-  apiKey: string;
-  timeoutMs: number;
-  /**
-   * Relevance floor on the brain's score: the raw logit of its reranker
-   * (bge-reranker-v2-m3), not a 0..1 similarity. Below it a chunk is noise and
-   * the search falls through to keyword search.
-   */
-  minScore: number;
-}
-
-/** A conversation chunk is stamped with its first message (`observed_at`):
- *  one that starts before `from` can still hold messages after it. The brain
- *  is asked a day earlier and the exact cut is applied per message here. */
-const CHUNK_WINDOW_SLACK_MS = 24 * 60 * 60 * 1000;
-/** The brain caps a search at 50 hits (`/search` top-k). */
-const BRAIN_MAX_HITS = 50;
-
-function envNumber(value: string | undefined, fallback: number): number {
-  const n = Number(value);
-  return value !== undefined && value.trim() !== '' && Number.isFinite(n) ? n : fallback;
-}
-
-/**
- * The brain only opens messaging conversations to its scoped messaging key
- * (`BRAIN_MESSAGING_SEARCH_KEY`, INFRA-487): `/search` only, the messaging
- * instances only, always with an account. The shared key cannot lift the
- * `skirmshop` audience filter nor read `leila`, so without the scoped key there
- * is no semantic search, and the tool says so instead of half-working.
- */
-export function brainSearchConfigFromEnv(
-  env: NodeJS.ProcessEnv = process.env
-): BrainSearchConfig | null {
-  const url = (env.BRAIN_SEARCH_URL || '').trim().replace(/\/+$/, '');
-  const apiKey = (env.BRAIN_MESSAGING_SEARCH_KEY || '').trim();
-  if (!url || !apiKey) return null;
-  return {
-    url,
-    apiKey,
-    timeoutMs: envNumber(env.BRAIN_SEARCH_TIMEOUT_MS, 10000),
-    minScore: envNumber(env.SEMANTIC_MIN_SCORE, DEFAULT_SEMANTIC_MIN_SCORE),
-  };
-}
-
-/**
- * Measured 04-10-2026 against prod (scoped chunk searches, brain-39c0788):
- * on-topic queries score +0.8..+3.5 at the top; the hard paraphrase «el gestor
- * de contraseñas no me deja acceder a mis claves» finds its 1Password chunks at
- * -2.3 (first) and -4.9; nonsense («xqzv plorf bandurria…») tops out at -6.7
- * (professional) and -7.8 (personal). -5 keeps the paraphrase and drops the noise.
- */
-export const DEFAULT_SEMANTIC_MIN_SCORE = -5;
-
-interface BrainScope {
-  instance: string;
-  account: Account;
-  conversationIds?: string[];
-}
-
-interface BrainChunk {
-  /** The scope's account: with `messageIds` it is the key of the row it ranks. */
-  account: string;
-  score: number;
-  messageIds: string[];
-}
+/** Semantic recall is capped at 50 hits (the brain's old `/search` top-k). */
+const SEMANTIC_MAX_HITS = 50;
 
 export type SearchMode = 'semantic' | 'text';
 
-/** One brain instance that could not be asked, named by the account it serves. */
+/** One account whose semantic backend could not be asked. */
 export interface SearchFailure {
   accountId: string;
   message: string;
@@ -143,72 +75,38 @@ export interface SearchFailure {
 export interface SearchOutcome {
   results: SearchResult[];
   mode: SearchMode;
-  /** Semantic answered, but these accounts' instances did not (`meta.partialErrors`). */
+  /** Semantic answered, but these accounts' backends did not (`meta.partialErrors`). */
   partialErrors?: SearchFailure[];
-  /** Why the keyword branch answered: no semantic match, or the brain failed. */
+  /** Why the keyword branch answered: no semantic match, or the backend failed. */
   fallbackReason?: string;
 }
 
 type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
-interface ConversationDocumentMapping {
-  document_id: string;
-  platform: string;
-  namespace: string;
-  provider_account: string;
-  conversation_id: string;
-  topic_id: string;
-  message_ids: string[];
-  legacy_message_ids: string[];
-  confirmed: unknown;
-}
-
-function transcriptMessageIds(text: string): string[] {
-  // JSONL chunks can start/end inside a line; escaped content is never an ID field.
-  const pattern =
-    /(?:^|[,{]\s*)"message_id"\s*:\s*"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"/gim;
-  return [...new Set([...text.matchAll(pattern)].map(match => match[1].toLowerCase()))].slice(
-    0,
-    MAX_SEARCH_LIMIT
-  );
-}
-
-const QUERY_STOP_WORDS = new Set(
-  'que para por una uno unos unas los las del con como donde cuando quien what where when which the and for from this that about'.split(
-    ' '
-  )
-);
+/** Namespaces with a Hindsight bank for message search; the rest answer by keyword (tienda is not granted). */
+const HINDSIGHT_NAMESPACES = new Set(['personal']);
 
 export class SearchService {
   private dbClient: Pool;
   private logger: pino.Logger;
-  private readonly brain: BrainSearchConfig | null;
-  private readonly fetchImpl: FetchLike;
-  private readonly hindsight: HindsightClient | null;
+  private readonly hindsight: HindsightBoundaryRecall | null;
 
   constructor(
     dbClient: Pool,
-    brain: BrainSearchConfig | null = semanticProviderFromEnv() === 'brain'
-      ? brainSearchConfigFromEnv()
-      : null,
     fetchImpl: FetchLike = (url, init) => fetch(url, init),
-    hindsight: HindsightClient | null = semanticProviderFromEnv() === 'hindsight'
-      ? new HindsightClient(hindsightConfigFromEnv(), (url, init) =>
+    hindsight: HindsightBoundaryRecall | null = semanticProviderFromEnv() === 'hindsight'
+      ? new HindsightBoundaryRecall(boundaryRecallConfigFromEnv(), (url, init) =>
           fetchImpl(String(url), init ?? {})
         )
       : null
   ) {
     this.dbClient = dbClient;
-    this.brain = brain;
-    this.fetchImpl = fetchImpl;
     this.hindsight = hindsight;
     this.logger = createServiceLogger();
     this.logger.info(
       hindsight
-        ? 'SearchService: busqueda semantica en Hindsight (banco dedicado de SocialMedia)'
-        : brain
-          ? `SearchService: búsqueda semántica en el brain ${brain.url} (corte ${brain.minScore})`
-          : 'SearchService: BRAIN_SEARCH_URL o BRAIN_MESSAGING_SEARCH_KEY sin configurar, solo búsqueda de texto'
+        ? 'SearchService: búsqueda semántica en Hindsight (banco personal, por AgentGateway)'
+        : 'SearchService: SEMANTIC_PROVIDER!=hindsight, solo búsqueda de texto (el Brain se retiró, SC-5827)'
     );
   }
 
@@ -365,13 +263,13 @@ export class SearchService {
   }
 
   /**
-   * Semantic search in the brain (INFRA-486): the conversation chunks that
-   * match, scoped to the tool's filters, resolved to the messages they hold.
+   * Semantic search (INFRA-486; tras SC-5827 solo Hindsight): los chunks de
+   * conversacion que casan, con los filtros de la tool, resueltos a sus mensajes.
    *
    * Every hit is a chunk of 3-8 consecutive messages (ADR 0002 §2): its messages
    * come back in chunk order (best first) and, inside a chunk, in time order,
-   * each with the chunk's score as `similarity`. Throws if the brain cannot be
-   * asked at all; one instance failing does not fail the others: it comes back in
+   * each with the chunk's score as `similarity`. Throws if the semantic backend
+   * is not configured at all; one account failing does not fail the others: it comes back in
    * `failures`, so `searchDetailed` can say what is missing or why it fell back.
    */
   async semanticSearch(
@@ -379,46 +277,81 @@ export class SearchService {
     options: SearchOptions = {}
   ): Promise<{ results: SearchResult[]; failures: SearchFailure[] }> {
     if (this.hindsight) return this.hindsightSemanticSearch(query, options);
-    if (!this.brain)
-      throw new Error('BRAIN_SEARCH_URL o BRAIN_MESSAGING_SEARCH_KEY sin configurar');
+    throw new Error('Hindsight sin configurar (SEMANTIC_PROVIDER=hindsight)');
+  }
+
+  /**
+   * Semantic search in Hindsight (SC-4304 S8), bank `personal` through the read-only gateway
+   * route. A hit is a retained chunk: `hindsight-chunks` recovers the ledger window it was
+   * written from and recomputes its messages, then the same Postgres tail ranks and filters
+   * them. Accounts without a bank here answer through `failures`.
+   */
+  private async hindsightSemanticSearch(
+    query: string,
+    options: SearchOptions
+  ): Promise<{ results: SearchResult[]; failures: SearchFailure[] }> {
+    const hindsight = this.hindsight as HindsightBoundaryRecall;
     // Instagram does not go through brain-windows: there are no chunks to find.
     if (options.platform === 'instagram') return { results: [], failures: [] };
-    const limit = searchLimit(options.limit);
-    const scopes = this.brainScopes(options);
-    if (!scopes.length) return { results: [], failures: [] };
-
-    const settled = await Promise.allSettled(
-      scopes.map(scope => this.askBrain(query, scope, options, limit))
-    );
+    const namespaces = [
+      ...new Set(
+        this.searchScopes(options)
+          .filter(a => a.channel !== 'instagram')
+          .map(a => a.namespace)
+      ),
+    ];
     const failures: SearchFailure[] = [];
-    const perScope: BrainChunk[][] = [];
-    settled.forEach((outcome, i) => {
-      if (outcome.status === 'fulfilled') perScope.push(outcome.value);
-      else
-        failures.push({
-          accountId: scopes[i].account,
-          message: (outcome.reason as Error)?.message || String(outcome.reason),
-        });
-    });
-    const chunks = perScope
-      .flat()
-      .filter(c => c.score >= (this.brain as BrainSearchConfig).minScore)
-      .sort((a, b) => b.score - a.score);
-    if (!chunks.length) return { results: [], failures };
-
-    // The key carries the account: a row only ranks under the scope whose chunk named it.
-    const rankKey = (account: string, id: string) => `${account}\u0000${id}`;
     const best = new Map<string, { score: number; order: number; id: string }>();
-    chunks.forEach((chunk, order) => {
-      for (const id of chunk.messageIds) {
-        const key = rankKey(chunk.account, id);
-        if (!best.has(key)) best.set(key, { score: chunk.score, order, id });
+    for (const account of namespaces) {
+      if (!HINDSIGHT_NAMESPACES.has(account)) {
+        failures.push({
+          accountId: account,
+          message: `la cuenta ${account} no tiene banco en Hindsight`,
+        });
+        continue;
       }
-    });
+      try {
+        const tags = [
+          'type:conversation_chunk',
+          `account:${account}`,
+          ...(options.platform ? [`platform:${options.platform}`] : []),
+        ];
+        const hits = (await hindsight.recall(query, tags))
+          .filter(h => h.score >= hindsight.minScore)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, SEMANTIC_MAX_HITS);
+        const resolved = await resolveChunks(
+          this.dbClient,
+          hits.map(h => h.documentId),
+          account,
+          hindsight.writerIdentities
+        );
+        const ids = await chunkMessageIds(this.dbClient, resolved);
+        for (const hit of hits)
+          for (const id of ids.get(hit.documentId) ?? []) {
+            const key = `${account}\u0000${id}`;
+            if (!best.has(key)) best.set(key, { score: hit.score, order: best.size, id });
+          }
+      } catch (e) {
+        failures.push({ accountId: account, message: (e as Error)?.message || String(e) });
+      }
+    }
+    if (!best.size) return { results: [], failures };
+    return {
+      results: await this.rankedMessages(best, options, searchLimit(options.limit)),
+      failures,
+    };
+  }
+
+  private async rankedMessages(
+    best: Map<string, { score: number; order: number; id: string }>,
+    options: SearchOptions,
+    limit: number
+  ): Promise<SearchResult[]> {
     const rows = await this.messagesById([...new Set([...best.values()].map(b => b.id))], options);
-    const results = rows
+    return rows
       .flatMap(row => {
-        const rank = best.get(rankKey(row.account, row.wa_message_id));
+        const rank = best.get(`${row.account}\u0000${row.wa_message_id}`);
         return rank ? [{ row, rank }] : [];
       })
       .sort(
@@ -438,316 +371,6 @@ export class SearchService {
         account: row.account,
         messageType: row.message_type,
       }));
-    return { results, failures };
-  }
-
-  private async hindsightSemanticSearch(
-    query: string,
-    options: SearchOptions
-  ): Promise<{ results: SearchResult[]; failures: SearchFailure[] }> {
-    const scopes = this.searchScopes(options);
-    const requests = scopes.flatMap(scope => {
-      const scopeTag = socialmediaScopeTag(scope.channel, scope.namespace, scope.accountId);
-      const chats = options.chatId
-        ? options.rawIds && scope.channel !== 'instagram'
-          ? [options.chatId]
-          : this.indexKeys([scope], options.chatId, 'thread')
-        : [undefined];
-      return chats.map(chat => ({
-        scope,
-        scopeTag,
-        chat,
-        tags: [scopeTag, ...(chat ? [socialmediaChatTag(chat)] : [])],
-      }));
-    });
-    const responses = await Promise.allSettled(
-      requests.map(request =>
-        (this.hindsight as HindsightClient).recall({ query, tags: request.tags })
-      )
-    );
-    const failures: SearchFailure[] = [];
-    const accepted: Array<{ hit: HindsightRecallHit; request: (typeof requests)[number] }> = [];
-    responses.forEach((response, i) => {
-      const request = requests[i];
-      if (response.status === 'rejected') {
-        failures.push({
-          accountId: request.scope.accountId,
-          message: (response.reason as Error)?.message || String(response.reason),
-        });
-        return;
-      }
-      for (const hit of response.value.slice(0, BRAIN_MAX_HITS)) {
-        if (
-          (!messageIdFromHindsightDocumentId(hit.documentId) &&
-            !isSocialmediaConversationDocumentId(hit.documentId)) ||
-          !request.tags.every(tag => hit.tags.includes(tag))
-        )
-          continue;
-        accepted.push({ hit, request });
-      }
-    });
-    if (!accepted.length) return { results: [], failures };
-    const conversationIds = [
-      ...new Set(
-        accepted
-          .filter(({ hit }) => isSocialmediaConversationDocumentId(hit.documentId))
-          .map(({ hit }) => hit.documentId)
-      ),
-    ];
-    const legacyIds = [
-      ...new Set(
-        accepted.flatMap(({ hit }) => {
-          const id = messageIdFromHindsightDocumentId(hit.documentId);
-          return id ? [id] : [];
-        })
-      ),
-    ];
-    const destination = (this.hindsight as HindsightClient).destination;
-    const { rows: mappingRows } = await this.dbClient.query<ConversationDocumentMapping>(
-      `
-      SELECT document_id, platform, namespace, provider_account, conversation_id, topic_id, message_ids, confirmed,
-        legacy.legacy_message_ids
-      FROM hindsight_conversation_documents d
-      CROSS JOIN LATERAL (
-        SELECT COALESCE(array_agg(m.id), '{}'::uuid[]) AS legacy_message_ids FROM messages m
-        WHERE m.id = ANY($3::uuid[]) AND m.platform = d.platform AND m.account = d.namespace
-          AND (CASE WHEN m.platform = 'instagram' THEN m.metadata->>'instagram_account' ELSE m.account END) = d.provider_account
-          AND m.conversation_id = d.conversation_id
-          AND (CASE WHEN m.platform = 'telegram' THEN COALESCE(NULLIF(m.metadata->>'topic_id', ''),
-            NULLIF(m.metadata->>'thread_id', ''), NULLIF(m.metadata->>'telegram_topic_id', ''), '') ELSE '' END) = d.topic_id
-      ) legacy
-      WHERE destination = $1 AND confirmed IS NOT NULL
-      AND (document_id = ANY($2::text[]) OR cardinality(legacy.legacy_message_ids) > 0)`,
-      [destination, conversationIds, legacyIds]
-    );
-    const mappings = mappingRows.filter(
-      mapping =>
-        mapping.confirmed != null &&
-        Array.isArray(mapping.message_ids) &&
-        isSocialmediaConversationDocumentId(mapping.document_id) &&
-        mapping.document_id === socialmediaConversationDocumentId(mapping)
-    );
-    const ranked = new Map<
-      string,
-      { order: number; score?: number; mapping?: ConversationDocumentMapping }
-    >();
-    for (const { hit, request } of accepted) {
-      const scopedMappings = mappings.filter(
-        mapping =>
-          mapping.platform === request.scope.channel &&
-          mapping.namespace === request.scope.namespace &&
-          mapping.provider_account === request.scope.accountId &&
-          (!request.chat || request.chat === mapping.conversation_id)
-      );
-      const legacyId = messageIdFromHindsightDocumentId(hit.documentId);
-      let ids: string[];
-      let mapping: ConversationDocumentMapping | undefined;
-      if (legacyId) {
-        // A confirmed conversation remains migrated after its selection becomes
-        // empty. Match current SQL scope, not only the latest selected UUIDs.
-        if (
-          scopedMappings.some(
-            doc =>
-              Array.isArray(doc.legacy_message_ids) && doc.legacy_message_ids.includes(legacyId)
-          )
-        )
-          continue;
-        ids = [legacyId];
-      } else {
-        mapping = scopedMappings.find(
-          doc =>
-            doc.document_id === hit.documentId &&
-            hit.tags.includes(socialmediaChatTag(doc.conversation_id))
-        );
-        if (!mapping) continue;
-        const remoteIds = transcriptMessageIds(hit.text);
-        ids = remoteIds.filter(id => mapping!.message_ids.includes(id));
-        if (!remoteIds.length) {
-          // No provenance field survived this chunk. Match current local text in
-          // this confirmed document, with a small cap, rather than expanding the chat.
-          const terms = [
-            ...new Set(
-              query
-                .normalize('NFKC')
-                .toLowerCase()
-                .match(/[\p{L}\p{N}]{3,}/gu) || []
-            ),
-          ]
-            .filter(term => !QUERY_STOP_WORDS.has(term))
-            .slice(0, 12);
-          if (!terms.length) continue;
-          let localSql = `SELECT m.id AS message_id FROM messages m WHERE m.id = ANY($1::uuid[])
-            AND (m.is_deleted IS NULL OR m.is_deleted = false)
-            AND m.conversation_id = $2 AND m.content ILIKE ANY($3::text[])`;
-          const localParams: unknown[] = [
-            mapping.message_ids,
-            mapping.conversation_id,
-            terms.map(term => `%${term}%`),
-          ];
-          localSql = this.appendSearchFilters(localSql, localParams, options).sql;
-          localSql += ` ORDER BY m.wa_timestamp DESC, m.id LIMIT $${localParams.length + 1}`;
-          localParams.push(Math.min(searchLimit(options.limit), 20));
-          const local = await this.dbClient.query(localSql, localParams);
-          ids = local.rows
-            .map(row => String(row.message_id))
-            .filter(id => mapping!.message_ids.includes(id));
-        }
-      }
-      for (const id of ids) {
-        const key = `${request.scopeTag}\u0000${id}`;
-        if (!ranked.has(key)) ranked.set(key, { order: ranked.size, score: hit.score, mapping });
-      }
-    }
-    if (!ranked.size) return { results: [], failures };
-    const ids = [...new Set([...ranked.keys()].map(key => key.split('\u0000')[1]))];
-    let sql = `SELECT m.id as message_id, m.conversation_id, m.content,
-      m.sender_wa_id, m.wa_timestamp, m.platform, m.account, m.message_type,
-      m.metadata->>'instagram_account' as instagram_account,
-      CASE WHEN m.platform = 'telegram' THEN COALESCE(NULLIF(m.metadata->>'topic_id', ''),
-        NULLIF(m.metadata->>'thread_id', ''), NULLIF(m.metadata->>'telegram_topic_id', ''), '') ELSE '' END AS topic_id
-      FROM messages m WHERE m.id = ANY($1::uuid[])
-      AND (m.is_deleted IS NULL OR m.is_deleted = false)`;
-    const params: unknown[] = [ids];
-    sql = this.appendSearchFilters(sql, params, options).sql;
-    const { rows } = await this.dbClient.query(sql, params);
-    const results = rows
-      .flatMap(row => {
-        const scope = scopes.find(
-          s =>
-            s.channel === row.platform &&
-            s.namespace === row.account &&
-            (s.channel !== 'instagram' || s.accountId === row.instagram_account)
-        );
-        if (!scope) return [];
-        const tag = socialmediaScopeTag(scope.channel, scope.namespace, scope.accountId);
-        const rank = ranked.get(`${tag}\u0000${row.message_id}`);
-        if (
-          rank?.mapping &&
-          (rank.mapping.conversation_id !== row.conversation_id ||
-            rank.mapping.topic_id !== row.topic_id ||
-            !rank.mapping.message_ids.includes(row.message_id))
-        )
-          return [];
-        return rank ? [{ row, rank }] : [];
-      })
-      .sort((a, b) => a.rank.order - b.rank.order)
-      .slice(0, searchLimit(options.limit))
-      .map(({ row, rank }) => ({
-        messageId: row.message_id,
-        conversationId: row.conversation_id,
-        content: row.content || '',
-        senderWaId: row.sender_wa_id,
-        waTimestamp: row.wa_timestamp,
-        ...(rank.score !== undefined ? { similarity: rank.score } : {}),
-        platform: row.platform,
-        account: row.account,
-        messageType: row.message_type,
-      }));
-    return { results, failures };
-  }
-
-  /**
-   * One brain query per account in scope: each account's conversations live
-   * in its own brain instance (`brainInstance` in the account registry), and
-   * the account goes in the filter too, so a search never returns another
-   * account's chunks even if two ever shared an instance.
-   */
-  private brainScopes(options: SearchOptions): BrainScope[] {
-    const accounts = this.searchScopes(options).filter(a => a.channel !== 'instagram');
-    const namespaces = [...new Set(accounts.map(a => a.namespace))];
-    const scopes: BrainScope[] = [];
-    for (const account of namespaces) {
-      const instance = brainInstanceForNamespace(account);
-      if (!instance) continue;
-      const scope: BrainScope = { instance, account };
-      if (options.chatId) {
-        scope.conversationIds = options.rawIds
-          ? [options.chatId]
-          : this.indexKeys(
-              accounts.filter(a => a.namespace === account),
-              options.chatId,
-              'thread'
-            );
-        if (!scope.conversationIds.length) continue;
-      }
-      scopes.push(scope);
-    }
-    return scopes;
-  }
-
-  private async askBrain(
-    query: string,
-    scope: BrainScope,
-    options: SearchOptions,
-    limit: number
-  ): Promise<BrainChunk[]> {
-    const brain = this.brain as BrainSearchConfig;
-    const filters: Record<string, unknown> = {
-      account: scope.account,
-      types: ['conversation_chunk'],
-    };
-    if (options.platform) filters.platform = options.platform;
-    if (scope.conversationIds) filters.conversation_ids = scope.conversationIds;
-    if (options.from)
-      filters.from = new Date(options.from.getTime() - CHUNK_WINDOW_SLACK_MS).toISOString();
-    if (options.to) filters.to = options.to.toISOString();
-
-    let body: {
-      instance_id?: string;
-      documents?: Array<{ score?: number; metadata?: Record<string, unknown> }>;
-    };
-    try {
-      const response = await this.fetchImpl(
-        `${brain.url}/instances/${encodeURIComponent(scope.instance)}/search`,
-        {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            ...(brain.apiKey ? { 'X-API-Key': brain.apiKey } : {}),
-          },
-          body: JSON.stringify({
-            query,
-            limit: Math.min(limit, BRAIN_MAX_HITS),
-            filters,
-            // The chunk with ITS message ids, not the whole parent window.
-            expand_windows: false,
-            // `skirmshop` hides WhatsApp/Telegram from its customer chat; the
-            // professional account's conversations live there and this caller
-            // is internal.
-            include_internal: true,
-          }),
-          signal: AbortSignal.timeout(brain.timeoutMs),
-        }
-      );
-      if (!response.ok) {
-        const detail = (await response.text().catch(() => '')).slice(0, 200);
-        throw new Error(`brain ${scope.instance} ${response.status}: ${detail}`);
-      }
-      body = (await response.json()) as typeof body;
-    } catch (e) {
-      const message = (e as Error).message;
-      // the 'brain <instance> <status>' message above already names the instance
-      throw new Error(
-        message.startsWith(`brain ${scope.instance} `)
-          ? message
-          : `brain ${scope.instance}: ${message}`
-      );
-    }
-    // Each instance is its own collection: an answer from another one is not ours to read.
-    if (body.instance_id !== scope.instance)
-      throw new Error(`brain ${scope.instance}: respondió la instancia ${body.instance_id}`);
-    return (body.documents || [])
-      .filter(
-        d => d.metadata?.type === 'conversation_chunk' && d.metadata?.account === scope.account
-      )
-      .map(d => ({
-        account: scope.account,
-        score: Number(d.score) || 0,
-        messageIds: Array.isArray(d.metadata?.message_ids)
-          ? (d.metadata?.message_ids as unknown[]).map(String)
-          : [],
-      }))
-      .filter(c => c.messageIds.length > 0);
   }
 
   /** The rows behind a set of `wa_message_id`s, with the tool's filters applied exactly. */
@@ -768,7 +391,7 @@ export class SearchService {
         AND (m.is_deleted IS NULL OR m.is_deleted = false)
     `;
     const params: unknown[] = [waMessageIds];
-    // Only WhatsApp and Telegram are ingested as brain conversation chunks.
+    // Only WhatsApp and Telegram are ingested as conversation chunks.
     sql += " AND m.platform IN ('whatsapp', 'telegram')";
     sql = this.appendSearchFilters(sql, params, options).sql;
     const result = await this.dbClient.query(sql, params);
@@ -776,7 +399,7 @@ export class SearchService {
   }
 
   /**
-   * Semantic first (the brain), keyword second (Postgres full-text), and it
+   * Semantic first (Hindsight), keyword second (Postgres full-text), and it
    * says which one answered and why the second one had to.
    */
   async searchDetailed(query: string, options: SearchOptions = {}): Promise<SearchOutcome> {

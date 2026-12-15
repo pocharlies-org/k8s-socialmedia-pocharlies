@@ -9,7 +9,9 @@ class FakeDb implements MigrationClient {
   tables = new Set<string>();
   ledger: Array<{ file: string; checksum: string; adopted: boolean }> = [];
   executed: string[] = [];
+  executedInTx: boolean[] = [];
   openTx = false;
+  advisoryLocks = 0;
   commits = 0;
   rollbacks = 0;
   failOnBody: string | null = null;
@@ -31,8 +33,11 @@ class FakeDb implements MigrationClient {
       this.rollbacks += 1;
       return { rows: [] };
     }
-    if (/^SELECT pg_advisory_xact_lock/.test(s)) return { rows: [] };
-    if (/^SET LOCAL /.test(s)) {
+    if (/^SELECT pg_advisory_xact_lock/.test(s)) {
+      this.advisoryLocks += 1;
+      return { rows: [] };
+    }
+    if (/^SET /.test(s)) {
       this.settings.push(s);
       return { rows: [] };
     }
@@ -67,10 +72,16 @@ class FakeDb implements MigrationClient {
       throw new Error(`relation "${this.failOnBody}" already exists`);
     }
     this.executed.push(s);
+    this.executedInTx.push(this.openTx);
     for (const match of s.matchAll(/CREATE TABLE (?:IF NOT EXISTS )?([a-zA-Z_]\w*)/gi)) {
       this.tables.add(match[1]);
     }
     return { rows: [] };
+  }
+
+  inTransaction(sql: string): boolean | undefined {
+    const at = this.executed.indexOf(sql);
+    return at === -1 ? undefined : this.executedInTx[at];
   }
 
   ledgerFiles(): string[] {
@@ -122,7 +133,8 @@ describe('migrate.ts schema_migrations ledger', () => {
     expect(db.executed.indexOf(compatibility)).toBeGreaterThanOrEqual(0);
     expect(db.executed.indexOf(hindsight)).toBeGreaterThan(db.executed.indexOf(compatibility));
     expect(db.executed).toEqual(firstRun);
-    expect(db.commits).toBe(2);
+    // First run: the commit before the no-transaction 056 and the final one; rerun: one.
+    expect(db.commits).toBe(3);
     expect(db.openTx).toBe(false);
   });
 
@@ -269,7 +281,12 @@ describe('SKIRM-261: the run never queues behind a lock', () => {
   it('caps lock waits and checks the client connection inside the single transaction', async () => {
     const db = new FakeDb();
     await runMigrations(db);
+    // DGX-2200: the no-transaction 056 keeps the caps at session level and the reopened run re-applies them.
     expect(db.settings).toEqual([
+      "SET LOCAL lock_timeout = '10s'",
+      "SET LOCAL client_connection_check_interval = '5s'",
+      "SET lock_timeout = '10s'",
+      "SET client_connection_check_interval = '5s'",
       "SET LOCAL lock_timeout = '10s'",
       "SET LOCAL client_connection_check_interval = '5s'",
     ]);
@@ -280,5 +297,53 @@ describe('SKIRM-261: the run never queues behind a lock', () => {
     expect(migrationLockTimeout('500ms')).toBe('500ms');
     expect(() => migrationLockTimeout("1s'; DROP TABLE messages; --")).toThrow();
     expect(() => migrationLockTimeout('0s')).toThrow();
+  });
+});
+
+describe('DGX-2200: a -- migrate:no-transaction file runs outside the run transaction', () => {
+  const stage = (marked: string): string => {
+    const dir = mkdtempSync(join(tmpdir(), 'migration-no-tx-'));
+    writeFileSync(join(dir, '001_a.sql'), 'CREATE TABLE a (id int);');
+    writeFileSync(join(dir, '002_b.sql'), marked);
+    writeFileSync(join(dir, '003_c.sql'), 'CREATE TABLE c (id int);');
+    return dir;
+  };
+
+  test('commits the run, runs each statement in autocommit with the lock caps, then reopens', async () => {
+    const db = new FakeDb();
+    await runMigrations(
+      db,
+      stage(
+        '-- migrate:no-transaction\n-- a comment; with a semicolon\n' +
+          'DROP INDEX CONCURRENTLY IF EXISTS a_id;\nCREATE INDEX CONCURRENTLY a_id ON a (id);\n'
+      )
+    );
+    expect(db.inTransaction('CREATE TABLE a (id int);')).toBe(true);
+    expect(db.inTransaction('DROP INDEX CONCURRENTLY IF EXISTS a_id')).toBe(false);
+    expect(db.inTransaction('CREATE INDEX CONCURRENTLY a_id ON a (id)')).toBe(false);
+    expect(db.inTransaction('CREATE TABLE c (id int);')).toBe(true);
+    expect(db.executed.some(sql => sql.includes('a comment'))).toBe(false);
+    expect(db.advisoryLocks).toBe(2);
+    expect(db.settings).toEqual([
+      "SET LOCAL lock_timeout = '10s'",
+      "SET LOCAL client_connection_check_interval = '5s'",
+      "SET lock_timeout = '10s'",
+      "SET client_connection_check_interval = '5s'",
+      "SET LOCAL lock_timeout = '10s'",
+      "SET LOCAL client_connection_check_interval = '5s'",
+    ]);
+    expect(db.ledgerFiles()).toEqual(['001_a.sql', '002_b.sql', '003_c.sql']);
+    expect(db.commits).toBe(2);
+    expect(db.openTx).toBe(false);
+  });
+
+  test('a failing marked file is not recorded and leaves no open transaction', async () => {
+    const db = new FakeDb();
+    db.failOnBody = 'bad_idx';
+    await expect(
+      runMigrations(db, stage('-- migrate:no-transaction\nCREATE INDEX CONCURRENTLY bad_idx ON a (id);'))
+    ).rejects.toThrow(/Migration 002_b\.sql failed/);
+    expect(db.ledgerFiles()).toEqual(['001_a.sql']);
+    expect(db.openTx).toBe(false);
   });
 });

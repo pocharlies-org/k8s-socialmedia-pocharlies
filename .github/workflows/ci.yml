@@ -19,10 +19,10 @@ permissions:
 
 jobs:
   # ADR 0001 decision 5: per-account connectors are rendered from the registry.
-  # Los verificadores de PR usan runners publicos para no depender de ARC.
+  # PRs de fork van a runners de GitHub (excepción INFRA-1218, ver standard-fork-*); el resto, arc-k8s.
   connectors-generated:
     if: ${{ !contains(github.event.head_commit.message || '', '[skip ci]') }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'arc-k8s' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -63,7 +63,7 @@ jobs:
   # throwaway Postgres (tests/test_edits.py; without the DSN those are skipped).
   telegram-sync-tests:
     if: ${{ !contains(github.event.head_commit.message || '', '[skip ci]') }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'arc-k8s' }}
     services:
       postgres:
         image: postgres:16-alpine
@@ -80,6 +80,7 @@ jobs:
       TELEGRAM_SYNC_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/postgres
       TELEGRAM_MEDIA_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/postgres
       PYTHONPYCACHEPREFIX: /tmp/telegram-sync-pycache
+      NATS_TEST_URL: nats://127.0.0.1:14222
     defaults:
       run:
         working-directory: connectors/telegram-sync
@@ -88,13 +89,22 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      # DGX-2202 C2: a JetStream NATS for tests/test_durable_consumer.py. A service
+      # container cannot take `-js`, so the pinned, checksummed binary runs here.
+      - name: JetStream NATS
+        working-directory: /tmp
+        run: |
+          curl -sSL -o nats.tgz https://github.com/nats-io/nats-server/releases/download/v2.10.29/nats-server-v2.10.29-linux-amd64.tar.gz
+          echo "e314da74a83a1d3876db8814c27eb990fe729640fd6452025b441bcede8390da  nats.tgz" | sha256sum -c -
+          tar xzf nats.tgz
+          nohup nats-server-v2.10.29-linux-amd64/nats-server -js -p 14222 -sd /tmp/nats-js >/tmp/nats.log 2>&1 &
       # faster-whisper (the transcriber, imported lazily) is left out: no test
       # loads it and it drags in the CTranslate2 wheels.
       - run: pip install pytest==8.3.3 $(grep -v '^faster-whisper' requirements.txt)
       - run: python -m pytest -p no:cacheprovider -rs tests
 
   whatsapp-app:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'arc-k8s' }}
     services:
       postgres:
         image: pgvector/pgvector:pg16
@@ -155,7 +165,7 @@ jobs:
 
   s3-tests:
     if: ${{ !contains(github.event.head_commit.message || '', '[skip ci]') }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || 'arc-k8s' }}
     env:
       RUN_S3_INTEGRATION: "1"
       S3_ENDPOINT: http://127.0.0.1:9000
@@ -209,7 +219,6 @@ jobs:
     if: ${{ !contains(github.event.head_commit.message || '', '[skip ci]') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     uses: pocharlies-org/k8s-gitops-pocharlies/.github/workflows/reusable-ci.yml@main
     with:
-      runner: ${{ github.repository_owner == 'pocharlies-org' && 'arc-k8s' || 'ubuntu-latest' }}
       node_version: "22"
       pnpm_version: "11.18.0"
       # En pull_request, github.repository_owner es el dueño de la base, así que también
@@ -243,6 +252,8 @@ jobs:
 
   # The reusable's contract checkout requires a secret that fork PRs cannot receive.
   # Run the same gates locally with read-only checkout and no repository secrets.
+  # Excepción INFRA-1218 (2026-11-09, security/cto): repo público; el código de un fork
+  # no se ejecuta en arc-k8s (DinD privilegiado con egress al clúster). Fork → runner de GitHub.
   standard-fork-app:
     name: standard / Lint, test, build
     needs: [s3-tests]

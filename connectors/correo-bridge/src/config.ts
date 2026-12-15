@@ -7,9 +7,10 @@
  *   per connector, `ingest:mensajes`, `conectores: [<id>]`): signs POST /v2/mensajes;
  * - one key per connector (`wa-*`, `tg-*`): the core signs its reads with it;
  * - CONNECTOR_SHARED_SECRET: the house HMAC towards the socialmedia connectors.
+ * - SYNAPSE_EVENTOS_SECRET (SC-5382): the `correo` producer key of POST /eventos.
  */
 
-import { ConfigError, requireEnv, optionalEnv, httpUrl, intEnv, trackingOptInBaseUrl } from '@mcp-socialmedia/shared';
+import { ConfigError, requireEnv, optionalEnv, httpUrl, intEnv } from '@mcp-socialmedia/shared';
 
 export type Canal = 'whatsapp' | 'telegram';
 
@@ -36,6 +37,13 @@ export interface BridgeConfig {
   refsMax: number;
   refsTtlMs: number;
   port: number;
+  /** SC-5382: base of the Synapse gateway (no path) and the `correo` producer key. Both null when disabled. */
+  eventosUrl: string | null;
+  eventosSecreto: string | null;
+  /** An entrante older than this never wakes (backlog after an outage). */
+  wakeStaleMaxMs: number;
+  /** DGX-1550: burst window — messages of one caso inside it share ONE wake card. */
+  wakeDebounceMs: number;
 }
 
 function patron(name: string, re: RegExp): string {
@@ -70,7 +78,6 @@ export function loadConfig(): BridgeConfig {
   const waSecreto = clave('CORREO_CONECTOR_WA_SECRET');
   const tgId = patron('CORREO_CONECTOR_TG_ID', /^tg-[a-z0-9-]{1,40}$/);
   const tgSecreto = clave('CORREO_CONECTOR_TG_SECRET');
-  trackingOptInBaseUrl();
   const enableOutbound = optionalEnv('ENABLE_OUTBOUND', 'false');
   if (enableOutbound !== 'true' && enableOutbound !== 'false') {
     throw new ConfigError('ENABLE_OUTBOUND must be true or false');
@@ -79,6 +86,24 @@ export function loadConfig(): BridgeConfig {
   const todas = [productorWaSecreto, productorTgSecreto, waSecreto, tgSecreto, connectorSharedSecret];
   if (new Set(todas).size !== todas.length) {
     throw new ConfigError('each producer key, each connector key and CONNECTOR_SHARED_SECRET must be distinct');
+  }
+
+  // DGX-1533: off unless HERMES_WAKE_ENABLED is exactly `true` (the GitOps switch
+  // back); when on, URL and secret are required or the bridge refuses to start.
+  // SC-5382: the wake goes to POST /eventos of the Synapse gateway, not to Hermes.
+  const wakeEnabled = optionalEnv('HERMES_WAKE_ENABLED', 'false');
+  if (wakeEnabled !== 'true' && wakeEnabled !== 'false') {
+    throw new ConfigError('HERMES_WAKE_ENABLED must be true or false');
+  }
+  let eventosUrl: string | null = null;
+  let eventosSecreto: string | null = null;
+  if (wakeEnabled === 'true') {
+    eventosUrl = httpUrl('SYNAPSE_EVENTOS_URL', requireEnv('SYNAPSE_EVENTOS_URL'));
+    if (new URL(eventosUrl).pathname !== '/') throw new ConfigError('SYNAPSE_EVENTOS_URL must have no path');
+    const secreto = requireEnv('SYNAPSE_EVENTOS_SECRET');
+    if (secreto.length < 16) throw new ConfigError('SYNAPSE_EVENTOS_SECRET must be at least 16 characters');
+    if (todas.includes(secreto)) throw new ConfigError('SYNAPSE_EVENTOS_SECRET must differ from every other key');
+    eventosSecreto = secreto;
   }
 
   return {
@@ -99,6 +124,10 @@ export function loadConfig(): BridgeConfig {
     refsMax: intEnv('REFS_MAX', 50_000),
     refsTtlMs: intEnv('REFS_TTL_MS', 30 * 86_400_000),
     port: intEnv('PORT', 8080),
+    eventosUrl,
+    eventosSecreto,
+    wakeStaleMaxMs: intEnv('WAKE_STALE_MAX_MIN', 30) * 60_000,
+    wakeDebounceMs: intEnv('WAKE_DEBOUNCE_MIN', 5) * 60_000,
   };
 }
 

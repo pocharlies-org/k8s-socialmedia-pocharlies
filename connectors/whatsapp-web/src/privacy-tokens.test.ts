@@ -5,12 +5,12 @@ import {
 /**
  * Privacy tokens and profile pictures (fase 3 / PR-10).
  *
- * The patched Baileys (patches/@whiskeysockets__baileys@7.0.0-rc13.patch):
- * the profile-picture iq nests a timestamped <tctoken> inside <picture>; the
- * NCT salt (app-state `nct_salt_sync` = SyncActionValue field 80,
- * HistorySync field 19) is decoded into creds.nctSalt; with no tctoken a 1:1
- * send carries <cstoken> = HMAC-SHA256(salt, recipientLid) (WA Web
- * genCsTokenBody, whatsmeow cstoken.go).
+ * Baileys 7.1.0 nests a timestamped <tctoken> inside the profile-picture
+ * <picture>. The local patches (patches/protococktail@1.1029496320.1.patch,
+ * patches/@whiskeysockets__baileys@7.1.0.patch): the NCT salt (app-state
+ * `nct_salt_sync` = SyncActionValue field 80, HistorySync field 19) is decoded
+ * into creds.nctSalt; with no tctoken a 1:1 send carries <cstoken> =
+ * HMAC-SHA256(salt, recipientLid) (WA Web genCsTokenBody, whatsmeow cstoken.go).
  *
  * The connector: the direct-send preflight lets a first message through when
  * a cstoken can be attached and still refuses (account_restricted) when it
@@ -180,7 +180,7 @@ test('patched relayMessage attaches <cstoken> only as the no-tctoken fallback', 
   assert.ok(tc > 0 && cs > tc, 'cstoken branch after the tctoken one');
   assert.match(
     source.slice(tc, cs),
-    /else if \(is1on1Send && authState\.creds\.me\?\.lid && authState\.creds\.nctSalt\?\.length && tcTokenJid && isLidUser\(tcTokenJid\)\)/
+    /else if \(!tcTokenBuffer\?\.length && is1on1Send && authState\.creds\.me\?\.lid && authState\.creds\.nctSalt\?\.length && tcTokenJid && isLidUser\(tcTokenJid\)\)/
   );
 });
 

@@ -1,4 +1,4 @@
-/** Load the installed patch and build one timestamped profile-picture token. */
+/** Load the installed Baileys and build one timestamped profile-picture token. */
 export async function profilePictureQueryFixture() {
   const moduleRoot = '@whiskeysockets/baileys/lib';
   const chats = await import(`${moduleRoot}/Socket/chats.js`);
@@ -44,7 +44,7 @@ export async function assertProfilePictureFailures(
   }
 }
 
-/** Assert the patched wire shapes once while retaining each caller's scenario. */
+/** Assert the timestamped wire shapes once while retaining each caller's scenario. */
 export async function assertTimestampedPictureQuery() {
   const fixture = await profilePictureQueryFixture();
   const { buildProfilePictureQueryContent, tcTokenContent, timestamp, token } = fixture;

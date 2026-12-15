@@ -9,9 +9,7 @@
  * extraGuestCount} encrypted with the same derivation as a poll vote, use
  * case "Event Response" (poll-votes.ts encryptMessageSecret).
  *
- * Identities: rc13 decrypts inbound responses itself with PHONE jids only
- * ("all jids need to be PN", process-message.js) and the fork sends them the
- * same way, so OUR response is signed with phone jids (creator's PN — from the
+ * Identities: OUR response is signed with phone jids (creator's PN — from the
  * key's alternate or Baileys' LID mapping — and our own PN). Inbound ones are
  * tried with every identity we know (PN and LID), like votes.
  */

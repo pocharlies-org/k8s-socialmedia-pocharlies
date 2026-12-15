@@ -221,9 +221,25 @@ describe('Socialmedia canonical v2 acceptance gaps', () => {
         { channel: 'instagram', accountId: 'skirmshop', kind: 'reel' },
       ],
       [
+        'reel publish rejects more than three collaborators',
+        'social_publish_content',
+        {
+          channel: 'instagram',
+          accountId: 'skirmshop',
+          kind: 'reel',
+          videoUrl: 'https://example.test/reel.mp4',
+          collaborators: ['a', 'b', 'c', 'd'],
+        },
+      ],
+      [
         'story publish requires imageUrl or videoUrl',
         'social_publish_content',
         { channel: 'instagram', accountId: 'skirmshop', kind: 'story' },
+      ],
+      [
+        'caption update requires caption',
+        'social_update_content',
+        { channel: 'instagram', accountId: 'skirmshop', target: 'media-1' },
       ],
       [
         'comment creation requires a message',
@@ -325,6 +341,19 @@ describe('Socialmedia canonical v2 acceptance gaps', () => {
         {
           channel: 'instagram',
           accountId: 'skirmshop',
+        },
+      ],
+      [
+        'reel publish accepts cover, thumb offset and collaborators',
+        'social_publish_content',
+        {
+          channel: 'instagram',
+          accountId: 'skirmshop',
+          kind: 'reel',
+          videoUrl: 'https://example.test/reel.mp4',
+          coverUrl: 'https://example.test/portada.jpg',
+          thumbOffset: 1500,
+          collaborators: ['skirmshopusa', 'skirmshopuk'],
         },
       ],
     ])('%s', (_label, toolName, args) => {
@@ -644,6 +673,8 @@ describe('Socialmedia canonical v2 acceptance gaps', () => {
           chatId: '@studio_bot',
           filePath: 'https://example.test/nota.ogg',
           caption: undefined,
+          fileName: undefined,
+          mimeType: 'audio/ogg',
           account: 'personal',
           replyTo: undefined,
           threadId: undefined,
@@ -1125,15 +1156,6 @@ describe('Socialmedia canonical v2 acceptance gaps', () => {
           readSource: 'index',
         },
       ],
-      [
-        'social_list_messages',
-        {
-          channel: 'instagram',
-          accountId: 'skirmshop',
-          target: 'conversation-1',
-          readSource: 'index',
-        },
-      ],
       ['social_search_messages', { query: 'hola', readSource: 'provider' }],
       [
         'social_resolve_target',
@@ -1258,6 +1280,26 @@ describe('Socialmedia canonical v2 acceptance gaps', () => {
         expectStructuredError(result, 'unsupported_capability');
       }
     );
+
+    test('DGX-2020: social_list_messages of an instagram thread reads the index (no Graph #100)', async () => {
+      const server = createServer();
+      const handler = jest.fn(async () => ({ messages: [] }));
+      (server as any).handleWhatsAppGetMessages = handler;
+
+      await server.executeCanonicalTool(definition('social_list_messages'), {
+        channel: 'instagram',
+        accountId: 'skirmshop',
+        target: '111-222',
+      });
+
+      expect(handler).toHaveBeenCalledWith(
+        expect.objectContaining({
+          chatId: 'ig_skirmshop_thread_111-222',
+          rawChatId: true,
+          platform: 'instagram',
+        })
+      );
+    });
 
     test('provider exceptions retain a single structured error representation', async () => {
       const server = createServer();

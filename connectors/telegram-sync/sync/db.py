@@ -104,7 +104,7 @@ _pool: asyncpg.Pool | None = None
 
 async def create_pool() -> asyncpg.Pool:
     global _pool
-    dsn = os.environ.get("DATABASE_URL", "postgresql://brain:brainpass@localhost:5437/brain")
+    dsn = os.environ.get("DATABASE_URL", "postgresql://whatsappmcp:whatsappmcp@localhost:5432/whatsappmcp")
     _pool = await asyncpg.create_pool(dsn, min_size=2, max_size=5)
     logger.info("Database pool created")
     return _pool
@@ -122,11 +122,15 @@ async def init_schema(pool: asyncpg.Pool):
     logger.info("Database schema initialized")
 
 
-async def recover_stuck_transcriptions(pool: asyncpg.Pool) -> int:
+async def recover_stuck_transcriptions(pool: asyncpg.Pool, account: str) -> int:
+    # Account-scoped: each sync worker only recovers its own account's stuck rows,
+    # so a restart of one account never re-queues the other's in-flight work (DGX-2080).
     async with pool.acquire() as conn:
         result = await conn.execute(
             "UPDATE messages SET metadata = jsonb_set(metadata, '{transcription_status}', '\"pending\"') "
-            "WHERE platform = 'telegram' AND metadata->>'transcription_status' = 'processing'"
+            "WHERE platform = 'telegram' AND account = $1 "
+            "AND metadata->>'transcription_status' = 'processing'",
+            account,
         )
     count = int(result.split()[-1]) if result else 0
     if count > 0:
@@ -150,6 +154,7 @@ async def insert_message_ex(
     reply_to_message_id: int | None = None,
     topic_id: int | None = None,
     needs_transcription: bool = False,
+    poll: dict | None = None,
 ) -> tuple[MessageId | None, bool]:
     """Insert a message into the unified table.
 
@@ -179,6 +184,14 @@ async def insert_message_ex(
         metadata["needs_transcription"] = True
         metadata["transcription_status"] = "pending"
         metadata["transcription_attempts"] = 0
+    if poll:
+        # Same shape the WhatsApp connector (PR-7) writes, so dgx-messages'
+        # PollCard renders it. selectableCount: 0 = any number, 1 = single.
+        metadata["poll"] = {
+            "question": poll.get("question") or "",
+            "options": [o for o in (poll.get("options") or []) if isinstance(o, str)],
+            "selectableCount": 0 if poll.get("multiple") else 1,
+        }
 
     async with pool.acquire() as conn:
         async with conn.transaction():
@@ -372,7 +385,12 @@ async def record_media_result(pool: asyncpg.Pool, message_id: MessageId,
 
 # --- Transcription helpers ---------------------------------------------------
 
-async def get_pending_transcription(pool: asyncpg.Pool) -> dict | None:
+async def get_pending_transcription(pool: asyncpg.Pool, account: str) -> dict | None:
+    # Account-scoped: each sync worker (personal / professional) only drains its own
+    # account's queue. Without this the two workers race on one shared queue and the
+    # professional worker grabs personal rows, whose media the professional connector
+    # cannot resolve ("Peer ... not found in local cache" -> 502), marking them failed
+    # so the personal worker — which selects only status='pending' — never recovers them.
     async with pool.acquire() as conn:
         row = await conn.fetchrow(
             "SELECT m.id, "
@@ -382,10 +400,12 @@ async def get_pending_transcription(pool: asyncpg.Pool) -> dict | None:
             "FROM messages m "
             "LEFT JOIN conversations c ON m.conversation_id = c.id "
             "WHERE m.platform = 'telegram' "
+            "  AND m.account = $1 "
             "  AND (m.metadata->>'needs_transcription')::text = 'true' "
             "  AND m.metadata->>'transcription_status' = 'pending' "
             "  AND COALESCE((m.metadata->>'transcription_attempts')::int, 0) < 3 "
-            "ORDER BY m.wa_timestamp ASC LIMIT 1"
+            "ORDER BY m.wa_timestamp ASC LIMIT 1",
+            account,
         )
     return dict(row) if row else None
 
@@ -399,7 +419,7 @@ async def mark_transcription_processing(pool: asyncpg.Pool, msg_id: MessageId):
 
 
 async def complete_transcription(pool: asyncpg.Pool, msg_id: MessageId, text: str):
-    # Belt & braces (INFRA-364): `content` is prose the brain reads. If an STT
+    # Belt & braces (INFRA-364): `content` is prose the search reads. If an STT
     # backend ever hands back its raw response body (`{"text":"…"}`) instead of
     # the transcript, unwrap it here — the single writer of transcriptions —
     # so no JSON shape reaches the row. Clean text passes through unchanged.

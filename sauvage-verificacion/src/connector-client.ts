@@ -6,8 +6,10 @@ import { generateHMACSignature } from '@mcp-socialmedia/shared';
  * El bot NO abre clientes MTProto: la sesion es propiedad del proceso del
  * conector (veredicto del architect, INFRA-125). Todo lo que hace con Telegram
  * pasa por las rutas firmadas de `connectors/telegram/src/api/controller.ts`:
- *   GET  /chats/:id/participants  (barrido, http.telegram-connector.chats-participants.v1)
- *   GET  /peers/:id/photo         (foto,     http.telegram-connector.peers-photo.v1)
+ *   GET  /chats/:id/participants  (barrido paginado por offset,
+ *        http.telegram-connector.chats-participants.v2 — v1 intacta para quien no pasa offset)
+ *   GET  /peers/:id/photos        (fotos,    http.telegram-connector.peers-photos.v1 —
+ *        INFRA-1655: un miembro cumple si CUALQUIER foto visible muestra la cara)
  *   GET  /me                      (chat de Dani = self-chat de la cuenta personal)
  *   POST /messages/:chatId        (informe,  http.telegram-connector.messages-send.v1)
  *
@@ -21,8 +23,6 @@ export interface RespuestaConnector {
   status: number;
   /** JSON parseado cuando el conector contesto JSON; `null` si no. */
   json: unknown;
-  /** `data` en base64 de una ruta de descarga (peers/photo); `null` si no. */
-  dataBase64: string | null;
 }
 
 export interface FetchResponse {
@@ -80,17 +80,12 @@ export class ConnectorClient {
     });
     const text = await res.text();
     let json: unknown = null;
-    let dataBase64: string | null = null;
     try {
       json = JSON.parse(text);
-      const maybe = json as { data?: unknown };
-      if (maybe && typeof maybe === 'object' && typeof maybe.data === 'string') {
-        dataBase64 = maybe.data;
-      }
     } catch {
       json = null;
     }
-    return { status: res.status, json, dataBase64 };
+    return { status: res.status, json };
   }
 
   get(path: string): Promise<RespuestaConnector> {
@@ -111,36 +106,78 @@ export interface Participante {
 }
 
 /**
- * Barrido completo: `?limit=1000` cubre los ~350 miembros del grupo verificado
- * (getParticipants pagina internamente con getChatMembers, telegram-client.ts).
+ * Barrido completo: recorre TODAS las paginas de participantes.
+ *
+ * MTProto devuelve como maximo 200 participantes por llamada
+ * (`channels.getParticipants`) y el conector hace UNA llamada por peticion:
+ * pedir `?limit=1000` en una sola peticion topaba el barrido a 200 (qa,
+ * 70-qa.md de INFRA-125 — C2). Se pide de 200 en 200 con `offset` (adicion
+ * compatible del contrato http.telegram-connector.chats-participants) hasta
+ * una pagina corta. Dedup por id: con altas/bajas durante el barrido las
+ * ventanas de offset pueden solapar; una pagina sin ids nuevos (un conector
+ * viejo que ignora `offset`) termina el bucle en vez de loop infinito.
  */
 export async function listarParticipantes(
   client: ConnectorClient,
   groupId: string,
-  limit = 1000
+  pageSize = 200
 ): Promise<Participante[]> {
-  const res = await client.get(`/chats/${encodeURIComponent(groupId)}/participants?limit=${limit}`);
-  if (res.status !== 200) {
-    throw new Error(`barrido fallo status=${res.status} ${JSON.stringify(res.json ?? '')}`);
+  const chat = encodeURIComponent(groupId);
+  const vistos = new Set<string>();
+  const out: Participante[] = [];
+  let offset = 0;
+  for (;;) {
+    const res = await client.get(`/chats/${chat}/participants?limit=${pageSize}&offset=${offset}`);
+    if (res.status !== 200) {
+      throw new Error(`barrido fallo status=${res.status} ${JSON.stringify(res.json ?? '')}`);
+    }
+    const participants = (res.json as { participants?: unknown })?.participants;
+    if (!Array.isArray(participants)) {
+      throw new Error('barrido: respuesta sin array participants');
+    }
+    let nuevos = 0;
+    for (const p of participants as Participante[]) {
+      if (vistos.has(p.id)) continue;
+      vistos.add(p.id);
+      out.push(p);
+      nuevos++;
+    }
+    if (participants.length < pageSize || nuevos === 0) break;
+    offset += participants.length;
   }
-  const participants = (res.json as { participants?: unknown })?.participants;
-  if (!Array.isArray(participants)) {
-    throw new Error('barrido: respuesta sin array participants');
-  }
-  return participants as Participante[];
+  return out;
 }
 
-export type ResultadoFoto =
-  | { ok: true; base64: string }
+export type ResultadoFotos =
+  /** base64 de cada foto, en el orden del conector: la actual primero. */
+  | { ok: true; fotos: string[] }
   /** 404 = sin foto visible para la cuenta (o privacidad) → dudoso. */
   | { ok: false; clase: 'sin_foto' }
-  /** 504 = corte de 20 s del conector (SKIRM-101) → no_auditar. */
+  /** 504 = corte del plazo del conector (SKIRM-101) → no_auditar. */
   | { ok: false; clase: 'timeout' }
   | { ok: false; clase: 'error'; status: number };
 
-export async function descargarFoto(client: ConnectorClient, userId: string): Promise<ResultadoFoto> {
-  const res = await client.get(`/peers/${encodeURIComponent(userId)}/photo`);
-  if (res.status === 200 && res.dataBase64) return { ok: true, base64: res.dataBase64 };
+/**
+ * Todas las fotos del perfil de golpe (INFRA-1655): el miembro cumple si
+ * CUALQUIERA muestra la cara, asi que la pasada las baja en bloque y las
+ * prueba en orden (vision.ts). Tope 5 por defecto: los 429 de Telegram ya se
+ * ven en la descarga, y cada foto extra es una descarga extra por miembro.
+ */
+export async function descargarFotos(
+  client: ConnectorClient,
+  userId: string,
+  limite = 5
+): Promise<ResultadoFotos> {
+  const res = await client.get(`/peers/${encodeURIComponent(userId)}/photos?limit=${limite}`);
+  if (res.status === 200) {
+    const fotos = (res.json as { photos?: unknown } | null)?.photos;
+    const base64 = Array.isArray(fotos)
+      ? fotos
+          .map(f => (f as { data?: unknown })?.data)
+          .filter((d): d is string => typeof d === 'string' && d.length > 0)
+      : [];
+    return base64.length ? { ok: true, fotos: base64 } : { ok: false, clase: 'sin_foto' };
+  }
   if (res.status === 404) return { ok: false, clase: 'sin_foto' };
   if (res.status === 504) return { ok: false, clase: 'timeout' };
   return { ok: false, clase: 'error', status: res.status };

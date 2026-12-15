@@ -15,7 +15,7 @@ imagePullSecrets:
 ---
 # WhatsApp MCP — multi-connector messaging platform
 # Connectors: whatsapp, instagram, telegram; MCP server + SSE bridge
-# Stateful: postgres (pgvector), shared Valkey, nats, minio
+# Stateful: postgres-shared (pgvector), shared Valkey, nats; media in OVH Object Storage
 # Images: harbor.e-dani.com/homelab/whatsappmcp-* — built by GitHub Actions (ubuntu-latest) → push to harbor.e-dani.com
 
 apiVersion: external-secrets.io/v1
@@ -33,7 +33,7 @@ spec:
   dataFrom:
     - extract: { key: whatsapp-mcp }
   # INFRA-364 (01-10-2026): LLM_API_KEY = virtual key `brain` de LiteLLM (prioridad minima,
-  # bot, sin fallback). La lee SOLO el LLM de las ventanas del brain (CronJob brain-windows);
+  # bot, sin fallback). La lee SOLO el LLM de las ventanas del brain (worker brain-windows);
   # vive en su propio item.
   # OPENAI_API_KEY (02-10-2026, Dani): virtual key `socialmedia` de LiteLLM, la UNICA de todo
   # socialmedia (mcp-sse / mcp-server: summarize, search, drafts, digest; y la consola
@@ -49,7 +49,7 @@ spec:
 
 ---
 # INFRA-364: URL AMQP del usuario RabbitMQ whatsapp_mcp_brain_windows (vhost
-# /synapse; configure ^$, write ^events$, read ^$). El CronJob brain-windows
+# /synapse; configure ^$, write ^events$, read ^$). El worker brain-windows
 # publica con el los eventos brain_window.* en Synapse. Item propio: un campo
 # nuevo en el item whatsapp-mcp tardaria hasta 96 h en salir de la cache de ESO.
 apiVersion: external-secrets.io/v1
@@ -69,15 +69,29 @@ spec:
       remoteRef: { key: whatsapp-mcp-synapse-rabbitmq/url }
 
 ---
-apiVersion: v1
-kind: PersistentVolumeClaim
+# DGX-1999 (Dani 29-11): el secreto HMAC de la clase de máquina `notificaciones` para
+# POST /api/alertas (dgx.app.alertas.v1). Se genera in-cluster en control-nexus
+# (dgx-infra: dashboard-alertas-externalsecret.yaml) y lo lee este ns por la ClusterSecretStore
+# kubernetes-control-nexus-pagos (k8s-infra#665: namespaces + resourceNames). Lo consumen el
+# dispatch de mcp-server y el CronJob notification-digest; sin él, el dispatch queda apagado
+# (log) y el digest aborta — nada más se resiente. ORDEN de despliegue: primero dgx-infra#2530
+# (crea el Secret en control-nexus, CreatedOnce) y k8s-infra#665 (Role + namespaces); un
+# ExternalSecret en error bloquea el sync de la app (lección hermes 02-10).
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
 metadata:
-  name: whatsapp-mcp-postgres-data
+  name: dgx-alertas-notificaciones
   namespace: whatsapp-mcp
 spec:
-  accessModes: [ReadWriteOnce]
-  resources: { requests: { storage: 20Gi } }
-  storageClassName: longhorn
+  refreshInterval: 1h
+  secretStoreRef: { name: kubernetes-control-nexus-pagos, kind: ClusterSecretStore }
+  target:
+    name: dgx-alertas-notificaciones
+    creationPolicy: Owner
+    deletionPolicy: Retain
+  data:
+    - secretKey: password
+      remoteRef: { key: dgx-dashboard-alertas-notificaciones, property: password }
 
 # ── NATS ───────────────────────────────────────────────────────────────────────
 ---
@@ -133,241 +147,104 @@ spec:
     - { name: client, port: 4222, targetPort: 4222 }
     - { name: monitor, port: 8222, targetPort: 8222 }
 
-# ── MinIO (media storage) ──────────────────────────────────────────────────────
-# Separate instance for WhatsApp media blobs (not the shared MinIO on sauvage backbone)
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: whatsapp-mcp-minio-data
-  namespace: whatsapp-mcp
-spec:
-  accessModes: [ReadWriteOnce]
-  resources: { requests: { storage: 50Gi } }
-  storageClassName: longhorn
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: whatsapp-mcp-minio
-  namespace: whatsapp-mcp
-spec:
-  replicas: 1
-  revisionHistoryLimit: 0
-  strategy: { type: Recreate }
-  selector: { matchLabels: { app: whatsapp-mcp-minio } }
-  template:
-    metadata: { labels: { app: whatsapp-mcp-minio } }
-    spec:
-      enableServiceLinks: false
-      nodeSelector: { topology: lan, kubernetes.io/arch: amd64 }
-      containers:
-        - name: minio
-          # SC-2842 (22-10): el pin a docker.io (minio/minio@sha256:14cea493…) quedó
-          # sin poder tirar: docker.io ya no sirve pull anónimo y MinIO pasó a
-          # distribución solo-fuente (no hay imágenes públicas tras la última release
-          # community, RELEASE.2025-04-22T22-12-26Z — ver .github/workflows/ci.yml,
-          # s3-tests). El PVC whatsapp-mcp-minio-data (los ~15.308 adjuntos legacy del
-          # bucket socialmedia-media) NO se toca: mismo PVC, servidor espejado en
-          # Harbor. RELEASE.2025-04-22 es la última imagen community publicada, así
-          # que es >= al release que escribió los datos (la regla de SC-2842); un
-          # servidor más nuevo lee el formato de los anteriores, y si no, MinIO se
-          # niega a arrancar sin corromper (guarda de formato). Digest comprobado con
-          # crane en Harbor (23-10).
-          image: harbor.e-dani.com/homelab/minio:RELEASE.2025-04-22T22-12-26Z@sha256:ac59a61ad2ae6ec82be02baedbf37916425877c3ac422caf9d237f629ca723d8
-          imagePullPolicy: IfNotPresent
-          args: [server, /data, --console-address, ":9001"]
-          ports:
-            - { name: api, containerPort: 9000 }
-            - { name: console, containerPort: 9001 }
-          env:
-            - name: MINIO_ROOT_USER
-              valueFrom: { secretKeyRef: { name: whatsapp-mcp-secrets, key: MINIO_ROOT_USER } }
-            - name: MINIO_ROOT_PASSWORD
-              valueFrom: { secretKeyRef: { name: whatsapp-mcp-secrets, key: MINIO_ROOT_PASSWORD } }
-          volumeMounts:
-            - { name: data, mountPath: /data }
-          resources:
-            requests: { cpu: 100m, memory: 256Mi }
-            limits:   { memory: 1Gi }
-          readinessProbe:
-            httpGet: { path: /minio/health/live, port: 9000 }
-            initialDelaySeconds: 10
-      volumes:
-        - name: data
-          persistentVolumeClaim: { claimName: whatsapp-mcp-minio-data }
----
-apiVersion: v1
-kind: Service
-metadata: { name: whatsapp-mcp-minio, namespace: whatsapp-mcp }
-spec:
-  selector: { app: whatsapp-mcp-minio }
-  ports:
-    - { name: api, port: 9000, targetPort: 9000 }
-    - { name: console, port: 9001, targetPort: 9001 }
-
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: whatsapp-open-worker-profile-professional
-  namespace: whatsapp-mcp
-spec:
-  accessModes: [ReadWriteOnce]
-  resources: { requests: { storage: 2Gi } }
-  storageClassName: longhorn
-
 # ── Per-account connectors (WhatsApp Baileys, Telegram connector + sync) ────
 # GENERATED from the account registry: see k8s/base/generated/connectors.yaml
 # (scripts/render-connectors.py). Edit k8s/base/social-accounts.json, not here.
 ---
-# ── Brain windows (INFRA-364, ADR 0002): conversation windows into SkirmBrain ─
-# Replaces the per-message `brain-ingest` CronJob (retired here on 30-09-2026,
-# #144 had already suspended it: Dani's ADR 0002 indexes WhatsApp/Telegram by
-# 1-hour-silence windows, parent + 200-400-token children, LLM summaries on
-# closed non-bot windows). The old per-message points are purged by the brain
-# repo (ADR 0002 §9 fase 1) and the code stays for brain-replay (recovery).
+# ── Brain windows (INFRA-364, ADR 0002): conversation windows, Synapse -> Hindsight ─
+# Indexes WhatsApp/Telegram by 1-hour-silence windows (parent + 200-400-token
+# children, LLM summaries on closed non-bot windows). The live producer of
+# Hindsight's conversation index: it publishes brain_window.<tenant>.* and
+# synapse-adapter-hindsight retains them (bank `personal`), which is what
+# mcp-sse's semantic search reads (SC-5827 retired the Brain).
 #
-# Each pass (mcp-server image: pg + tsx + the jobs):
-#   1. reads messages changed after `brain_windows_cursor` (updated_at keyset —
-#      edits, deletions, late history syncs and voice notes transcribed hours
-#      later all move updated_at, migration 015);
-#   2. recomputes the windows of the affected chats and diffs them against
-#      `brain_windows`: gone -> brain_window.<tenant>.deleted, new/changed ->
-#      brain_window.<tenant>.upserted (Synapse ingests both);
-#   3. runs the LLM (LiteLLM alias `tooling`, 2 in parallel by default, closed
-#      windows only, capped per pass) and re-pushes the parents with summary.
-#
-# ON since 02-10-2026 (INFRA-364): the reindex push (ADR 0002 §9 fase 2) and
-# the per-message purge are done; the LLM phase of the reindex runs as a
-# separate job. Pass output goes through Synapse (brain_window.<tenant>.*,
-# ADR §7.1), not straight to push-ingest.
-apiVersion: batch/v1
-kind: CronJob
+# SC-5926 (pieza A5 de SC-5806, «eventos, nunca sondeo»): era un CronJob de
+# 30 min; ahora es un worker residente que despierta la base. La migración 045
+# hace pg_notify('brain_windows_changes', {account}) en cada sentencia que mueve
+# messages.updated_at (mensaje nuevo, edición, borrado, voz transcrita, history
+# sync tardío) y el worker:
+#   1. recalcula la cuenta (debounce 15 s): mensajes tras `brain_windows_cursor`,
+#      ventanas de los chats afectados, diff contra `brain_windows` →
+#      brain_window.<tenant>.upserted|deleted. Sin LLM: no espera al residente;
+#   2. lanza el LLM (LiteLLM `tooling`, 2 en paralelo, BRAIN_WINDOWS_MAX_LLM por
+#      cuenta y oleada) con un timer al cierre más próximo que dice el ledger;
+#      una ventana fallida espera su backoff (10 min x 2^n, tope 6 h) y una
+#      oleada sin ningún resumen pausa el LLM (10 min, doblando hasta 1 h).
+# NOTIFY no es durable: al arrancar hace una pasada por cursor, y si pierde la
+# conexión del LISTEN sale con código 1 y Kubernetes lo relanza a esa pasada.
+# replicas: 1 y Recreate: dos workers recalcularían la misma cuenta a la vez.
+apiVersion: apps/v1
+kind: Deployment
 metadata:
   name: brain-windows
   namespace: whatsapp-mcp
+  labels: { app: brain-windows }
 spec:
-  schedule: "*/30 * * * *"
-  timeZone: Europe/Madrid
-  suspend: false
-  concurrencyPolicy: Forbid
-  startingDeadlineSeconds: 60
-  successfulJobsHistoryLimit: 2
-  # SC-3002 (30-10): con TTL 3600 el job fallido y su pod se borraban a la hora
-  # del fallo y el RCA quedaba pendiente (6 fallos en 5 días sin evidencia: el
-  # collector de logs ya no alcanzaba al contenedor). 3 fallos se ven enteros.
-  failedJobsHistoryLimit: 3
-  jobTemplate:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: brain-windows }
+  template:
+    metadata:
+      labels: { app: brain-windows }
     spec:
-      backoffLimit: 0
-      # 30-min schedule. The job stops starting work at MAX_RUNTIME_MS (18 min)
-      # and exits 0 before this deadline: an LLM call already in flight can
-      # still take LLM_TIMEOUT_MS x (LLM_RETRIES+1) = 2 x 180 s = 6 min. At 24
-      # min with 240 s x 3 attempts, 6 of ~20 passes overran on 02-10-2026 while
-      # the reindex LLM phase shared the resident model.
-      activeDeadlineSeconds: 1500
-      # SC-3002: 1 h no daba tiempo a capturar el pod fallido (ver arriba).
-      # 24 h: el job fallido y su pod sobreviven a la jornada de guardia.
-      ttlSecondsAfterFinished: 86400
-      template:
-        spec:
-          restartPolicy: Never
-          enableServiceLinks: false
-          nodeSelector: { topology: lan, kubernetes.io/arch: amd64 }
-          containers:
-            - name: brain-windows
-              image: harbor.e-dani.com/homelab/whatsappmcp-mcp-server:latest
-              command:
-                - sh
-                - -c
-                - |
-                  cd mcp-server
-                  # Guarda de embebido (misma que tenia brain-ingest): sin TEI
-                  # el push-ingest solo produce 502; saltarse la pasada no
-                  # pierde nada (cursor en brain_windows_cursor).
-                  node -e '
-                    const url = process.env.BRAIN_URL + "/health";
-                    fetch(url, { signal: AbortSignal.timeout(10000) })
-                      .then((r) => r.json())
-                      .then((d) => {
-                        const t = (d && d.tei) || {};
-                        if (t.primary_status !== "ok" && t.fallback_status !== "ok") {
-                          console.log("brain-windows: sin embeddings (primary=" + t.primary_status + " fallback=" + t.fallback_status + "); se salta esta pasada");
-                          process.exit(3);
-                        }
-                        console.log("brain-windows: embeddings via " + t.active_tei);
-                      })
-                      .catch((e) => {
-                        console.log("brain-windows: /health inalcanzable (" + e.message + "); se salta esta pasada");
-                        process.exit(3);
-                      });
-                  ' || exit 0
-                  node --import tsx src/jobs/brain-windows.ts
-              env:
-                - { name: DATABASE_URL, value: "postgresql://$(DB_USER):$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp" }
-                - { name: BRAIN_URL, value: "http://skirmshop-brain-ingest.skirmshop-brain-prod.svc.cluster.local" }
-                # Ventana de reintento del push (pushToBrain, heredada de
-                # brain-ingest; la fija brain-ingest-lib.spec). Manda el
-                # PRESUPUESTO BRAIN_PUSH_BUDGET_MS (240 s); BRAIN_PUSH_RETRIES
-                # es solo techo de seguridad y debe cubrir la ventana: con
-                # backoff capped en RETRY_MAX_DELAY (30 s), 20 intentos cubren
-                # >240 s. BRAIN_INGEST_MAX_RUNTIME_MS recorta el presupuesto si
-                # fuera menor (240 < 300-30: no recorta aqui).
-                - { name: BRAIN_PUSH_RETRIES, value: "20" }
-                - { name: BRAIN_PUSH_TIMEOUT_MS, value: "90000" }
-                - { name: BRAIN_PUSH_RETRY_MAX_DELAY_MS, value: "30000" }
-                - { name: BRAIN_PUSH_BUDGET_MS, value: "240000" }
-                - { name: BRAIN_PUSH_CONCURRENCY, value: "1" }
-                - { name: BRAIN_INGEST_MAX_RUNTIME_MS, value: "300000" }
-                # LLM local (ADR 0002 §5): LiteLLM -> residente de los Sparks,
-                # alias de capacidad `tooling`. La clave debe ser una virtual de
-                # BAJA PRIORIDAD (tipo hermes-batch) via LLM_API_KEY en
-                # whatsapp-mcp-secrets (la `brain`); si faltara, el codigo cae a
-                # OPENAI_API_KEY (la `socialmedia`, la de mcp-sse contra LiteLLM).
-                - { name: LLM_BASE_URL, value: "http://litellm.litellm.svc.cluster.local:4000/v1" }
-                - { name: LLM_CHAT_MODEL, value: "tooling" }
-                # Ventanas y topes por pasada (ADR 0002 §7).
-                - { name: BRAIN_WINDOWS_SCAN_ROWS, value: "5000" }
-                - { name: BRAIN_WINDOWS_MAX_CHATS, value: "100" }
-                - { name: BRAIN_WINDOWS_MAX_LLM, value: "5" }
-                - { name: BRAIN_WINDOWS_COLDSTART_LOOKBACK_HOURS, value: "168" }
-                - { name: BRAIN_WINDOWS_MAX_RUNTIME_MS, value: "1080000" }
-                # Bound an in-flight LLM window so it always fits before the
-                # deadline (see activeDeadlineSeconds); a failed window is
-                # retried by the next pass.
-                - { name: LLM_TIMEOUT_MS, value: "180000" }
-                - { name: LLM_RETRIES, value: "1" }
-                # Métricas de la pasada (borrados rechazados por el tope, fin de
-                # pasada) a VictoriaMetrics; alerta BrainWindowsMassDeleteRefused.
-                - { name: BRAIN_WINDOWS_METRICS_URL, value: "http://vmsingle-vm-victoria-metrics-k8s-stack.monitoring.svc:8428/api/v1/import/prometheus?extra_label=job=brain_windows" }
-                - { name: BRAIN_WINDOWS_PUSH_DOCS_CAP, value: "400" }
-                # INFRA-364: el incremental publica en Synapse
-                # (brain_window.<tenant>.upserted|deleted) y Synapse lo ingiere con
-                # reintentos (workflows */brain/conversation-window-*.v1.yaml).
-                # BRAIN_WINDOWS_SINK=http vuelve al push-ingest directo sin tocar codigo.
-                - { name: BRAIN_WINDOWS_SINK, value: "synapse" }
-                - name: SYNAPSE_RABBITMQ_URL
-                  valueFrom: { secretKeyRef: { name: whatsapp-mcp-synapse-rabbitmq, key: url } }
-                # Chats de bot/monitorizacion y canales (se indexan, no pasan
-                # por el LLM): ConfigMap brain-windows.
-                - { name: BRAIN_WINDOWS_CONFIG_FILE, value: "/brain-config/brain-windows-config.yaml" }
-                # Namespaces e instancia del brain por cuenta: registro de cuentas.
-                - { name: SOCIAL_ACCOUNTS_FILE, value: "/accounts/social-accounts.json" }
-                # BRAIN_API_KEY / OPENAI_API_KEY / LLM_API_KEY salen del
-                # secret whatsapp-mcp-secrets (1Password) via envFrom.
-              envFrom: [{ secretRef: { name: whatsapp-mcp-secrets } }]
-              volumeMounts:
-                - { name: accounts, mountPath: /accounts, readOnly: true }
-                - { name: brain-config, mountPath: /brain-config, readOnly: true }
-              resources:
-                requests: { cpu: 50m, memory: 128Mi }
-                limits:   { memory: 1Gi }
-          volumes:
-            - name: accounts
-              configMap: { name: social-accounts }
-            - name: brain-config
-              configMap: { name: brain-windows }
+      enableServiceLinks: false
+      nodeSelector: { topology: lan, kubernetes.io/arch: amd64 }
+      containers:
+        - name: brain-windows
+          image: harbor.e-dani.com/homelab/whatsappmcp-mcp-server:latest
+          command:
+            - sh
+            - -c
+            - |
+              cd mcp-server
+              exec node --import tsx src/jobs/brain-windows.ts
+          env:
+            - { name: DATABASE_URL, value: "postgresql://$(DB_USER):$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp" }
+            # LLM local (ADR 0002 §5): LiteLLM -> residente de los Sparks,
+            # alias de capacidad `tooling`. La clave debe ser una virtual de
+            # BAJA PRIORIDAD (tipo hermes-batch) via LLM_API_KEY en
+            # whatsapp-mcp-secrets (la `brain`); si faltara, el codigo cae a
+            # OPENAI_API_KEY (la `socialmedia`, la de mcp-sse contra LiteLLM).
+            - { name: LLM_BASE_URL, value: "http://litellm.litellm.svc.cluster.local:4000/v1" }
+            - { name: LLM_CHAT_MODEL, value: "tooling" }
+            # Topes por recálculo y por oleada (ADR 0002 §7).
+            - { name: BRAIN_WINDOWS_SCAN_ROWS, value: "5000" }
+            - { name: BRAIN_WINDOWS_MAX_CHATS, value: "100" }
+            - { name: BRAIN_WINDOWS_MAX_LLM, value: "5" }
+            - { name: BRAIN_WINDOWS_COLDSTART_LOOKBACK_HOURS, value: "168" }
+            - { name: BRAIN_WINDOWS_MAX_RUNTIME_MS, value: "1080000" }
+            - { name: LLM_TIMEOUT_MS, value: "180000" }
+            - { name: LLM_RETRIES, value: "1" }
+            # Métricas a VictoriaMetrics: borrados rechazados por el tope y fin de
+            # recálculo (alerta BrainWindowsMassDeleteRefused) y, tras cada oleada,
+            # brain_windows_llm_stalled_seconds (alerta BrainWindowsLlmStalled).
+            - { name: BRAIN_WINDOWS_METRICS_URL, value: "http://vmsingle-vm-victoria-metrics-k8s-stack.monitoring.svc:8428/api/v1/import/prometheus?extra_label=job=brain_windows" }
+            - { name: BRAIN_WINDOWS_PUSH_DOCS_CAP, value: "400" }
+            # INFRA-364 / SC-5827: publica en Synapse
+            # (brain_window.<tenant>.upserted|deleted); el unico consumidor
+            # vivo es synapse-adapter-hindsight (Hindsight, banco `personal`).
+            - name: SYNAPSE_RABBITMQ_URL
+              valueFrom: { secretKeyRef: { name: whatsapp-mcp-synapse-rabbitmq, key: url } }
+            # Chats de bot/monitorizacion y canales (se indexan, no pasan
+            # por el LLM): ConfigMap brain-windows, releído en cada uso.
+            - { name: BRAIN_WINDOWS_CONFIG_FILE, value: "/brain-config/brain-windows-config.yaml" }
+            # Namespaces e instancia por cuenta: registro de cuentas.
+            - { name: SOCIAL_ACCOUNTS_FILE, value: "/accounts/social-accounts.json" }
+            # OPENAI_API_KEY / LLM_API_KEY salen del
+            # secret whatsapp-mcp-secrets (1Password) via envFrom.
+          envFrom: [{ secretRef: { name: whatsapp-mcp-secrets } }]
+          volumeMounts:
+            - { name: accounts, mountPath: /accounts, readOnly: true }
+            - { name: brain-config, mountPath: /brain-config, readOnly: true }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits:   { memory: 1Gi }
+      volumes:
+        - name: accounts
+          configMap: { name: social-accounts }
+        - name: brain-config
+          configMap: { name: brain-windows }
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -378,7 +255,17 @@ spec:
   replicas: 1
   selector: { matchLabels: { app: instagram-connector } }
   template:
-    metadata: { labels: { app: instagram-connector } }
+    metadata:
+      labels: { app: instagram-connector }
+      annotations:
+        # SC-1214 C10 (SC-1194): rollout GitOps del retiro de las 5 claves
+        # INSTAGRAM*_ACCESS_TOKEN del item 1Password `whatsapp-mcp` (Request
+        # SC-5392, ejecutado por security 12-11). El pod vivo conserva los
+        # valores viejos en su env hasta reiniciar: cambiar esta anotacion
+        # cambia el hash del pod template y el Sync de ArgoCD rueda el pod,
+        # que es lo que descarga el Secret ya sin esas claves (runbook C10
+        # §3.5; `kubectl rollout restart` a mano no: selfHeal la revierte).
+        socialmedia.pocharlies/c10-credential-retirement: "2026-11-12"
     spec:
       enableServiceLinks: false
       nodeSelector: { topology: lan, kubernetes.io/arch: amd64 }
@@ -410,6 +297,15 @@ spec:
             # sigue siendo FACEBOOK_APP_SECRET — la caída de `ig_exchange_token` con el id de
             # Instagram es lo que diría que hace falta INSTAGRAM_LOGIN_APP_SECRET aparte.
             - { name: INSTAGRAM_LOGIN_APP_ID, value: "1869504556900523" }
+            # Cuentas conocidas sin token legacy (store-only): nombran la cuenta
+            # para /health por actor y su BUSINESS_ACCOUNT_ID (en el secreto)
+            # enruta los webhooks de Meta hacia la cuenta correcta.
+            - { name: INSTAGRAM_ACCOUNTS, value: "skirmshop,barbelpapis" }
+            # DGX-2028: id de usuario de IG de cada cuenta, explícito — el system token
+            # compartido hace que /me/accounts responda siempre skirmshopes para ambas,
+            # y la última en arrancar se quedaba el ruteo de la otra.
+            - { name: INSTAGRAM_SKIRMSHOP_INSTAGRAM_USER_ID, value: "17841444094675941" }
+            - { name: INSTAGRAM_BARBELPAPIS_INSTAGRAM_USER_ID, value: "17841463712974291" }
           envFrom: [{ secretRef: { name: whatsapp-mcp-secrets } }]
           resources:
             requests: { cpu: 30m, memory: 64Mi }
@@ -437,7 +333,7 @@ spec:
       annotations:
         # Sin reloader: cambiar la key de LiteLLM exige rodar el pod (envFrom).
         litellm.e-dani.com/key-alias: "socialmedia"
-        contracts.e-dani.com/socialmedia-digest: "sha256:d6465bb5a49b38085ae01e1393c445a6d896a4bae850c17eda3cdbbfe25a2323"
+        contracts.e-dani.com/socialmedia-digest: "sha256:9bfbd65cc7e13d4e9da39e821c8521e4deafe072875856bda2302f2526a00b3d"
     spec:
       enableServiceLinks: false
       nodeSelector: { topology: lan, kubernetes.io/arch: amd64 }
@@ -452,17 +348,16 @@ spec:
             - { name: NATS_URL, value: "nats://whatsapp-mcp-nats.whatsapp-mcp.svc.cluster.local:4222" }
             - { name: DATABASE_URL, value: "postgresql://$(DB_USER):$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp" }
             - { name: WHATSAPP_PROFESSIONAL_URL, value: "http://whatsapp-connector-professional.whatsapp-mcp.svc.cluster.local:3001" }
-            - { name: WHATSAPP_LEILA_URL, value: "http://whatsapp-connector-leila.whatsapp-mcp.svc.cluster.local:3001" }
-            - { name: S3_ENDPOINT, value: "http://skirmshop-drive-s3.backup-hub.svc.cluster.local:9000" }
+            - { name: S3_ENDPOINT, value: "https://s3.sbg.io.cloud.ovh.net" }
             - { name: S3_BUCKET, value: "skirmshop-drive" }
-            - { name: S3_REGION, value: "us-east-1" }
+            - { name: S3_REGION, value: "sbg" }
             - { name: S3_PREFIX, value: "socialmedia" }
-            - { name: AWS_ACCESS_KEY_ID, valueFrom: { secretKeyRef: { name: skirmshop-drive-s3-socialmedia, key: AWS_ACCESS_KEY_ID } } }
-            - { name: AWS_SECRET_ACCESS_KEY, valueFrom: { secretKeyRef: { name: skirmshop-drive-s3-socialmedia, key: AWS_SECRET_ACCESS_KEY } } }
-            - { name: LEGACY_MINIO_ENDPOINT, value: "whatsapp-mcp-minio.whatsapp-mcp.svc.cluster.local:9000" }
-            - { name: LEGACY_MINIO_ACCESS_KEY, value: "$(MINIO_ROOT_USER)" }
-            - { name: LEGACY_MINIO_SECRET_KEY, value: "$(MINIO_ROOT_PASSWORD)" }
-            - { name: LEGACY_MINIO_USE_SSL, value: "false" }
+            - { name: AWS_ACCESS_KEY_ID, valueFrom: { secretKeyRef: { name: socialmedia-s3-ovh, key: AWS_ACCESS_KEY_ID } } }
+            - { name: AWS_SECRET_ACCESS_KEY, valueFrom: { secretKeyRef: { name: socialmedia-s3-ovh, key: AWS_SECRET_ACCESS_KEY } } }
+            - { name: LEGACY_MINIO_ENDPOINT, value: "https://s3.sbg.io.cloud.ovh.net" }
+            - { name: LEGACY_MINIO_ACCESS_KEY, value: "$(AWS_ACCESS_KEY_ID)" }
+            - { name: LEGACY_MINIO_SECRET_KEY, value: "$(AWS_SECRET_ACCESS_KEY)" }
+            - { name: LEGACY_MINIO_USE_SSL, value: "true" }
             - { name: LEGACY_MINIO_BUCKET, value: "socialmedia-media" }
             - { name: EMBEDDING_BASE_URL, value: "http://bge-m3-embedding.llm.svc.cluster.local:8000/v1" }
             - { name: EMBEDDING_MODEL, value: "bge-m3" }
@@ -470,6 +365,13 @@ spec:
             # Registro de cuentas (k8s/base/social-accounts.json -> ConfigMap
             # social-accounts): namespaces validos para la ingesta.
             - { name: SOCIAL_ACCOUNTS_FILE, value: "/accounts/social-accounts.json" }
+            # DGX-1999: dispatch de notificaciones iOS por chat (notification-dispatch.ts).
+            # Sin ALERTAS_HMAC_NOTIFICACIONES el dispatch queda apagado (log) — fail-open para
+            # el resto de la ingesta.
+            - { name: ALERTAS_BASE, value: "http://dgx-dashboard-backend.control-nexus.svc.cluster.local:9002" }
+            - name: ALERTAS_HMAC_NOTIFICACIONES
+              valueFrom:
+                secretKeyRef: { name: dgx-alertas-notificaciones, key: password, optional: true }
           envFrom: [{ secretRef: { name: whatsapp-mcp-secrets } }]
           resources:
             requests: { cpu: 50m, memory: 128Mi }
@@ -513,7 +415,7 @@ spec:
       annotations:
         # Sin reloader: cambiar la key de LiteLLM exige rodar el pod (envFrom).
         litellm.e-dani.com/key-alias: "socialmedia"
-        contracts.e-dani.com/socialmedia-digest: "sha256:d6465bb5a49b38085ae01e1393c445a6d896a4bae850c17eda3cdbbfe25a2323"
+        contracts.e-dani.com/socialmedia-digest: "sha256:9bfbd65cc7e13d4e9da39e821c8521e4deafe072875856bda2302f2526a00b3d"
     spec:
       enableServiceLinks: false
       nodeSelector:
@@ -538,7 +440,6 @@ spec:
             - { name: REDIS_URL, value: "redis://socialmedia:$(SHARED_VALKEY_SOCIALMEDIA_PASSWORD)@shared-valkey-master.databases.svc.cluster.local:6379/0" }
             - { name: CONNECTOR_URL, value: "http://whatsapp-connector.whatsapp-mcp.svc.cluster.local:3001" }
             - { name: WHATSAPP_PROFESSIONAL_URL, value: "http://whatsapp-connector-professional.whatsapp-mcp.svc.cluster.local:3001" }
-            - { name: WHATSAPP_LEILA_URL, value: "http://whatsapp-connector-leila.whatsapp-mcp.svc.cluster.local:3001" }
             # SC-1144 (SC-705 P1): vinculos sub->cuentas (k8s/base/social-identity-bindings.yaml
             # -> ConfigMap social-identity-bindings, montado en /identity). ON desde el
             # flip de P1 (10-plan v3.2, APROBADO por el architect): cada llamante de
@@ -560,23 +461,31 @@ spec:
             - { name: INSTAGRAM_CONNECTOR_URL, value: "http://instagram-connector.whatsapp-mcp.svc.cluster.local:3003" }
             - { name: LLM_BASE_URL, value: "http://litellm.litellm.svc.cluster.local:4000/v1" }
             - { name: LLM_CHAT_MODEL, value: "tooling" }
-            - { name: S3_ENDPOINT, value: "http://skirmshop-drive-s3.backup-hub.svc.cluster.local:9000" }
+            - { name: S3_ENDPOINT, value: "https://s3.sbg.io.cloud.ovh.net" }
             - { name: S3_BUCKET, value: "skirmshop-drive" }
-            - { name: S3_REGION, value: "us-east-1" }
+            - { name: S3_REGION, value: "sbg" }
             - { name: S3_PREFIX, value: "socialmedia" }
-            - { name: AWS_ACCESS_KEY_ID, valueFrom: { secretKeyRef: { name: skirmshop-drive-s3-socialmedia, key: AWS_ACCESS_KEY_ID } } }
-            - { name: AWS_SECRET_ACCESS_KEY, valueFrom: { secretKeyRef: { name: skirmshop-drive-s3-socialmedia, key: AWS_SECRET_ACCESS_KEY } } }
-            - { name: LEGACY_MINIO_ENDPOINT, value: "whatsapp-mcp-minio.whatsapp-mcp.svc.cluster.local:9000" }
-            - { name: LEGACY_MINIO_ACCESS_KEY, value: "$(MINIO_ROOT_USER)" }
-            - { name: LEGACY_MINIO_SECRET_KEY, value: "$(MINIO_ROOT_PASSWORD)" }
-            - { name: LEGACY_MINIO_USE_SSL, value: "false" }
+            - { name: AWS_ACCESS_KEY_ID, valueFrom: { secretKeyRef: { name: socialmedia-s3-ovh, key: AWS_ACCESS_KEY_ID } } }
+            - { name: AWS_SECRET_ACCESS_KEY, valueFrom: { secretKeyRef: { name: socialmedia-s3-ovh, key: AWS_SECRET_ACCESS_KEY } } }
+            - { name: LEGACY_MINIO_ENDPOINT, value: "https://s3.sbg.io.cloud.ovh.net" }
+            - { name: LEGACY_MINIO_ACCESS_KEY, value: "$(AWS_ACCESS_KEY_ID)" }
+            - { name: LEGACY_MINIO_SECRET_KEY, value: "$(AWS_SECRET_ACCESS_KEY)" }
+            - { name: LEGACY_MINIO_USE_SSL, value: "true" }
             - { name: LEGACY_MINIO_BUCKET, value: "socialmedia-media" }
-            # Busqueda semantica: en el brain (INFRA-486/487), el unico indice
-            # vectorial de WhatsApp/Telegram. La API (pods `skirmshop-brain`),
-            # no la de ingesta. La clave con alcance BRAIN_MESSAGING_SEARCH_KEY
-            # llega por envFrom (item 1Password `whatsapp-mcp`); sin ella la
-            # tool busca solo por texto y lo dice en `fallbackReason`.
-            - { name: BRAIN_SEARCH_URL, value: "http://skirmshop-brain.skirmshop-brain-prod.svc.cluster.local" }
+            # Busqueda semantica (SC-4304 S8): en Hindsight, banco `personal`, por la ruta de maquina
+            # /hindsight-personal de AgentGateway con el principal `socialmedia-hindsight` (solo lectura).
+            # Las cuentas sin banco (profesional, leila, cloudblue) caen a texto y lo dicen en
+            # `fallbackReason`. SC-5827 (16-11): el Brain murio; ya no hay vuelta atras `brain`,
+            # sin Hindsight configurado la busqueda es solo de texto.
+            - { name: SEMANTIC_PROVIDER, value: "hindsight" }
+            # recall (rerank incluido) sobre el banco `personal` pasa de los 10 s por defecto del cliente.
+            - { name: HINDSIGHT_TIMEOUT_MS, value: "40000" }
+            # Corte de `scores.final` de Hindsight, medido el 05-11 con el principal lector: consultas sin sentido
+            # 0.0008-0.0019; consultas reales, su mejor acierto entre 0.13 y 0.77. 0.02 deja pasar el acierto mas flojo
+            # medido (0.13) y corta el ruido. Pocas consultas: se reajusta si aparecen aciertos reales por debajo.
+            - { name: HINDSIGHT_MIN_SCORE, value: "0.02" }
+            - name: HINDSIGHT_CLIENT_SECRET
+              valueFrom: { secretKeyRef: { name: socialmedia-hindsight-reader, key: HINDSIGHT_CLIENT_SECRET } }
             - name: MCP_SSE_AUTH_TOKEN
               valueFrom: { secretKeyRef: { name: whatsapp-mcp-sse-secrets, key: MCP_SSE_AUTH_TOKEN } }
           envFrom: [{ secretRef: { name: whatsapp-mcp-secrets } }]
@@ -635,6 +544,14 @@ spec:
     # Cloudflare). Traefik prefers the more specific rule over the Host-only
     # one below.
     - match: Host(`whatsapp.e-dani.com`) && Path(`/oauth/instagram/callback`)
+      kind: Rule
+      services:
+        - name: instagram-connector
+          port: 3003
+    # Meta webhook (DM/comments/mentions). Publico sin sso-chain: Meta no
+    # autentica; POST /webhook solo se acepta con x-hub-signature-256 valido
+    # (webhookSignatureGuard) y GET /webhook con el verify token.
+    - match: Host(`whatsapp.e-dani.com`) && Path(`/webhook`)
       kind: Rule
       services:
         - name: instagram-connector
@@ -745,3 +662,84 @@ spec:
           resources:
             requests: { cpu: 50m, memory: 64Mi }
             limits:   { memory: 256Mi }
+---
+# DGX-2200 P1: relleno de sync_seq de conversaciones y mensajes (paso 5 del dictamen;
+# la 055 deja columnas, secuencia y triggers, la 056 los índices). Va aquí y no en el PreSync porque
+# numerar el millón de filas de prod no cabe en sus 300 s. Lotes de 5000, cada
+# uno su transacción; antes de cada lote espera mientras el WAL sin archivar o
+# retenido por slots pase de 1 GiB (lo acota el propio Job, nadie vigila). Sin
+# filas pendientes sale con una consulta, por eso corre en cada sync sin coste.
+# Mismo Secret y misma imagen que el Job de migración.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: whatsapp-mcp-backfill-sync-seq
+  namespace: whatsapp-mcp
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 14400
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: Never
+      enableServiceLinks: false
+      nodeSelector: { topology: lan, kubernetes.io/arch: amd64 }
+      containers:
+        - name: backfill
+          image: harbor.e-dani.com/homelab/whatsappmcp-mcp-server:latest
+          command: ["sh", "-c", "cd mcp-server && tsx src/jobs/backfill-sync-seq.ts"]
+          env:
+            - { name: DATABASE_URL, value: "postgresql://$(DB_USER):$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp" }
+          envFrom: [{ secretRef: { name: whatsapp-mcp-secrets } }]
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits:   { memory: 256Mi }
+---
+# DGX-1999: resumen diario (24 h) con LLM de los chats con política `digest` en
+# notification_policies, como banner normal al iPhone. Un schedule legítimo (un
+# resumen cada 24 h es el producto, no un sondeo). Sin chats en modo digest el job
+# no hace nada; sin ALERTAS_HMAC_NOTIFICACIONES aborta (exit 1).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: notification-digest
+  namespace: whatsapp-mcp
+spec:
+  schedule: "0 8 * * *"
+  timeZone: Europe/Madrid
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      ttlSecondsAfterFinished: 86400
+      template:
+        spec:
+          restartPolicy: Never
+          enableServiceLinks: false
+          nodeSelector: { topology: lan, kubernetes.io/arch: amd64 }
+          containers:
+            - name: digest
+              image: harbor.e-dani.com/homelab/whatsappmcp-mcp-server:latest
+              command:
+                - sh
+                - -c
+                - |
+                  cd mcp-server
+                  node --import tsx src/jobs/digest-notificaciones.ts
+              env:
+                - { name: DATABASE_URL, value: "postgresql://$(DB_USER):$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp" }
+                - { name: LLM_BASE_URL, value: "http://litellm.litellm.svc.cluster.local:4000/v1" }
+                - { name: LLM_CHAT_MODEL, value: "tooling" }
+                - { name: ALERTAS_BASE, value: "http://dgx-dashboard-backend.control-nexus.svc.cluster.local:9002" }
+                - name: ALERTAS_HMAC_NOTIFICACIONES
+                  valueFrom:
+                    secretKeyRef: { name: dgx-alertas-notificaciones, key: password, optional: true }
+              envFrom: [{ secretRef: { name: whatsapp-mcp-secrets } }]
+              resources:
+                requests: { cpu: 50m, memory: 128Mi }
+                limits:   { memory: 512Mi }

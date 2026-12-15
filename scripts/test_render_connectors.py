@@ -46,11 +46,16 @@ class RenderConnectorsTest(unittest.TestCase):
             [
                 ("Deployment", "whatsapp-connector-acme"),
                 ("IngressRoute", "whatsapp-acme-lan"),
-                ("PersistentVolumeClaim", "whatsapp-session-data-acme"),
+                ("PersistentVolumeClaim", "whatsapp-session-local-acme"),
                 ("Service", "whatsapp-connector-acme"),
             ],
         )
+        # INFRA-1702: the session lives on the connector's node, nothing to copy.
+        pvc = next(d for d in yaml.safe_load_all(manifest) if d and d["kind"] == "PersistentVolumeClaim")
+        self.assertEqual(pvc["spec"]["storageClassName"], "local-path-retain")
+        self.assertEqual(pvc["metadata"]["annotations"]["argocd.argoproj.io/sync-options"], "Prune=false,Delete=false")
         dep = next(d for d in yaml.safe_load_all(manifest) if d and d["kind"] == "Deployment")
+        self.assertNotIn("initContainers", dep["spec"]["template"]["spec"])
         env = {e["name"]: e.get("value") for e in dep["spec"]["template"]["spec"]["containers"][0]["env"]}
         self.assertEqual(env["CONNECTOR_ACCOUNT"], "acme")
         self.assertEqual(env["WA_QR_PUBLIC_URL"], "https://whatsapp-acme.lan.e-dani.com/qr/page")
@@ -66,7 +71,7 @@ class RenderConnectorsTest(unittest.TestCase):
     def test_every_whatsapp_lan_host_is_behind_sso_chain(self):
         manifest, _ = rc.render(copy.deepcopy(REGISTRY))
         lans = [d for d in yaml.safe_load_all(manifest) if d and d["kind"] == "IngressRoute"]
-        self.assertGreaterEqual(len(lans), 3)  # personal, professional, leila
+        self.assertGreaterEqual(len(lans), 2)  # personal, professional (leila retirada 07-12)
         for lan in lans:
             hosts = {r["match"].split(" && ")[0] for r in lan["spec"]["routes"]}
             self.assertEqual(len(hosts), 1, lan["metadata"]["name"])
@@ -85,6 +90,7 @@ class RenderConnectorsTest(unittest.TestCase):
             [
                 ("Deployment", "telegram-connector-acme"),
                 ("Deployment", "telegram-sync-acme"),
+                ("PersistentVolumeClaim", "telegram-session-local-acme"),
                 ("Service", "telegram-connector-acme"),
                 ("Service", "telegram-sync-acme"),
             ],
@@ -93,6 +99,10 @@ class RenderConnectorsTest(unittest.TestCase):
         dep = next(d for d in yaml.safe_load_all(manifest) if d and d["metadata"]["name"] == "telegram-connector-acme")
         env = {e["name"]: e.get("value") for e in dep["spec"]["template"]["spec"]["containers"][0]["env"]}
         self.assertIn("postgres-shared-rw.databases.svc.cluster.local", env["DATABASE_URL"])
+        # DGX-2202: mtcute state on the account's own PVC, one pod at a time (C3).
+        self.assertEqual(env["TELEGRAM_STORAGE_PATH"], "/app/persistent-session/mtcute.sqlite")
+        self.assertEqual(dep["spec"]["strategy"], {"type": "Recreate"})
+        self.assertEqual(dep["spec"]["replicas"], 1)
 
     def test_disabled_and_instagram_render_nothing(self):
         manifest, _ = rc.render(

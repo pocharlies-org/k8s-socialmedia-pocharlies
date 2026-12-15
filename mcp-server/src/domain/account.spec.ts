@@ -72,11 +72,14 @@ describe('account helpers (default registry)', () => {
     expect(accountKey('professional', '3EB0ABC')).toBe('professional:3EB0ABC');
   });
 
-  it('namespaces leila ids (SC-1144 fase 2)', () => {
-    expect(accountKey('leila', '34660242739@s.whatsapp.net')).toBe(
-      'leila:34660242739@s.whatsapp.net'
+  it('retires leila: prefix still decoded, new writes rejected (SC-1144 fase 2)', () => {
+    // Ambos conectores leila (whatsapp 07-12 item 348, telegram SC-4749) quedan
+    // apagados, así que `leila` sale de activeNamespaces y no acepta tráfico
+    // nuevo. Su prefijo histórico sigue decodificándose porque accountNamespaces()
+    // incluye las cuentas apagadas.
+    expect(() => accountKey('leila', '34660242739@s.whatsapp.net')).toThrow(
+      /Unknown or disabled account/
     );
-    expect(accountKey('leila', 'leila:tg_123')).toBe('leila:tg_123'); // idempotent
     expect(stripAccount('leila:tg_123')).toEqual({ account: 'leila', id: 'tg_123' });
   });
 
@@ -117,7 +120,8 @@ describe('account helpers (default registry)', () => {
     expect(normalizeAccount(undefined)).toBe('personal');
     expect(normalizeAccount('personal')).toBe('personal');
     expect(normalizeAccount('professional')).toBe('professional');
-    expect(normalizeAccount('leila')).toBe('leila');
+    // leila retirado (07-12 item 348): ambos conectores apagados, ya no es namespace activo.
+    expect(() => normalizeAccount('leila')).toThrow(/Unknown or disabled account/);
     expect(normalizeAccount(null)).toBe('personal');
     // Unknown accounts no longer fall back to personal (NAS fork audit P1).
     expect(() => normalizeAccount('garbage')).toThrow(/Unknown or disabled account/);

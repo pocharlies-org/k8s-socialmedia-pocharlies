@@ -624,10 +624,13 @@ export class MCPServer {
       );
     }
     const mutates = definition.effect !== 'read' && definition.effect !== 'compute';
+    // manageNotifications escribe solo la tabla local de políticas (DGX-1999): nunca
+    // llega al proveedor, así que el gate de canal/cuenta (anti-misrouteo de envíos) no aplica.
     if (
       mutates &&
       definition.handler !== 'sendCurrentChat' &&
-      definition.handler !== 'deliverCurrentChat'
+      definition.handler !== 'deliverCurrentChat' &&
+      definition.handler !== 'manageNotifications'
     ) {
       if (typeof args.channel !== 'string' || !args.channel.trim()) {
         throw this.canonicalError('invalid_request', 'channel is required for every write');
@@ -855,6 +858,8 @@ export class MCPServer {
         return this.canonicalEditMessage(args);
       case 'markRead':
         return this.canonicalMarkRead(args);
+      case 'manageNotifications':
+        return this.handleManageNotifications(args);
       case 'createDraft':
         this.requireChannel(args, 'whatsapp');
         return this.handleDraftReply({
@@ -909,10 +914,14 @@ export class MCPServer {
         return this.canonicalClickInteraction(args);
       case 'manageForum':
         return this.canonicalManageForum(args);
+      case 'moderateMembers':
+        return this.canonicalModerateMembers(args);
       case 'manageChat':
         return this.canonicalManageChat(args);
       case 'publishContent':
         return this.canonicalPublishContent(args);
+      case 'updateContent':
+        return this.canonicalUpdateContent(args);
       case 'manageComment':
         return this.canonicalManageComment(args);
       case 'reactMessage':
@@ -1645,7 +1654,7 @@ export class MCPServer {
     const channelName = this.channel(args);
     const accountIdValue = this.account(args);
     const conversationTarget = this.target(args);
-    const source = this.readSource(args, channelName === 'instagram' ? 'provider' : 'index');
+    const source = this.readSource(args, 'index');
     if (channelName === 'whatsapp') {
       if (source === 'provider') {
         return this.jsonResponse(
@@ -1689,10 +1698,23 @@ export class MCPServer {
       });
     }
     if (source === 'index') {
-      throw this.canonicalError(
-        'unsupported_capability',
-        'Instagram messages are not available from the local index'
-      );
+      // DGX-2020: IG DMs live in the same `messages` table (webhook ingestion +
+      // backfill). Reading the index avoids the Graph #100 of the provider path
+      // (direct conversation-node reads are not authorized under an
+      // Instagram-Login token). Accepts both the DB id and the raw `sender-recipient`.
+      const instagramAccount = normalizeAccount(accountIdValue, 'instagram');
+      const chatId = conversationTarget.startsWith('ig_')
+        ? conversationTarget
+        : `ig_${instagramAccount}_thread_${conversationTarget}`;
+      return this.handleWhatsAppGetMessages({
+        chatId,
+        rawChatId: true,
+        platform: 'instagram',
+        account: requireAccount('instagram', instagramAccount).namespace,
+        limit: args.limit,
+        before: args.before === undefined ? undefined : String(args.before),
+        after: args.after === undefined ? undefined : String(args.after),
+      });
     }
     return this.handleInstagramGetConversationMessages({
       account: accountIdValue,
@@ -2252,6 +2274,8 @@ export class MCPServer {
                 'audio/ogg'
                   ? { voiceNote: true }
                   : {}),
+                fileName: pickString(attachmentValue, ['name']) || undefined,
+                mimeType: pickString(attachmentValue, ['mimeType']) || undefined,
                 account: accountIdValue,
                 replyTo: args.replyTo ?? undefined,
                 threadId: args.threadId ?? undefined,
@@ -3505,6 +3529,159 @@ export class MCPServer {
     }
   }
 
+  /**
+   * social_moderate_members (INFRA-218 P2, dictamen CTO §1-§4). The connector
+   * routes (http.telegram-connector.moderation.v1) answer {error, failureClass}
+   * and classifiedConnectorCall maps each failureClass to the canonical code;
+   * nothing here invents a code. The audit row is written HERE because the
+   * handler is the one that knows the gateway principal (getRequestActor): one
+   * row per mutation attempt — failures included — and a row that cannot be
+   * written refuses the mutation (audit_unavailable) before any connector
+   * call. get_admin_rights is a read and is not audited.
+   */
+  private async canonicalModerateMembers(args: Record<string, any>): Promise<any> {
+    const channelName = this.channel(args);
+    if (channelName !== 'telegram') {
+      throw this.canonicalError(
+        'unsupported_platform',
+        'social_moderate_members only supports Telegram (this call asked for ' + `'${channelName}')`
+      );
+    }
+    const action = this.string(args, 'action');
+    const account = this.account(args);
+    // C6: numeric ids are checked here, before the connector (invalid_target,
+    // never a 500 and never a raw FLOOD_WAIT from Telegram).
+    const chatId = this.moderationNumericId('target', args.target);
+    if (action === 'get_admin_rights') {
+      const data = await this.classifiedConnectorCall(
+        this.tgUrl(account),
+        'GET',
+        `/api/v1/chats/${encodeURIComponent(chatId)}/moderation/admin-rights`
+      );
+      return this.jsonResponse(data);
+    }
+    const userId = this.moderationNumericId('userId', args.userId);
+    if (['ban', 'kick', 'restrict'].includes(action) && args.confirm !== true) {
+      throw this.canonicalError(
+        'confirmation_required',
+        `${action} requiere confirm: true; ninguna llamada salió a Telegram`
+      );
+    }
+    if (['ban', 'kick', 'restrict'].includes(action) && typeof args.reason !== 'string') {
+      throw this.canonicalError(
+        'invalid_request',
+        `reason es obligatorio en ${action} y se guarda en la auditoría`
+      );
+    }
+    const body: Record<string, unknown> = { user_id: userId };
+    if (args.until !== undefined && (action === 'ban' || action === 'restrict')) {
+      body.until = args.until;
+    }
+    if (action === 'restrict') body.restriction = args.restriction;
+    const auditId = await this.openModerationAudit({
+      account,
+      chatId,
+      userId,
+      action,
+      restriction: action === 'restrict' ? String(args.restriction) : undefined,
+      until: typeof args.until === 'string' ? args.until : undefined,
+      reason: typeof args.reason === 'string' ? args.reason : undefined,
+    });
+    let data: any;
+    try {
+      data = await this.classifiedConnectorCall(
+        this.tgUrl(account),
+        'POST',
+        `/api/v1/chats/${encodeURIComponent(chatId)}/moderation/${action}`,
+        body
+      );
+    } catch (error) {
+      await this.closeModerationAudit(auditId, error);
+      throw error;
+    }
+    await this.closeModerationAudit(auditId, null);
+    return this.jsonResponse(data);
+  }
+
+  /** Numeric Telegram id (marked -100… included); @username and 'abc' → invalid_target. */
+  private moderationNumericId(name: string, value: unknown): string {
+    const text =
+      typeof value === 'number' && Number.isInteger(value) ? String(value) : String(value ?? '');
+    if (!/^-?\d{1,20}$/.test(text)) {
+      throw this.canonicalError(
+        'invalid_target',
+        `${name} debe ser id numérico de Telegram (no @nombre)`
+      );
+    }
+    return text;
+  }
+
+  /**
+   * Dictamen §4: the row exists before the mutation goes out (outcome
+   * 'pending', so an attempt interrupted between audit and connector stays
+   * visible); closeModerationAudit stamps the final outcome. A failed INSERT
+   * denies the mutation: audit_unavailable, zero connector calls.
+   */
+  private async openModerationAudit(entry: {
+    account: string;
+    chatId: string;
+    /** The moderated member; null for chat lifecycle (INFRA-278, migration 046). */
+    userId?: string;
+    action: string;
+    restriction?: string;
+    until?: string;
+    reason?: string;
+  }): Promise<number> {
+    const actor = getRequestActor();
+    try {
+      const result = await this.dbClient.query(
+        `INSERT INTO moderation_audit
+           (actor, account_id, platform, chat_id, target_user_id, action, restriction, "until", reason, outcome)
+         VALUES ($1, $2, 'telegram', $3, $4, $5, $6, $7, $8, 'pending')
+         RETURNING id`,
+        [
+          actor.sub || actor.name || null,
+          socialAccountId('telegram', entry.account),
+          entry.chatId,
+          entry.userId ?? null,
+          entry.action,
+          entry.restriction ?? null,
+          entry.until ?? null,
+          entry.reason ?? null,
+        ]
+      );
+      return Number(result.rows?.[0]?.id);
+    } catch (error) {
+      this.logger.error(
+        { tool: 'social_moderate_members', error: safeError(error) },
+        'moderation_audit write failed: mutation refused'
+      );
+      throw this.canonicalError(
+        'audit_unavailable',
+        'No se pudo registrar la auditoría de moderación; la mutación no se ejecutó'
+      );
+    }
+  }
+
+  /** Stamps the final outcome ('ok' or the canonical error code). The mutation
+   * already happened: a failed UPDATE is logged, never rewritten as an error. */
+  private async closeModerationAudit(auditId: number, error: unknown): Promise<void> {
+    const outcome = error ? this.errorCode(error) : 'ok';
+    const details = (error as { canonicalDetails?: Record<string, any> })?.canonicalDetails;
+    const telegramError = typeof details?.code === 'string' ? details.code : null;
+    try {
+      await this.dbClient.query(
+        `UPDATE moderation_audit SET outcome = $2, telegram_error = $3 WHERE id = $1`,
+        [auditId, outcome, telegramError]
+      );
+    } catch (updateError) {
+      this.logger.error(
+        { tool: 'social_moderate_members', auditId, error: safeError(updateError) },
+        'moderation_audit outcome update failed (mutation already sent)'
+      );
+    }
+  }
+
   private async canonicalManageChat(args: Record<string, any>): Promise<any> {
     this.requireChannel(args, 'telegram');
     const action = this.string(args, 'action');
@@ -3530,6 +3707,50 @@ export class MCPServer {
           ...common,
           isForum: args.enabled,
         });
+      case 'deleteChat':
+      case 'leaveChat': {
+        // INFRA-278: same guards and audit as social_moderate_members —
+        // confirm + idempotencyKey refused before the connector, one
+        // moderation_audit row per attempt (failures included), and
+        // audit_unavailable denies the mutation when the row cannot be written.
+        const chatId = this.moderationNumericId('target', args.target);
+        if (args.confirm !== true) {
+          throw this.canonicalError(
+            'confirmation_required',
+            `${action} requiere confirm: true; ninguna llamada salió a Telegram`
+          );
+        }
+        if (typeof args.idempotencyKey !== 'string' || args.idempotencyKey.length === 0) {
+          throw this.canonicalError(
+            'confirmation_required',
+            `${action} requiere idempotencyKey; ninguna llamada salió a Telegram`
+          );
+        }
+        const auditId = await this.openModerationAudit({
+          account: common.account,
+          chatId,
+          action,
+        });
+        const lifecyclePath =
+          action === 'deleteChat'
+            ? `/api/v1/chats/${encodeURIComponent(chatId)}/delete`
+            : `/api/v1/chats/${encodeURIComponent(chatId)}/leave`;
+        let data: any;
+        try {
+          data = await this.classifiedConnectorCall(
+            this.tgUrl(common.account),
+            'POST',
+            lifecyclePath,
+            undefined,
+            { idempotencyKey: args.idempotencyKey }
+          );
+        } catch (error) {
+          await this.closeModerationAudit(auditId, error);
+          throw error;
+        }
+        await this.closeModerationAudit(auditId, null);
+        return this.jsonResponse(data);
+      }
       default:
         throw this.canonicalError('invalid_request', `Unsupported chat action '${action}'`);
     }
@@ -3563,6 +3784,9 @@ export class MCPServer {
           videoUrl: this.string(args, 'videoUrl'),
           caption: args.caption,
           shareToFeed: args.shareToFeed,
+          coverUrl: args.coverUrl,
+          thumbOffset: args.thumbOffset,
+          collaborators: args.collaborators,
         });
       case 'story':
         if (!args.imageUrl && !args.videoUrl) {
@@ -3576,6 +3800,15 @@ export class MCPServer {
       default:
         throw this.canonicalError('invalid_request', `Unsupported content kind '${args.kind}'`);
     }
+  }
+
+  private async canonicalUpdateContent(args: Record<string, any>): Promise<any> {
+    this.requireChannel(args, 'instagram');
+    return this.handleInstagramUpdateCaption({
+      account: this.account(args),
+      mediaId: this.target(args),
+      caption: this.string(args, 'caption'),
+    });
   }
 
   private async canonicalManageComment(args: Record<string, any>): Promise<any> {
@@ -3652,8 +3885,8 @@ export class MCPServer {
             similarity: r.similarity,
             rank: r.rank,
           })),
-          // Which branch answered: `semantic` = the brain (INFRA-486),
-          // `text` = Postgres full-text, with why the brain did not.
+          // Which branch answered: `semantic` = Hindsight (INFRA-486/SC-4304),
+          // `text` = Postgres full-text, with why the semantic backend did not.
           mode,
           ...(fallbackReason ? { fallbackReason } : {}),
         },
@@ -3815,21 +4048,29 @@ export class MCPServer {
     includeMetadata?: boolean;
     includeAttachments?: boolean;
     account?: string;
+    /** DGX-2020: IG ids are already account-scoped (`ig_<acct>_thread_…`) — no accountKey prefix. */
+    rawChatId?: boolean;
+    /** DGX-2020: the index holds IG rows too; defaults to 'whatsapp'. */
+    platform?: string;
   }) {
     const limit = Math.max(1, Math.min(args.limit || 100, 500));
     const order = args.order === 'asc' ? 'ASC' : 'DESC';
-    const chatId = accountKey(normalizeAccount(args.account), args.chatId);
+    const platform = args.platform === 'instagram' ? 'instagram' : 'whatsapp';
+    const chatId = args.rawChatId
+      ? args.chatId
+      : accountKey(normalizeAccount(args.account), args.chatId);
     const before = await this.resolveWhatsAppCursor(chatId, args.before);
     const after = await this.resolveWhatsAppCursor(chatId, args.after);
 
     const where = [
       args.conversationIds ? `conversation_id = ANY($1::text[])` : `conversation_id = $1`,
-      `platform = 'whatsapp'`,
+      `platform = $3`,
       `account = $2`,
     ];
     const params: any[] = [
       args.conversationIds || chatId,
       normalizeAccount(args.account, 'whatsapp'),
+      platform,
     ];
 
     if (before) {
@@ -5100,6 +5341,8 @@ export class MCPServer {
     filePath: string;
     caption?: string;
     voiceNote?: boolean;
+    fileName?: string;
+    mimeType?: string;
     replyTo?: number | string;
     threadId?: number | string;
     account?: string;
@@ -5113,6 +5356,8 @@ export class MCPServer {
         filePath: args.filePath,
         caption: args.caption,
         voiceNote: args.voiceNote || false,
+        fileName: args.fileName,
+        mimeType: args.mimeType,
         replyTo: args.replyTo,
         threadId: args.threadId,
       }
@@ -6089,6 +6334,53 @@ export class MCPServer {
     return this.jsonResponse(data);
   }
 
+  /** DGX-1999: política de notificaciones iOS por chat (tabla `notification_policies`). */
+  private async handleManageNotifications(args: Record<string, any>) {
+    const action = args.action;
+    if (action === 'list') {
+      const { rows } = await this.dbClient.query(
+        'SELECT chat_id, mode, coalesce_s FROM notification_policies ORDER BY chat_id'
+      );
+      return this.jsonResponse({ policies: rows });
+    }
+    if (action !== 'set' && action !== 'get') {
+      throw new McpError(
+        ErrorCode.InvalidParams,
+        'social_manage_notifications: action debe ser set|get|list.'
+      );
+    }
+    if (!args.target) {
+      throw new McpError(
+        ErrorCode.InvalidParams,
+        'social_manage_notifications requiere target (conversationId).'
+      );
+    }
+    if (action === 'get') {
+      const { rows } = await this.dbClient.query(
+        'SELECT chat_id, mode, coalesce_s FROM notification_policies WHERE chat_id = $1',
+        [args.target]
+      );
+      return this.jsonResponse({ policy: rows[0] ?? null });
+    }
+    const mode = args.mode;
+    if (!['instant', 'silent', 'digest'].includes(mode)) {
+      throw new McpError(ErrorCode.InvalidParams, 'mode debe ser instant|silent|digest.');
+    }
+    const coalesceS = Number(args.coalesceS ?? 0);
+    if (!Number.isInteger(coalesceS) || coalesceS < 0 || coalesceS > 3600) {
+      throw new McpError(ErrorCode.InvalidParams, 'coalesceS debe ser un entero de 0 a 3600.');
+    }
+    const { rows } = await this.dbClient.query(
+      `INSERT INTO notification_policies (chat_id, mode, coalesce_s)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (chat_id) DO UPDATE
+         SET mode = EXCLUDED.mode, coalesce_s = EXCLUDED.coalesce_s, updated_at = NOW()
+       RETURNING chat_id, mode, coalesce_s`,
+      [String(args.target), mode, coalesceS]
+    );
+    return this.jsonResponse({ policy: rows[0] });
+  }
+
   private async handleMessagingStatus() {
     const targets = getAccounts().map(
       a =>
@@ -6451,6 +6743,19 @@ export class MCPServer {
     return this.jsonResponse(data);
   }
 
+  private async handleInstagramUpdateCaption(args: {
+    account: string;
+    mediaId: string;
+    caption: string;
+  }) {
+    const data = await this.instagramCall(
+      'POST',
+      `/api/v1/${args.account}/media/${args.mediaId}/caption`,
+      { caption: args.caption }
+    );
+    return this.jsonResponse(data);
+  }
+
   private async handleInstagramMediaInsights(args: { account: string; mediaId: string }) {
     const data = await this.instagramCall(
       'GET',
@@ -6478,11 +6783,21 @@ export class MCPServer {
     videoUrl: string;
     caption?: string;
     shareToFeed?: boolean;
+    coverUrl?: string;
+    thumbOffset?: number;
+    collaborators?: string[];
   }) {
     const data = await this.instagramCall(
       'POST',
       `/api/v1/${args.account}/publish/reel`,
-      { video_url: args.videoUrl, caption: args.caption, share_to_feed: args.shareToFeed ?? true },
+      {
+        video_url: args.videoUrl,
+        caption: args.caption,
+        share_to_feed: args.shareToFeed ?? true,
+        cover_url: args.coverUrl,
+        thumb_offset: args.thumbOffset,
+        collaborators: args.collaborators,
+      },
       120000
     );
     return this.jsonResponse(data);

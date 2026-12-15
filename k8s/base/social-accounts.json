@@ -7,7 +7,6 @@
     "connectorUrl": "http://whatsapp-connector.whatsapp-mcp.svc.cluster.local:3001",
     "deploy": {
       "name": "whatsapp-connector",
-      "sessionPvc": "whatsapp-session-data",
       "connectorAccountEnv": false,
       "connectorMemoryLimit": "1536Mi",
       "lanIngress": "whatsapp-lan",
@@ -15,12 +14,20 @@
       "qrPublicUrl": "https://whatsapp-qr.e-dani.com/qr/page",
       "env": [
         {
-          "name": "WA_RECONNECT_BACKFILL_WINDOW_HOURS",
-          "value": "6"
+          "name": "WA_RECONNECT_BACKFILL_MAX_MESSAGES",
+          "value": "2000"
         },
         {
-          "name": "WA_RECONNECT_BACKFILL_MAX_MESSAGES",
-          "value": "500"
+          "name": "WA_RECONNECT_BACKFILL_MAX_MINUTES",
+          "value": "15"
+        },
+        {
+          "name": "WA_RECONNECT_BACKFILL_MIN_DOWNTIME_MINUTES",
+          "value": "15"
+        },
+        {
+          "name": "WA_RECONNECT_STALE_MESSAGES_MINUTES",
+          "value": "120"
         }
       ]
     },
@@ -40,12 +47,20 @@
       "allowWebRenew": true,
       "env": [
         {
-          "name": "WA_RECONNECT_BACKFILL_WINDOW_HOURS",
-          "value": "6"
+          "name": "WA_RECONNECT_BACKFILL_MAX_MESSAGES",
+          "value": "2000"
         },
         {
-          "name": "WA_RECONNECT_BACKFILL_MAX_MESSAGES",
-          "value": "500"
+          "name": "WA_RECONNECT_BACKFILL_MAX_MINUTES",
+          "value": "15"
+        },
+        {
+          "name": "WA_RECONNECT_BACKFILL_MIN_DOWNTIME_MINUTES",
+          "value": "15"
+        },
+        {
+          "name": "WA_RECONNECT_STALE_MESSAGES_MINUTES",
+          "value": "120"
         }
       ]
     },
@@ -62,16 +77,25 @@
       "allowWebRenew": true,
       "env": [
         {
-          "name": "WA_RECONNECT_BACKFILL_WINDOW_HOURS",
-          "value": "6"
+          "name": "WA_RECONNECT_BACKFILL_MAX_MESSAGES",
+          "value": "2000"
         },
         {
-          "name": "WA_RECONNECT_BACKFILL_MAX_MESSAGES",
-          "value": "500"
+          "name": "WA_RECONNECT_BACKFILL_MAX_MINUTES",
+          "value": "15"
+        },
+        {
+          "name": "WA_RECONNECT_BACKFILL_MIN_DOWNTIME_MINUTES",
+          "value": "15"
+        },
+        {
+          "name": "WA_RECONNECT_STALE_MESSAGES_MINUTES",
+          "value": "120"
         }
       ]
     },
-    "brainInstance": "leila"
+    "brainInstance": "leila",
+    "enabled": false
   },
   {
     "channel": "telegram",
@@ -106,8 +130,11 @@
     "profile": "leila",
     "connectorUrl": "http://telegram-connector-leila.whatsapp-mcp.svc.cluster.local:3002",
     "bridgeUrl": "http://telegram-sync-leila.whatsapp-mcp.svc.cluster.local:3080",
-    "deploy": { "sessionSecretKey": null },
-    "brainInstance": "leila"
+    "deploy": {
+      "sessionSecretKey": null
+    },
+    "brainInstance": "leila",
+    "enabled": false
   },
   {
     "channel": "instagram",

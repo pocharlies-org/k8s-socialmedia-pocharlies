@@ -34,6 +34,18 @@ export function parseStorageRefValue(ref: string, legacyBucket: string): Storage
   return { bucket: legacyBucket, key: ref, legacy: true };
 }
 
+/** DGX-2032: el cableado de objeto-storage de la ingesta IG y del backfill, en un solo sitio. */
+export function storageFromEnv(env: NodeJS.ProcessEnv = process.env): MinIOClient | undefined {
+  const endpoint = env.S3_ENDPOINT || env.MINIO_ENDPOINT || '';
+  if (!endpoint) return undefined;
+  return new MinIOClient(
+    endpoint,
+    env.AWS_ACCESS_KEY_ID || env.MINIO_ACCESS_KEY || '',
+    env.AWS_SECRET_ACCESS_KEY || env.MINIO_SECRET_KEY || '',
+    env.S3_BUCKET || env.MINIO_BUCKET || 'whatsapp-attachments'
+  );
+}
+
 export class MinIOClient {
   private client: MinIO.Client;
   private legacyClient: MinIO.Client;

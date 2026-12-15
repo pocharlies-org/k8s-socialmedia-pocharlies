@@ -23,6 +23,11 @@ test('una comunidad se subtitula por sus grupos (UX #45.1)', async () => {
   assert.match(ui, /displayGroups\(community\.groupCount\)/);
   assert.match(ui, /displayGroups\(linkedGroups\.length\)/);
   assert.match(ui, /N grupo\(s\)|\? 'grupo' : 'grupos'/);
+  // DGX-2011: app.js (script clásico) ya no copia el segmenter: usa la unidad
+  // canónica, que index.html carga antes que app.js.
   const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
-  assert.match(app, /Intl\.Segmenter/);
+  assert.match(app, /AvatarUnit\.initialsOf/);
+  const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
+  assert.ok(html.indexOf('/shared/avatar-unit.js') < html.indexOf('/app.js'),
+    'avatar-unit.js debe cargarse antes que app.js');
 });
