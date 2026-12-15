@@ -1,6 +1,6 @@
 import { Pool } from 'pg';
 import { ConnectorClient, listarParticipantes } from './connector-client';
-import { chatInforme, construirInforme, enviarADestinos, reunirInforme } from './informe';
+import { chatInforme, construirInforme, enviarADestinos, nombresDe, reunirInforme } from './informe';
 
 /**
  * Entrada que lanza la sesion de opencode al cerrar la pasada (despues de
@@ -32,14 +32,17 @@ async function main(): Promise<void> {
     // Recuento de moderacion (INFRA-1561 C3): quien sigue dentro del grupo. Se
     // pide al conector `professional` (el del grupo); si falla, el informe sale
     // sin el apartado (fallo blando: no tumba el envio a Dani).
+    // La misma lista da los nombres visibles y @username del informe (INFRA-1777).
     let enGrupo: Set<string> | undefined;
+    let nombres = new Map<string, string>();
     try {
       const ps = await listarParticipantes(pro, process.env.SAUVAGE_GROUP_ID ?? '-1003365295248');
       enGrupo = new Set(ps.map(p => p.id));
+      nombres = nombresDe(ps);
     } catch (e) {
       console.log(`informe: recuento de moderacion omitido (${String(e)})`);
     }
-    const datos = await reunirInforme(pool, account, new Map(), enGrupo);
+    const datos = await reunirInforme(pool, account, nombres, enGrupo);
     const dani = process.env.SAUVAGE_REPORT_DANI_CHAT_ID?.trim();
     await enviarADestinos(
       [

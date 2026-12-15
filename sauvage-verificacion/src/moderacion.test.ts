@@ -693,17 +693,17 @@ test('un admin (USER_ADMIN_INVALID) y la cuenta del bot (PARTICIPANT_ID_INVALID)
   const { db, acciones } = fakeDb({
     veredictos: [
       ['6468280801', 'sin_cara'],
-      ['8425738595', 'sin_cara'],
+      ['5000000001', 'sin_cara'],
       ['721652387', 'sin_cara'],
     ],
-    acciones: [...confirmados('6468280801'), ...confirmados('8425738595')],
+    acciones: [...confirmados('6468280801'), ...confirmados('5000000001')],
     reloj: relojFijo('2026-11-29T22:50:00.000Z', 150),
   });
   const { api } = fakeApi({
-    enGrupo: ['6468280801', '8425738595', '721652387'],
+    enGrupo: ['6468280801', '5000000001', '721652387'],
     banError: {
       '6468280801': 'ban fallo status=500 {"error":"Error: Telegram API error 400: USER_ADMIN_INVALID"}',
-      '8425738595': 'ban fallo status=500 {"error":"Error: Telegram API error 400: PARTICIPANT_ID_INVALID"}',
+      '5000000001': 'ban fallo status=500 {"error":"Error: Telegram API error 400: PARTICIPANT_ID_INVALID"}',
     },
   });
   // La pasada completa sin fallo: los dos no expulsables quedan registrados y

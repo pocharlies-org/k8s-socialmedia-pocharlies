@@ -191,6 +191,13 @@ fija otro chat si el operador lo prefiere.
 `professional`; después sale el de la cuenta personal. Un fallo en un destino
 no impide el otro; la pasada termina en error si alguno falló (INFRA-1777).
 
+Cada cuenta del informe sale como `id (Nombre Apellido @usuario)`, con los
+nombres de la lista de participantes del grupo; quien ya no está dentro sale
+solo con el id. `@sauvageadminbot` (8425738595) está excluido (`EXCLUIDOS` en
+`estado.ts`): la pasada no lo audita y su veredicto antiguo no lo hace
+incumplidor ni candidato. El conector lo devuelve con `isBot: false`, así que
+la exclusión va por id (INFRA-1777).
+
 ## Release y pines (condición de vida del CronJob)
 
 1. Fusionar el código a `deploy/prod`.
