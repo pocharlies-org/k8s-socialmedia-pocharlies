@@ -198,6 +198,13 @@ solo con el id. `@sauvageadminbot` (8425738595) está excluido (`EXCLUIDOS` en
 incumplidor ni candidato. El conector lo devuelve con `isBot: false`, así que
 la exclusión va por id (INFRA-1777).
 
+La cabecera lleva `total=<miembros> auditados=<veredictos de hoy>`. `total`
+sale de la lista de participantes (paginada hasta agotar, sin `EXCLUIDOS`),
+no de los veredictos: el 15-12 el informe salió antes de que el barrido
+terminara y dijo `total=230` con 344 miembros. Si `auditados` queda por debajo
+de `total`, el barrido de ese día no se completó. Sin lista de participantes,
+`total` = `auditados` (INFRA-1777).
+
 ## Release y pines (condición de vida del CronJob)
 
 1. Fusionar el código a `deploy/prod`.
