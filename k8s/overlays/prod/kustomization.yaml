@@ -434,6 +434,10 @@ images:
   # INFRA-1655 30-11: v1.3.212 -> v1.3.213 (run 46341840300, deploy/prod@eba97ef, GREEN): la pasada
   # y la re-auditoría descargan las N fotos de perfil (GET /peers/:id/photos) y dan `cara` si
   # cualquiera de ellas la tiene; raw_text marca la foto que decidió. Digest en Harbor (crane digest).
+  # INFRA-1777 16-12: v1.3.213 -> v1.3.268 (run 49681981507, deploy/prod@6809001, build GREEN):
+  # informe primero al DM de Dani y despues al grupo de admins, @sauvageadminbot excluido y
+  # nombre + @usuario en el informe. Sube tambien INFRA-1756 (#689): la pasada ya no expulsa
+  # sola, espera la decision de Dani. Digest con la API v2.0 de Harbor.
   - name: harbor.e-dani.com/homelab/whatsappmcp-sauvage-verificacion
-    newTag: v1.3.213
-    digest: sha256:de5898ca404d970c201a1b219a19e27b9440b762df94d8d239bded1730750304
+    newTag: v1.3.268
+    digest: sha256:b76fe5ade29913575affeea90b8f5e91bf561a806b46985fdea185533ebca169
