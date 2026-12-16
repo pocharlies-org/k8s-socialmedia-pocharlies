@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { construirInforme, reunirInforme, type ApartadosInforme } from './informe';
+import { ConnectorClient } from './connector-client';
+import { construirInforme, enviarADestinos, nombresDe, reunirInforme, type ApartadosInforme } from './informe';
 import type { EstadoDb } from './estado';
 
 // C5: el texto del informe contiene los cuatro apartados con esos nombres.
@@ -34,10 +35,10 @@ test('reunirInforme cuadra el total con los auditados de hoy y clasifica por ver
   const db: EstadoDb = {
     query: async sql => ({ rows: sql.includes('savage_actions') ? [{ user_id: '7' }] : filas }),
   };
-  const nombres = new Map([['2', 'Ana (ana)']]);
+  const nombres = new Map([['2', 'Ana @ana']]);
   const d = await reunirInforme(db, 'professional', nombres);
   assert.equal(d.total, 5);
-  assert.deepEqual(d.incumplidores, ['Ana (ana)', '5']);
+  assert.deepEqual(d.incumplidores, ['2 (Ana @ana)', '5']);
   // C4→C5: reingresos = confirmado=true de hoy en savage_actions (la lista de
   // participantes lo confirmo), no el retorno del add.
   assert.deepEqual(d.reingresos, ['7']);
@@ -123,4 +124,62 @@ test('C3 (INFRA-1561): sin lista de participantes el apartado de moderacion se o
   const d = await reunirInforme(db, 'professional', new Map());
   assert.equal(d.moderacion, undefined);
   assert.ok(!construirInforme(d).includes('moderacion'));
+});
+
+test('INFRA-1777: el informe va a cada destino en orden y un fallo no impide el siguiente', async () => {
+  const enviados: string[] = [];
+  const cliente = (status: number) =>
+    new ConnectorClient({
+      baseUrl: 'http://x/api/v1',
+      sharedSecret: 's',
+      fetchImpl: async (url, init) => {
+        enviados.push(`${url} ${String(init?.body)}`);
+        return { status, text: async () => '{}' } as never;
+      },
+    });
+  const caido = cliente(500);
+  const ok = cliente(200);
+  await assert.rejects(
+    enviarADestinos(
+      [
+        { cliente: caido, chat: async () => '33285833' },
+        { cliente: ok, chat: async () => { throw new Error('sin chat'); } },
+        { cliente: ok, chat: async () => '-1003863786655' },
+      ],
+      'INFORME'
+    ),
+    /2\/3 destinos fallaron/
+  );
+  assert.deepEqual(enviados, [
+    'http://x/api/v1/messages/33285833 {"text":"INFORME"}',
+    'http://x/api/v1/messages/-1003863786655 {"text":"INFORME"}',
+  ]);
+});
+
+test('INFRA-1777: cada cuenta sale con id, nombre visible y @username; el bot 8425738595 no sale', async () => {
+  const db: EstadoDb = {
+    query: async sql => {
+      if (sql.includes('savage_actions')) return { rows: [] };
+      return {
+        rows: [
+          { user_id: '111', verdict: 'sin_cara' },
+          { user_id: '222', verdict: 'dudoso' },
+          { user_id: '8425738595', verdict: 'sin_cara' },
+        ],
+      };
+    },
+  };
+  const nombres = nombresDe([
+    { id: '111', firstName: 'Ana', lastName: 'Ruiz', username: 'anar', isBot: false },
+    { id: '222', firstName: 'Bea', lastName: null, username: null, isBot: false },
+    { id: '8425738595', firstName: 'Sauvage', lastName: null, username: 'sauvageadminbot', isBot: true },
+  ]);
+  const d = await reunirInforme(db, 'professional', nombres, new Set(['111', '222', '8425738595']));
+  assert.equal(d.total, 2, 'el bot no cuenta');
+  assert.deepEqual(d.incumplidores, ['111 (Ana Ruiz @anar)']);
+  assert.deepEqual(d.ambiguedades, ['222 (Bea)']);
+  const texto = construirInforme(d);
+  assert.match(texto, /candidatos sin accion \(1\):\n {2}- 111 \(Ana Ruiz @anar\)/);
+  assert.match(texto, /candidatos \(1\):\n {2}- 111 \(Ana Ruiz @anar\) — sin_cara — pendiente de confirmacion de Dani/);
+  assert.ok(!texto.includes('8425738595') && !texto.includes('sauvageadminbot'), 'el bot no aparece');
 });

@@ -1,4 +1,4 @@
-import { ConnectorClient } from './connector-client';
+import { ConnectorClient, type Participante } from './connector-client';
 import type { EstadoDb } from './estado';
 import { auditadosDesde, estadoModeracion, reingresosHoy, type EstadoModeracion } from './estado';
 
@@ -70,6 +70,21 @@ export function construirInforme(d: ApartadosInforme): string {
 }
 
 /**
+ * INFRA-1777: nombre visible y @username de cada participante, por id. El
+ * informe pone cada cuenta como `id (Nombre Apellido @usuario)`.
+ */
+export function nombresDe(ps: Participante[]): Map<string, string> {
+  return new Map(
+    ps.map(p => [
+      p.id,
+      [[p.firstName, p.lastName].filter(Boolean).join(' '), p.username ? `@${p.username}` : '']
+        .filter(Boolean)
+        .join(' '),
+    ])
+  );
+}
+
+/**
  * Reune los apartados desde el estado de hoy. `reingresos` sale de
  * savage_actions (confirmado=true de hoy, C4): la confirmacion la dio la
  * lista de participantes, nunca el retorno del add.
@@ -87,14 +102,20 @@ export async function reunirInforme(
 ): Promise<ApartadosInforme> {
   const hoy = await auditadosDesde(db, account);
   const reingresos = await reingresosHoy(db);
-  const nombre = (id: string) => nombres.get(id) ?? id;
+  // El id va siempre primero (la mesa Sauvage lo usa para registrar la decision).
+  const nombre = (id: string) => (nombres.get(id) ? `${id} (${nombres.get(id)})` : id);
+  const moderacion = enGrupo ? await estadoModeracion(db, account, enGrupo) : undefined;
+  if (moderacion) {
+    moderacion.sinAccion = moderacion.sinAccion.map(nombre);
+    moderacion.candidatosDetalle = moderacion.candidatosDetalle.map(c => ({ ...c, userId: nombre(c.userId) }));
+  }
   return {
     total: hoy.length,
     incumplidores: hoy.filter(v => v.verdict === 'sin_cara').map(v => nombre(v.userId)),
     reingresos: reingresos.map(nombre),
     pendientes: hoy.filter(v => v.verdict === 'no_auditar').map(v => nombre(v.userId)),
     ambiguedades: hoy.filter(v => v.verdict === 'dudoso').map(v => nombre(v.userId)),
-    moderacion: enGrupo ? await estadoModeracion(db, account, enGrupo) : undefined,
+    moderacion,
   };
 }
 
@@ -127,4 +148,27 @@ export async function enviarInforme(
     throw new Error(`informe no enviado status=${res.status} ${JSON.stringify(res.json ?? '')}`);
   }
   console.log(`informe enviado chat=${chatId} total=${texto.length}`);
+}
+
+/**
+ * INFRA-1777: el mismo texto a cada destino, en el orden dado (Dani primero,
+ * luego el grupo de admins). Un fallo (envio o resolucion del chat) no impide
+ * los siguientes; si alguno fallo, lanza al final para que la pasada lo vea.
+ */
+export async function enviarADestinos(
+  destinos: Array<{ cliente: ConnectorClient; chat: () => Promise<string> }>,
+  texto: string
+): Promise<void> {
+  const fallos: string[] = [];
+  for (const d of destinos) {
+    try {
+      await enviarInforme(d.cliente, await d.chat(), texto);
+    } catch (e) {
+      console.error(`informe: destino fallido (${String(e)})`);
+      fallos.push(String(e));
+    }
+  }
+  if (fallos.length) {
+    throw new Error(`${fallos.length}/${destinos.length} destinos fallaron: ${fallos.join('; ')}`);
+  }
 }
