@@ -16,12 +16,19 @@ import { auditadosDesde, estadoModeracion, reingresosHoy, type EstadoModeracion 
  *   candidatos    — INFRA-1756: incumplidores dentro del grupo con user_id y
  *                   motivo, pendientes de la confirmacion de Dani (la pasada
  *                   ya no expulsa por si sola).
- * El total del informe es el de miembros auditados hoy y cuadra con la linea
- * `barrido total=...` de la misma pasada (C2/C5).
+ * INFRA-1777: `total` es el de miembros que declara Telegram (sin el, los
+ * leidos en la lista paginada) y `auditados` el de veredictos de hoy; si el
+ * barrido no termino antes del informe (15-12: 230 de 344) se ve la
+ * diferencia. Si la lista leida no cuadra con el total declarado, o no hay
+ * lista, la cabecera lo dice (`LECTURA INCOMPLETA`) en vez de dar la cifra
+ * por buena.
  */
 
 export interface ApartadosInforme {
   total: number;
+  auditados: number;
+  /** INFRA-1777: motivo de lectura incompleta de la lista de participantes. */
+  incompleta?: string;
   incumplidores: string[];
   reingresos: string[];
   pendientes: string[];
@@ -36,7 +43,7 @@ export interface ApartadosInforme {
 export function construirInforme(d: ApartadosInforme): string {
   const lista = (xs: string[]) => (xs.length ? xs.map(x => `  - ${x}`).join('\n') : '  - (ninguno)');
   const partes = [
-    `Informe Sauvage · verificacion de cara visible · total=${d.total}`,
+    `Informe Sauvage · verificacion de cara visible · total=${d.total} auditados=${d.auditados}${d.incompleta ? ` · LECTURA INCOMPLETA (${d.incompleta})` : ''}`,
     '',
     `incumplidores (${d.incumplidores.length}):`,
     lista(d.incumplidores),
@@ -98,7 +105,9 @@ export async function reunirInforme(
    * lleva el recuento de moderacion (INFRA-1561 C3): sin el, se omite el
    * apartado (no se puede decir quien sigue dentro).
    */
-  enGrupo?: Set<string>
+  enGrupo?: Set<string>,
+  /** `total` que declara Telegram para el grupo (INFRA-1777). */
+  totalDeclarado?: number
 ): Promise<ApartadosInforme> {
   const hoy = await auditadosDesde(db, account);
   const reingresos = await reingresosHoy(db);
@@ -110,7 +119,13 @@ export async function reunirInforme(
     moderacion.candidatosDetalle = moderacion.candidatosDetalle.map(c => ({ ...c, userId: nombre(c.userId) }));
   }
   return {
-    total: hoy.length,
+    total: totalDeclarado ?? enGrupo?.size ?? hoy.length,
+    auditados: hoy.length,
+    incompleta: !enGrupo
+      ? 'sin lista de participantes'
+      : totalDeclarado !== undefined && enGrupo.size < totalDeclarado
+        ? `leidos=${enGrupo.size} de ${totalDeclarado}`
+        : undefined,
     incumplidores: hoy.filter(v => v.verdict === 'sin_cara').map(v => nombre(v.userId)),
     reingresos: reingresos.map(nombre),
     pendientes: hoy.filter(v => v.verdict === 'no_auditar').map(v => nombre(v.userId)),

@@ -8,6 +8,7 @@ import type { EstadoDb } from './estado';
 test('el informe lleva los cuatro apartados con sus nombres exactos', () => {
   const d: ApartadosInforme = {
     total: 350,
+    auditados: 348,
     incumplidores: ['111', '222'],
     reingresos: [],
     pendientes: ['333'],
@@ -18,7 +19,7 @@ test('el informe lleva los cuatro apartados con sus nombres exactos', () => {
   assert.match(texto, /^reingresos \(0\):$/m);
   assert.match(texto, /^pendientes \(1\):$/m);
   assert.match(texto, /^ambiguedades \(1\):$/m);
-  assert.match(texto, /total=350/);
+  assert.match(texto, /total=350 auditados=348$/m);
   assert.match(texto, /- 111/);
   // reingresos: cero hasta que exista la parte B (INFRA-746).
   assert.match(texto, /reingresos \(0\):\n {2}- \(ninguno\)/);
@@ -37,7 +38,9 @@ test('reunirInforme cuadra el total con los auditados de hoy y clasifica por ver
   };
   const nombres = new Map([['2', 'Ana @ana']]);
   const d = await reunirInforme(db, 'professional', nombres);
-  assert.equal(d.total, 5);
+  assert.equal(d.total, 5, 'sin lista de participantes, total = auditados');
+  assert.equal(d.auditados, 5);
+  assert.equal(d.incompleta, 'sin lista de participantes');
   assert.deepEqual(d.incumplidores, ['2 (Ana @ana)', '5']);
   // C4→C5: reingresos = confirmado=true de hoy en savage_actions (la lista de
   // participantes lo confirmo), no el retorno del add.
@@ -175,11 +178,35 @@ test('INFRA-1777: cada cuenta sale con id, nombre visible y @username; el bot 84
     { id: '8425738595', firstName: 'Sauvage', lastName: null, username: 'sauvageadminbot', isBot: true },
   ]);
   const d = await reunirInforme(db, 'professional', nombres, new Set(['111', '222', '8425738595']));
-  assert.equal(d.total, 2, 'el bot no cuenta');
+  assert.equal(d.auditados, 2, 'el bot no cuenta');
   assert.deepEqual(d.incumplidores, ['111 (Ana Ruiz @anar)']);
   assert.deepEqual(d.ambiguedades, ['222 (Bea)']);
   const texto = construirInforme(d);
   assert.match(texto, /candidatos sin accion \(1\):\n {2}- 111 \(Ana Ruiz @anar\)/);
   assert.match(texto, /candidatos \(1\):\n {2}- 111 \(Ana Ruiz @anar\) — sin_cara — pendiente de confirmacion de Dani/);
   assert.ok(!texto.includes('8425738595') && !texto.includes('sauvageadminbot'), 'el bot no aparece');
+});
+
+// INFRA-1777 (15-12): el informe salio con total=230 porque contaba los
+// veredictos de hoy y el barrido no habia terminado; el grupo tenia 344.
+test('INFRA-1777: el total es el que declara Telegram, no el de auditados de hoy', async () => {
+  const filas = Array.from({ length: 230 }, (_, i) => ({ user_id: String(i), verdict: 'cara' }));
+  const db: EstadoDb = { query: async sql => ({ rows: sql.includes('savage_actions') ? [] : filas }) };
+  const enGrupo = new Set(Array.from({ length: 344 }, (_, i) => String(i)));
+  const d = await reunirInforme(db, 'professional', new Map(), enGrupo, 344);
+  assert.equal(d.total, 344);
+  assert.equal(d.auditados, 230);
+  assert.equal(d.incompleta, undefined);
+  assert.match(construirInforme(d), /^Informe Sauvage .* total=344 auditados=230$/m);
+});
+
+test('INFRA-1777: una lista leida que no cuadra con el total declarado sale marcada en la cabecera', async () => {
+  const db: EstadoDb = { query: async () => ({ rows: [] }) };
+  const enGrupo = new Set(Array.from({ length: 190 }, (_, i) => String(i)));
+  const d = await reunirInforme(db, 'professional', new Map(), enGrupo, 344);
+  assert.equal(d.total, 344);
+  assert.match(
+    construirInforme(d),
+    /^Informe Sauvage .* total=344 auditados=0 · LECTURA INCOMPLETA \(leidos=190 de 344\)$/m
+  );
 });
