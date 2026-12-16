@@ -8,6 +8,10 @@
 # sin_cara, todos avisados por DM antes del ban y readmitibles.
 # Es solo la bandera, ningun secreto. Rollback = revert de este fichero y de su
 # linea en el `patches:` de kustomization.yaml (o ponerla a off aqui).
+# INFRA-1777 (respaldo, 16-12): off mientras el CronJob corra v1.3.213 (30-11),
+# anterior a INFRA-1756: esa imagen expulsa por su cuenta sin la decision de
+# Dani. Se fusiona solo si el pin de v1.3.268 no esta verificado en vivo antes
+# de las 04:30Z; volver a on = revert de este cambio.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -21,4 +25,4 @@ spec:
           containers:
             - name: sauvage-verificacion
               env:
-                - { name: SAUVAGE_MODERATION, value: "on" }
+                - { name: SAUVAGE_MODERATION, value: "off" }
