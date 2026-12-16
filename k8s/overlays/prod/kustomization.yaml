@@ -438,6 +438,10 @@ images:
   # informe primero al DM de Dani y despues al grupo de admins, @sauvageadminbot excluido y
   # nombre + @usuario en el informe. Sube tambien INFRA-1756 (#689): la pasada ya no expulsa
   # sola, espera la decision de Dani. Digest con la API v2.0 de Harbor.
+  # INFRA-1777 16-12: v1.3.268 -> v1.3.269 (run 49699372573, deploy/prod@e19f70ee, build GREEN).
+  # El pin anterior salio del build 68090011, anterior al squash 75ab85e8 del total: su informe.ts
+  # (blob 78bb84f6) sigue dando el total de auditados. v1.3.269 lleva el blob c57845ae, el del fix
+  # (total = miembros del grupo, 344). Digest con crane.
   - name: harbor.e-dani.com/homelab/whatsappmcp-sauvage-verificacion
-    newTag: v1.3.268
-    digest: sha256:b76fe5ade29913575affeea90b8f5e91bf561a806b46985fdea185533ebca169
+    newTag: v1.3.269
+    digest: sha256:388c77dcca89f25371c215615b26987091c4a7788ff069df062238738a402895
