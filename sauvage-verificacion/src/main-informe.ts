@@ -1,5 +1,5 @@
 import { Pool } from 'pg';
-import { ConnectorClient, listarParticipantes } from './connector-client';
+import { ConnectorClient, barrerParticipantes } from './connector-client';
 import { chatInforme, construirInforme, enviarADestinos, nombresDe, reunirInforme } from './informe';
 
 /**
@@ -35,14 +35,16 @@ async function main(): Promise<void> {
     // La misma lista da los nombres visibles y @username del informe (INFRA-1777).
     let enGrupo: Set<string> | undefined;
     let nombres = new Map<string, string>();
+    let totalDeclarado: number | undefined;
     try {
-      const ps = await listarParticipantes(pro, process.env.SAUVAGE_GROUP_ID ?? '-1003365295248');
-      enGrupo = new Set(ps.map(p => p.id));
-      nombres = nombresDe(ps);
+      const barrido = await barrerParticipantes(pro, process.env.SAUVAGE_GROUP_ID ?? '-1003365295248');
+      enGrupo = new Set(barrido.participantes.map(p => p.id));
+      nombres = nombresDe(barrido.participantes);
+      totalDeclarado = barrido.total;
     } catch (e) {
       console.log(`informe: recuento de moderacion omitido (${String(e)})`);
     }
-    const datos = await reunirInforme(pool, account, nombres, enGrupo);
+    const datos = await reunirInforme(pool, account, nombres, enGrupo, totalDeclarado);
     const dani = process.env.SAUVAGE_REPORT_DANI_CHAT_ID?.trim();
     await enviarADestinos(
       [

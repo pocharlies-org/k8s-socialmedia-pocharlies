@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateHMACSignature } from '@mcp-socialmedia/shared';
-import { ConnectorClient, descargarFotos, listarParticipantes } from './connector-client';
+import { ConnectorClient, barrerParticipantes, descargarFotos, listarParticipantes } from './connector-client';
 
 interface Llamada {
   url: string;
@@ -69,6 +69,28 @@ test('barrido: parsea participants y un no-200 es error ruidoso', async () => {
     fetchImpl: fetchRegistra([], 500, '{"error":"boom"}'),
   });
   await assert.rejects(() => listarParticipantes(malo, '-100'), /status=500/);
+});
+
+// INFRA-1777: Telegram puede devolver una pagina de menos de `limit` con mas
+// miembros detras (la mesa Sauvage midio un corte en ~190 con total=344): el
+// barrido sigue hasta el total declarado y no para en el primer corte.
+test('INFRA-1777: una pagina corta no termina el barrido si falta llegar al total declarado', async () => {
+  const ids = Array.from({ length: 344 }, (_, i) => String(i));
+  const pide: string[] = [];
+  const c = new ConnectorClient({
+    baseUrl: 'http://x',
+    sharedSecret: 's',
+    fetchImpl: async url => {
+      pide.push(url);
+      const offset = Number(url.match(/offset=(\d+)/)?.[1]);
+      const pagina = ids.slice(offset, offset + 190).map(id => ({ id, firstName: id, lastName: null, username: null, isBot: false }));
+      return { status: 200, text: async () => JSON.stringify({ participants: pagina, total: 344 }) };
+    },
+  });
+  const b = await barrerParticipantes(c, '-1003365295248');
+  assert.equal(b.participantes.length, 344);
+  assert.equal(b.total, 344);
+  assert.equal(pide.length, 2, 'para al llegar al total, sin pedir una pagina vacia');
 });
 
 test('fotos (INFRA-1655): 200 con fotos = lista en orden; 404 = sin_foto (dudoso); 504 = timeout; el resto error', async () => {
