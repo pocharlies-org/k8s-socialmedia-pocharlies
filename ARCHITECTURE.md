@@ -43,7 +43,8 @@ Los clientes de producto (Hermes, Claude, Synapse) consumen el MCP vía AgentGat
   auditoría diaria de la cara visible en la foto de perfil de los miembros del grupo Sauvage verificado e informe a
   Dani. Depende de: rutas HTTP del conector Telegram (`GET /chats/:id/participants`, `GET /peers/:id/photos` por
   `professional`; `POST /messages/:chatId` por `personal`, firma `CONNECTOR_SHARED_SECRET`), LiteLLM con
-  `qwen38-flash-next-uncensored` (`OPENAI_API_KEY` = clave `socialmedia`; el alta del alias en la clave es de devops),
+  `local-flash-uncensored`, el alias que sigue al perfil de cómputo (DGX-2328; `OPENAI_API_KEY` = clave `socialmedia`;
+  el alta del alias en la clave es de devops),
   y Postgres `whatsappmcp` (tablas propias de la migración 042). Cero clientes MTProto: la sesión es propiedad del
   proceso del conector (`sauvage-verificacion/src/sin-mtproto.test.ts`). Runbook: `docs/sauvage-verificacion.md`.
 - **Quién llama a qué, y con qué firma.** La API de los conectores se firma con una sola clave, `CONNECTOR_SHARED_SECRET`: HMAC-SHA256 de
