@@ -3668,18 +3668,21 @@ export class BaileysClient extends EventEmitter {
     const storeMedia =
       !options.skipMediaDownload &&
       (options.storeMedia ?? (options.source || 'live') === 'live');
-    if (!storeMedia) return true;
+    // Without storing the media there is nothing to attach: keep today's child
+    // row so the HD copy is not dropped.
+    if (!storeMedia) return false;
     const existing = await getPool().query(
-      `SELECT id FROM attachments WHERE message_id=$1 AND variant='hd' LIMIT 1`,
+      `SELECT id FROM attachments WHERE message_id=$1 AND COALESCE(variant,'')='hd' LIMIT 1`,
       [parentId]
     );
     if (existing.rows.length) return true;
-    await this.withMediaPersistenceLock(msg.key?.id || parentId, () =>
+    const stored = await this.withMediaPersistenceLock(msg.key?.id || parentId, () =>
       this.downloadAndStoreMediaUnlocked(msg, parentId, child.kind, undefined, 'hd')
-    ).catch(err =>
-      this.logger.warn(`HD variant download failed for ${msg.key?.id}: ${err?.message || err}`)
-    );
-    return true;
+    ).catch(err => {
+      this.logger.warn(`HD variant download failed for ${msg.key?.id}: ${err?.message || err}`);
+      return null;
+    });
+    return !!stored;
   }
 
   private async downloadAndStoreMedia(

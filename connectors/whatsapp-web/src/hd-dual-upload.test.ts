@@ -53,7 +53,10 @@ test('ingestHdVariantChild stores the HD copy on the parent, not as its own mess
   const stored: unknown[][] = [];
   const client = Object.create(BaileysClient.prototype) as any;
   client.logger = { warn() {}, info() {} };
-  client.downloadAndStoreMediaUnlocked = async (...args: unknown[]) => stored.push(args);
+  client.downloadAndStoreMediaUnlocked = async (...args: unknown[]) => {
+    stored.push(args);
+    return { fileSize: 4 };
+  };
   client.withMediaPersistenceLock = async (_key: string, fn: () => Promise<unknown>) => fn();
   (pg.Pool.prototype as any).query = async (sql: string, params: unknown[] = []) => {
     calls.push({ sql, params });
@@ -68,6 +71,8 @@ test('ingestHdVariantChild stores the HD copy on the parent, not as its own mess
     assert.equal(stored[0][2], 'IMAGE');
     assert.equal(stored[0][4], 'hd');
     assert.equal(calls.some(c => /INSERT INTO messages/.test(c.sql)), false);
+    assert.equal(await client.ingestHdVariantChild(msg, { parentId: 'P1', kind: 'IMAGE' }, { skipMediaDownload: true }), false);
+    assert.equal(stored.length, 1, 'no storeMedia: child keeps its own row');
     (pg.Pool.prototype as any).query = async () => ({ rows: [] });
     assert.equal(await client.ingestHdVariantChild(msg, { parentId: 'P2', kind: 'IMAGE' }, {}), false);
   } finally {
