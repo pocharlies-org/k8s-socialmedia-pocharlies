@@ -841,6 +841,39 @@ export function declaredMediaBytes(msg: WAMessage): number {
   return Number(media?.fileLength ?? 0) || 0;
 }
 
+/** proto.MessageAssociation types of WhatsApp's HD dual upload. */
+const HD_DUAL_UPLOAD_ASSOCIATION: Record<number, 'IMAGE' | 'VIDEO'> = {
+  5: 'VIDEO',
+  10: 'IMAGE',
+};
+
+/**
+ * DGX-2269: WhatsApp's HD upload sends a second upsert — a
+ * `associatedChildMessage` carrying the HD copy — linked to the normal message
+ * by `messageContextInfo.messageAssociation` (`parentMessageKey.id`, type 5
+ * video / 10 image). Returns the parent id and kind, or null for any other
+ * message.
+ */
+export function hdDualUploadChild(
+  msg: WAMessage
+): { parentId: string; kind: 'IMAGE' | 'VIDEO' } | null {
+  const raw = msg.message as any;
+  if (!raw?.associatedChildMessage) return null;
+  const assoc =
+    raw.messageContextInfo?.messageAssociation ??
+    raw.associatedChildMessage?.message?.messageContextInfo?.messageAssociation;
+  const kind = HD_DUAL_UPLOAD_ASSOCIATION[Number(assoc?.associationType)];
+  const parentId = assoc?.parentMessageKey?.id;
+  if (!kind || typeof parentId !== 'string' || !parentId) return null;
+  return { parentId, kind };
+}
+
+function mediaDurationSeconds(msg: WAMessage): number | undefined {
+  const c = normalizeMessageContent(msg.message);
+  const raw = Number(c?.videoMessage?.seconds ?? c?.audioMessage?.seconds);
+  return Number.isSafeInteger(raw) && raw > 0 && raw <= 2147483647 ? raw : undefined;
+}
+
 /** Options of the outbound edit/delete calls. */
 export interface MessageMutationRequest {
   /** Who asked (dgx-messages user, MCP caller); recorded in metadata. */
@@ -2895,6 +2928,17 @@ export class BaileysClient extends EventEmitter {
       return { inserted: false };
     }
 
+    // DGX-2269: the HD copy of a dual upload is an attachment variant of its
+    // parent, not a message of its own: no messages row (and no event).
+    const hdChild = hdDualUploadChild(msg);
+    if (hdChild) {
+      const linked = await this.ingestHdVariantChild(msg, hdChild, options).catch(e => {
+        this.logger.warn(`HD variant ingest failed for ${msg.key?.id}: ${e?.message || e}`);
+        return false;
+      });
+      if (linked) return { inserted: false };
+    }
+
     const waMessage = this.convertMessage(msg);
     if (!waMessage) return { inserted: false };
     const normalizedChatId = waMessage.conversationId;
@@ -3526,7 +3570,8 @@ export class BaileysClient extends EventEmitter {
     mimeType?: string,
     fileName?: string,
     caption?: string,
-    durationSeconds?: number
+    durationSeconds?: number,
+    variant?: string
   ): Promise<StoredMediaInfo> {
     const db = await getPool().connect();
     try {
@@ -3538,8 +3583,8 @@ export class BaileysClient extends EventEmitter {
       if (!message.rows.length) throw new Error('Sent media message row unavailable');
       const existing = await db.query(
         `SELECT file_url, file_size, mime_type, file_name FROM attachments
-          WHERE message_id=$1 ORDER BY id DESC LIMIT 1`,
-        [messageId]
+          WHERE message_id=$1 AND COALESCE(variant,'')=$2 ORDER BY id DESC LIMIT 1`,
+        [messageId, variant || '']
       );
       if (existing.rows[0]?.file_url) {
         await db.query('COMMIT');
@@ -3550,10 +3595,21 @@ export class BaileysClient extends EventEmitter {
           fileName: existing.rows[0].file_name,
         };
       }
+      let duration = durationSeconds;
+      if (variant === 'hd' && !duration) {
+        // C4: the HD copy without its own seconds takes the normal one's.
+        const normal = await db.query(
+          `SELECT duration_seconds FROM attachments
+            WHERE message_id=$1 AND COALESCE(variant,'')='' AND duration_seconds IS NOT NULL
+            ORDER BY id LIMIT 1`,
+          [messageId]
+        );
+        duration = normal.rows[0]?.duration_seconds || undefined;
+      }
       const stored = await uploadMedia(messageId, bytes, mimeType, fileName);
       await db.query(
-        `INSERT INTO attachments (message_id, file_type, mime_type, file_name, file_size, file_url, caption, duration_seconds)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        `INSERT INTO attachments (message_id, file_type, mime_type, file_name, file_size, file_url, caption, duration_seconds, variant)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
         [
           messageId,
           fileType,
@@ -3562,7 +3618,8 @@ export class BaileysClient extends EventEmitter {
           stored.fileSize,
           stored.storageKey,
           caption,
-          durationSeconds || null,
+          duration || null,
+          variant || null,
         ]
       );
       await db.query('COMMIT');
@@ -3591,6 +3648,40 @@ export class BaileysClient extends EventEmitter {
     }
   }
 
+  /**
+   * DGX-2269: store the HD copy as an `attachments` row with variant='hd' on
+   * the parent message. Returns false when the parent row is not here (the
+   * caller then keeps today's behavior: the child is ingested as its message,
+   * so no media is lost).
+   */
+  private async ingestHdVariantChild(
+    msg: WAMessage,
+    child: { parentId: string; kind: 'IMAGE' | 'VIDEO' },
+    options: IngestOptions
+  ): Promise<boolean> {
+    const parent = await getPool().query(
+      `SELECT id FROM messages WHERE wa_message_id=$1 AND account=$2 AND platform='whatsapp'`,
+      [accountKey(child.parentId), connectorAccount()]
+    );
+    const parentId: string | undefined = parent.rows[0]?.id;
+    if (!parentId) return false;
+    const storeMedia =
+      !options.skipMediaDownload &&
+      (options.storeMedia ?? (options.source || 'live') === 'live');
+    if (!storeMedia) return true;
+    const existing = await getPool().query(
+      `SELECT id FROM attachments WHERE message_id=$1 AND variant='hd' LIMIT 1`,
+      [parentId]
+    );
+    if (existing.rows.length) return true;
+    await this.withMediaPersistenceLock(msg.key?.id || parentId, () =>
+      this.downloadAndStoreMediaUnlocked(msg, parentId, child.kind, undefined, 'hd')
+    ).catch(err =>
+      this.logger.warn(`HD variant download failed for ${msg.key?.id}: ${err?.message || err}`)
+    );
+    return true;
+  }
+
   private async downloadAndStoreMedia(
     msg: WAMessage,
     messageId: string,
@@ -3600,16 +3691,14 @@ export class BaileysClient extends EventEmitter {
     return this.withMediaPersistenceLock(msg.key?.id || messageId, async () => {
       const existing = await getPool().query(
         `SELECT file_url, file_size, mime_type, file_name FROM attachments
-          WHERE message_id=$1 ORDER BY id DESC LIMIT 1`,
+          WHERE message_id=$1 AND COALESCE(variant,'')='' ORDER BY id DESC LIMIT 1`,
         [messageId]
       );
       if (existing.rows[0]?.file_url) {
-        const rawDuration = Number(
-          msg.message?.videoMessage?.seconds ?? msg.message?.audioMessage?.seconds
-        );
-        if (Number.isSafeInteger(rawDuration) && rawDuration > 0 && rawDuration <= 2147483647) {
+        const rawDuration = mediaDurationSeconds(msg);
+        if (rawDuration) {
           await getPool().query(
-            'UPDATE attachments SET duration_seconds=COALESCE(duration_seconds, $2) WHERE message_id=$1',
+            "UPDATE attachments SET duration_seconds=COALESCE(duration_seconds, $2) WHERE message_id=$1 AND COALESCE(variant,'')=''",
             [messageId, rawDuration]
           );
         }
@@ -3628,7 +3717,8 @@ export class BaileysClient extends EventEmitter {
     msg: WAMessage,
     messageId: string,
     messageType: string,
-    caption?: string
+    caption?: string,
+    variant?: string
   ): Promise<StoredMediaInfo | null> {
     const timeoutMs = parseInt(process.env.WA_MEDIA_DOWNLOAD_TIMEOUT_MS || '30000', 10);
     const maxBytes = inboundMediaMaxBytes();
@@ -3665,13 +3755,7 @@ export class BaileysClient extends EventEmitter {
     }
 
     const { mimeType, fileName } = this.mediaMetaFromMessage(msg);
-    const rawDuration = Number(
-      msg.message?.videoMessage?.seconds ?? msg.message?.audioMessage?.seconds
-    );
-    const durationSeconds =
-      Number.isSafeInteger(rawDuration) && rawDuration > 0 && rawDuration <= 2147483647
-        ? rawDuration
-        : undefined;
+    const durationSeconds = mediaDurationSeconds(msg);
 
     const stored = await this.storeMediaBytesOnce(
       messageId,
@@ -3680,7 +3764,8 @@ export class BaileysClient extends EventEmitter {
       mimeType,
       fileName,
       caption,
-      durationSeconds
+      durationSeconds,
+      variant
     );
     this.logger.info(
       `Stored media ${stored.storageKey} (${stored.fileSize} bytes) for msg ${messageId}`
