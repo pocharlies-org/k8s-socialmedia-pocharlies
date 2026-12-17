@@ -358,9 +358,11 @@ images:
   # SKIRM-870: run 49126645473 (deploy/prod@dba602f, GREEN), pin de mcp-server a v1.3.266: brain-windows
   # sale con código 1 al perder el canal AMQP de Synapse (#692). De v1.3.265 a v1.3.266 la imagen solo
   # cambia en brain-windows(-synapse).ts y su spec. Digest en Harbor (crane digest; revisión dba602f).
+  # DGX-2269 17-12: v1.3.266 -> v1.3.270 (Release Production run 50032790840): incluye migración 058 (variante HD de
+  # adjuntos, PR #706). Digest en Harbor (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.266
-    digest: sha256:257866ecb05d7f867db19c412c7a69516ddf2b1e17905f10cc20e98807b23d05
+    newTag: v1.3.270
+    digest: sha256:8feb54bd745058dac134a37e89e4608b0764b2f8e6f80d74472665453a2c3ab1
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).
