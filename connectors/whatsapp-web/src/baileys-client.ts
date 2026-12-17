@@ -3666,8 +3666,7 @@ export class BaileysClient extends EventEmitter {
     const parentId: string | undefined = parent.rows[0]?.id;
     if (!parentId) return false;
     const storeMedia =
-      !options.skipMediaDownload &&
-      (options.storeMedia ?? (options.source || 'live') === 'live');
+      !options.skipMediaDownload && (options.storeMedia ?? (options.source || 'live') === 'live');
     // Without storing the media there is nothing to attach: keep today's child
     // row so the HD copy is not dropped.
     if (!storeMedia) return false;
