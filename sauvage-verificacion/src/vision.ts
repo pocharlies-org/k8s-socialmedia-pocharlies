@@ -27,7 +27,7 @@ export interface ResultadoVision {
 export interface VisionOptions {
   url: string;              // http://litellm.litellm.svc.cluster.local:4000/v1/chat/completions
   apiKey: string;           // OPENAI_API_KEY del pod (clave virtual `socialmedia`)
-  model: string;            // qwen38-flash-next-uncensored (supports_vision medido)
+  model: string;            // local-flash-uncensored: sigue al perfil (qwen38 o DeepSeek, los dos con visión; DGX-2328)
   photoBase64: string;      // jpeg tal cual lo devolvio GET /peers/:id/photos
   prompt: string;           // criterio determinista (ConfigMap, montado en el pod)
   fetchImpl: FetchFn;

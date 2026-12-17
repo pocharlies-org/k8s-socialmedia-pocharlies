@@ -10,7 +10,8 @@
 # nodeSelector lan+amd64 (nada se programa en los Sparks).
 #
 # Cada pasada es SU sesion de opencode (C1): `opencode run` headless con
-# qwen38-flash-next-uncensored via LiteLLM (OPENAI_API_KEY del Secret
+# local-flash-uncensored via LiteLLM, el alias que sigue al perfil de computo
+# (DGX-2328: qwen38 en llm-tp, DeepSeek en llm-ds) (OPENAI_API_KEY del Secret
 # whatsapp-mcp-secrets = clave virtual `socialmedia`, item 1Password `litellm`
 # campo SOCIALMEDIA_KEY). El prompt y opencode.json viajan en el ConfigMap
 # `sauvage-verificacion-prompt` (patrón brain-windows-config): cambiar el
@@ -89,7 +90,7 @@ spec:
                   # el exit code de opencode es el del contenedor.
                   echo "sauvage-verificacion: inicio $(date -u -Is)"
                   opencode run --pure --auto --print-logs \
-                    -m litellm/qwen38-flash-next-uncensored \
+                    -m litellm/local-flash-uncensored \
                     "$(cat /sauvage-prompt/prompt-pasada.md)" 2>&1
                   rc=$?
                   echo "sauvage-verificacion: fin rc=$rc $(date -u -Is)"
@@ -105,7 +106,7 @@ spec:
                 - { name: XDG_DATA_HOME, value: "/tmp/.local/share" }
                 - { name: SAUVAGE_GROUP_ID, value: "-1003365295248" }
                 - { name: SAUVAGE_ACCOUNT, value: "professional" }
-                - { name: SAUVAGE_VISION_MODEL, value: "qwen38-flash-next-uncensored" }
+                - { name: SAUVAGE_VISION_MODEL, value: "local-flash-uncensored" }
                 - { name: SAUVAGE_PROMPT_FILE, value: "/sauvage-prompt/prompt-vision.md" }
                 # INFRA-746 (parte B): la moderacion nace OFF en base (fail-closed,
                 # patron ENABLE_OUTBOUND). Activar = patch en k8s/overlays/prod con

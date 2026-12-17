@@ -101,7 +101,7 @@ export function configModeracionDesdeEntorno(env: NodeJS.ProcessEnv): ConfigMode
       env.LITELLM_CHAT_COMPLETIONS_URL ??
       'http://litellm.litellm.svc.cluster.local:4000/v1/chat/completions',
     litellmKey: key,
-    visionModel: env.SAUVAGE_VISION_MODEL ?? 'qwen38-flash-next-uncensored',
+    visionModel: env.SAUVAGE_VISION_MODEL ?? 'local-flash-uncensored',
     promptVision: (() => {
       const f = env.SAUVAGE_PROMPT_FILE ?? '/sauvage-prompt/prompt-vision.md';
       try {

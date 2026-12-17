@@ -13,7 +13,8 @@ ningún miembro ni expulsa a nadie; solo informa.
 
 - Planificador: CronJob `sauvage-verificacion-diaria` (ns `whatsapp-mcp`,
   etiqueta `app=sauvage-verificacion`), GitOps desde `k8s/base/sauvage-verificacion.yaml`.
-- El job lanza `opencode run` headless con `qwen38-flash-next-uncensored` vía
+- El job lanza `opencode run` headless con `local-flash-uncensored` (sigue al perfil
+  de cómputo: qwen38 en `llm-tp`, DeepSeek en `llm-ds`; DGX-2328) vía
   LiteLLM (`OPENAI_API_KEY` del pod = clave virtual `socialmedia`, item
   1Password `litellm` campo `SOCIALMEDIA_KEY`). El prompt está en el ConfigMap
   `sauvage-verificacion-prompt`.
@@ -223,7 +224,7 @@ si no hay lista, la cabecera añade `· LECTURA INCOMPLETA (leidos=X de Y)` o
 ## Alta del alias de visión (devops)
 
 La clave `socialmedia` de LiteLLM debe tener el alias
-`qwen38-flash-next-uncensored` (item 1Password `litellm`, campo
+`local-flash-uncensored` (item 1Password `litellm`, campo
 `SOCIALMEDIA_KEY`). Sin él cada llamada de visión responde 403
 `key_model_access_denied` y la pasada termina con todos los miembros en
 `no_auditar` (nunca `sin_cara`: el fallo del modelo no es un incumplimiento).
