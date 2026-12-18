@@ -358,9 +358,11 @@ images:
   # SKIRM-870: run 49126645473 (deploy/prod@dba602f, GREEN), pin de mcp-server a v1.3.266: brain-windows
   # sale con código 1 al perder el canal AMQP de Synapse (#692). De v1.3.265 a v1.3.266 la imagen solo
   # cambia en brain-windows(-synapse).ts y su spec. Digest en Harbor (crane digest; revisión dba602f).
+  # DGX-2269 17-12: v1.3.266 -> v1.3.270 (Release Production run 50032790840): incluye migración 058 (variante HD de
+  # adjuntos, PR #706). Digest en Harbor (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.266
-    digest: sha256:257866ecb05d7f867db19c412c7a69516ddf2b1e17905f10cc20e98807b23d05
+    newTag: v1.3.270
+    digest: sha256:8feb54bd745058dac134a37e89e4608b0764b2f8e6f80d74472665453a2c3ab1
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).
@@ -434,6 +436,14 @@ images:
   # INFRA-1655 30-11: v1.3.212 -> v1.3.213 (run 46341840300, deploy/prod@eba97ef, GREEN): la pasada
   # y la re-auditoría descargan las N fotos de perfil (GET /peers/:id/photos) y dan `cara` si
   # cualquiera de ellas la tiene; raw_text marca la foto que decidió. Digest en Harbor (crane digest).
+  # INFRA-1777 16-12: v1.3.213 -> v1.3.268 (run 49681981507, deploy/prod@6809001, build GREEN):
+  # informe primero al DM de Dani y despues al grupo de admins, @sauvageadminbot excluido y
+  # nombre + @usuario en el informe. Sube tambien INFRA-1756 (#689): la pasada ya no expulsa
+  # sola, espera la decision de Dani. Digest con la API v2.0 de Harbor.
+  # INFRA-1777 16-12: v1.3.268 -> v1.3.269 (run 49699372573, deploy/prod@e19f70ee, build GREEN).
+  # El pin anterior salio del build 68090011, anterior al squash 75ab85e8 del total: su informe.ts
+  # (blob 78bb84f6) sigue dando el total de auditados. v1.3.269 lleva el blob c57845ae, el del fix
+  # (total = miembros del grupo, 344). Digest con crane.
   - name: harbor.e-dani.com/homelab/whatsappmcp-sauvage-verificacion
-    newTag: v1.3.213
-    digest: sha256:de5898ca404d970c201a1b219a19e27b9440b762df94d8d239bded1730750304
+    newTag: v1.3.269
+    digest: sha256:388c77dcca89f25371c215615b26987091c4a7788ff069df062238738a402895

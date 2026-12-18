@@ -113,7 +113,7 @@ export interface Participante {
  * pedir `?limit=1000` en una sola peticion topaba el barrido a 200 (qa,
  * 70-qa.md de INFRA-125 — C2). Se pide de 200 en 200 con `offset` (adicion
  * compatible del contrato http.telegram-connector.chats-participants) hasta
- * una pagina corta. Dedup por id: con altas/bajas durante el barrido las
+ * el total declarado (barrerParticipantes). Dedup por id: con altas/bajas durante el barrido las
  * ventanas de offset pueden solapar; una pagina sin ids nuevos (un conector
  * viejo que ignora `offset`) termina el bucle en vez de loop infinito.
  */
@@ -122,19 +122,37 @@ export async function listarParticipantes(
   groupId: string,
   pageSize = 200
 ): Promise<Participante[]> {
+  return (await barrerParticipantes(client, groupId, pageSize)).participantes;
+}
+
+/**
+ * INFRA-1777: el barrido y el `total` que declara Telegram (`total` del v2 del
+ * contrato). Una pagina corta NO termina el barrido si aun faltan miembros
+ * segun ese total (Telegram puede devolver menos de `limit` con mas detras);
+ * termina al llegar al total, con una pagina vacia o sin ids nuevos. Sin
+ * `total` (conector viejo), la pagina corta termina como antes.
+ */
+export async function barrerParticipantes(
+  client: ConnectorClient,
+  groupId: string,
+  pageSize = 200
+): Promise<{ participantes: Participante[]; total?: number }> {
   const chat = encodeURIComponent(groupId);
   const vistos = new Set<string>();
   const out: Participante[] = [];
+  let total: number | undefined;
   let offset = 0;
   for (;;) {
     const res = await client.get(`/chats/${chat}/participants?limit=${pageSize}&offset=${offset}`);
     if (res.status !== 200) {
       throw new Error(`barrido fallo status=${res.status} ${JSON.stringify(res.json ?? '')}`);
     }
-    const participants = (res.json as { participants?: unknown })?.participants;
+    const body = res.json as { participants?: unknown; total?: unknown };
+    const participants = body?.participants;
     if (!Array.isArray(participants)) {
       throw new Error('barrido: respuesta sin array participants');
     }
+    if (typeof body.total === 'number') total = body.total;
     let nuevos = 0;
     for (const p of participants as Participante[]) {
       if (vistos.has(p.id)) continue;
@@ -142,10 +160,11 @@ export async function listarParticipantes(
       out.push(p);
       nuevos++;
     }
-    if (participants.length < pageSize || nuevos === 0) break;
+    if (participants.length === 0 || nuevos === 0) break;
+    if (total !== undefined ? out.length >= total : participants.length < pageSize) break;
     offset += participants.length;
   }
-  return out;
+  return { participantes: out, total };
 }
 
 export type ResultadoFotos =

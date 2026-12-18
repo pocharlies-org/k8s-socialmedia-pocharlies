@@ -17,7 +17,7 @@ function opciones(parciales: Partial<VisionOptions> & { fetchImpl: FetchFn }): V
   return {
     url: 'http://litellm.local/v1/chat/completions',
     apiKey: 'clave-de-prueba',
-    model: 'qwen38-flash-next-uncensored',
+    model: 'local-flash-uncensored',
     photoBase64: 'aW1hZ2Vu',
     prompt: 'criterio',
     reintentos: 3,

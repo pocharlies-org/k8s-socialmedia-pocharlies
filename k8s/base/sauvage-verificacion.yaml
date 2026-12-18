@@ -10,7 +10,8 @@
 # nodeSelector lan+amd64 (nada se programa en los Sparks).
 #
 # Cada pasada es SU sesion de opencode (C1): `opencode run` headless con
-# qwen38-flash-next-uncensored via LiteLLM (OPENAI_API_KEY del Secret
+# local-flash-uncensored via LiteLLM, el alias que sigue al perfil de computo
+# (DGX-2328: qwen38 en llm-tp, DeepSeek en llm-ds) (OPENAI_API_KEY del Secret
 # whatsapp-mcp-secrets = clave virtual `socialmedia`, item 1Password `litellm`
 # campo SOCIALMEDIA_KEY). El prompt y opencode.json viajan en el ConfigMap
 # `sauvage-verificacion-prompt` (patrón brain-windows-config): cambiar el
@@ -89,7 +90,7 @@ spec:
                   # el exit code de opencode es el del contenedor.
                   echo "sauvage-verificacion: inicio $(date -u -Is)"
                   opencode run --pure --auto --print-logs \
-                    -m litellm/qwen38-flash-next-uncensored \
+                    -m litellm/local-flash-uncensored \
                     "$(cat /sauvage-prompt/prompt-pasada.md)" 2>&1
                   rc=$?
                   echo "sauvage-verificacion: fin rc=$rc $(date -u -Is)"
@@ -103,9 +104,15 @@ spec:
                 - { name: NO_COLOR, value: "1" }
                 - { name: HOME, value: "/tmp" }
                 - { name: XDG_DATA_HOME, value: "/tmp/.local/share" }
+                # SKIRM-885: opencode instala en segundo plano @opencode-ai/plugin en su
+                # carpeta de config (Arborist dentro del proceso) y con los indices de npm
+                # de miles de versiones se queda sin tope de memoria: esa era la OOM.
+                # Sin red para npm esa instalacion falla al momento (aviso
+                # «background dependency install failed») y el agente no la necesita.
+                - { name: npm_config_offline, value: "true" }
                 - { name: SAUVAGE_GROUP_ID, value: "-1003365295248" }
                 - { name: SAUVAGE_ACCOUNT, value: "professional" }
-                - { name: SAUVAGE_VISION_MODEL, value: "qwen38-flash-next-uncensored" }
+                - { name: SAUVAGE_VISION_MODEL, value: "local-flash-uncensored" }
                 - { name: SAUVAGE_PROMPT_FILE, value: "/sauvage-prompt/prompt-vision.md" }
                 # INFRA-746 (parte B): la moderacion nace OFF en base (fail-closed,
                 # patron ENABLE_OUTBOUND). Activar = patch en k8s/overlays/prod con
@@ -127,12 +134,10 @@ spec:
                 # Fotos de trabajo y el estado efimero de opencode (la DB es
                 # el unico estado duradero).
                 - { name: tmp, mountPath: /tmp }
-              # INFRA-1739: con 1Gi moria OOMKilled (exit 137) a los ~9 s de lanzar
-              # `node --import tsx src/main-pasada.ts` (job 29950890, 12-12, 3/3
-              # intentos, BackoffLimitExceeded). Subido a 2Gi y volvio a morir OOMKilled
-              # (exit 137) a los 28 s, justo al empezar el primer stream al modelo (job
-              # 29952330, 13-12), con menos mensajes que los dias previos: es el proceso,
-              # no los datos. Subido a 4Gi.
+              # Las OOM de INFRA-1739 (12-12 a 1Gi, 13-12 a 2Gi) y la del 18-12 a 4Gi eran
+              # de opencode, no de la pasada: su instalacion de npm en segundo plano
+              # (SKIRM-885, ver npm_config_offline arriba). Sin ella opencode se queda en
+              # ~600 MiB; el limite de 4Gi queda como margen.
               resources:
                 requests: { cpu: 100m, memory: 512Mi }
                 limits: { memory: 4Gi }

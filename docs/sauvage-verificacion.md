@@ -13,7 +13,8 @@ ningún miembro ni expulsa a nadie; solo informa.
 
 - Planificador: CronJob `sauvage-verificacion-diaria` (ns `whatsapp-mcp`,
   etiqueta `app=sauvage-verificacion`), GitOps desde `k8s/base/sauvage-verificacion.yaml`.
-- El job lanza `opencode run` headless con `qwen38-flash-next-uncensored` vía
+- El job lanza `opencode run` headless con `local-flash-uncensored` (sigue al perfil
+  de cómputo: qwen38 en `llm-tp`, DeepSeek en `llm-ds`; DGX-2328) vía
   LiteLLM (`OPENAI_API_KEY` del pod = clave virtual `socialmedia`, item
   1Password `litellm` campo `SOCIALMEDIA_KEY`). El prompt está en el ConfigMap
   `sauvage-verificacion-prompt`.
@@ -176,7 +177,10 @@ El criterio de visión vive en `k8s/base/sauvage-verificacion/prompt-vision.md`
 `deploy/prod` lo actualiza y la siguiente pasada lo lee sin rebuild ni
 rearranque. El prompt de la pasada completa es
 `k8s/base/sauvage-verificacion/prompt-pasada.md`, y el modelo y proveedor de
-opencode, `k8s/base/sauvage-verificacion/opencode.json`. La guía del aviso
+opencode, `k8s/base/sauvage-verificacion/opencode.json`. Ese modelo declara
+`modalities.input` con `image`: sin eso opencode cambia cada foto que el agente
+lee con `read` por «this model does not support image input» (SKIRM-885; la
+clave `vision` no existe en opencode y se ignora). La guía del aviso
 (`k8s/base/sauvage-verificacion/guia-dm.md`) está en el mismo ConfigMap: se
 edita igual, sin rebuild. Cambiar el modelo de visión requiere además que la
 clave `socialmedia` de LiteLLM tenga el alias alta (ver abajo).
@@ -186,6 +190,27 @@ clave `socialmedia` de LiteLLM tenga el alias alta (ver abajo).
 Por defecto el informe va al self-chat de la cuenta personal (el bot resuelve
 el id propio con `GET /api/v1/me`). `SAUVAGE_REPORT_CHAT_ID` en el manifiesto
 fija otro chat si el operador lo prefiere.
+`SAUVAGE_REPORT_DANI_CHAT_ID` (prod: `33285833`, el DM de Dani con el bot
+`professional`) añade un destino que va PRIMERO, por el conector
+`professional`; después sale el de la cuenta personal. Un fallo en un destino
+no impide el otro; la pasada termina en error si alguno falló (INFRA-1777).
+
+Cada cuenta del informe sale como `id (Nombre Apellido @usuario)`, con los
+nombres de la lista de participantes del grupo; quien ya no está dentro sale
+solo con el id. `@sauvageadminbot` (8425738595) está excluido (`EXCLUIDOS` en
+`estado.ts`): la pasada no lo audita y su veredicto antiguo no lo hace
+incumplidor ni candidato. El conector lo devuelve con `isBot: false`, así que
+la exclusión va por id (INFRA-1777).
+
+La cabecera lleva `total=<miembros> auditados=<veredictos de hoy>`. `total` es
+el número de miembros que declara Telegram para el grupo (`total` del contrato
+`chats-participants.v2`, con el bot incluido), no el número de veredictos: el
+15-12 el informe salió antes de que terminara el barrido y dijo `total=230`
+con 344 miembros. Si `auditados` queda por debajo de `total`, el barrido de ese
+día no terminó. La lista de participantes se pagina hasta llegar a ese total:
+una página corta no la corta. Si lo leído no cuadra con el total declarado, o
+si no hay lista, la cabecera añade `· LECTURA INCOMPLETA (leidos=X de Y)` o
+`(sin lista de participantes)` en vez de dar la cifra por buena (INFRA-1777).
 
 ## Release y pines (condición de vida del CronJob)
 
@@ -202,7 +227,7 @@ fija otro chat si el operador lo prefiere.
 ## Alta del alias de visión (devops)
 
 La clave `socialmedia` de LiteLLM debe tener el alias
-`qwen38-flash-next-uncensored` (item 1Password `litellm`, campo
+`local-flash-uncensored` (item 1Password `litellm`, campo
 `SOCIALMEDIA_KEY`). Sin él cada llamada de visión responde 403
 `key_model_access_denied` y la pasada termina con todos los miembros en
 `no_auditar` (nunca `sin_cara`: el fallo del modelo no es un incumplimiento).

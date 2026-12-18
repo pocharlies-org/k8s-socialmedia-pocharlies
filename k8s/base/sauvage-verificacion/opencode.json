@@ -1,6 +1,6 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "model": "litellm/qwen38-flash-next-uncensored",
+  "model": "litellm/local-flash-uncensored",
   "autoupdate": false,
   "provider": {
     "litellm": {
@@ -11,9 +11,9 @@
         "apiKey": "{env:OPENAI_API_KEY}"
       },
       "models": {
-        "qwen38-flash-next-uncensored": {
+        "local-flash-uncensored": {
           "tool_call": true,
-          "vision": true
+          "modalities": { "input": ["text", "image"], "output": ["text"] }
         }
       }
     }

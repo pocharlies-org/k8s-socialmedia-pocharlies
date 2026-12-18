@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConnectorClient, descargarFotos, listarParticipantes, type FetchFn, type FetchResponse } from './connector-client';
-import { cargarEstado, auditadosHoy, guardarVeredicto, registrarPasada, type EstadoDb } from './estado';
+import { cargarEstado, auditadosHoy, EXCLUIDOS, guardarVeredicto, registrarPasada, type EstadoDb } from './estado';
 import { leerSesionDeSalidaDelRun, resolverSesionOpencode } from './sesion-opencode';
 import { veredictoHastaCara, type Veredicto } from './vision';
 
@@ -69,7 +69,7 @@ export function configDesdeEntorno(env: NodeJS.ProcessEnv): ConfigPasada {
       env.LITELLM_CHAT_COMPLETIONS_URL ??
       'http://litellm.litellm.svc.cluster.local:4000/v1/chat/completions',
     litellmKey: key,
-    visionModel: env.SAUVAGE_VISION_MODEL ?? 'qwen38-flash-next-uncensored',
+    visionModel: env.SAUVAGE_VISION_MODEL ?? 'local-flash-uncensored',
     promptVision,
     fotosDir: env.SAUVAGE_FOTOS_DIR ?? '/tmp/sauvage-fotos',
     // Fuente del ses_ (C1): la SALIDA del run, que opencode graba en
@@ -105,7 +105,8 @@ export async function ejecutarPasada(
   await cargarEstado(db);
   const pro = new ConnectorClient({ baseUrl: cfg.connectorProUrl, sharedSecret: cfg.connectorSecret, fetchImpl });
 
-  const participantes = await listarParticipantes(pro, cfg.group);
+  // INFRA-1777: los excluidos (el propio bot) ni se auditan ni cuentan en el total.
+  const participantes = (await listarParticipantes(pro, cfg.group)).filter(p => !EXCLUIDOS.has(p.id));
   const total = participantes.length;
   const yaHoy = await auditadosHoy(db, cfg.account);
   mkdirSync(cfg.fotosDir, { recursive: true });

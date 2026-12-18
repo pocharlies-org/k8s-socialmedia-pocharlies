@@ -129,3 +129,12 @@ test('INFRA-1655: la cara en la foto secundaria da cara (el miembro no es expuls
     'cada foto bajada queda en fotosDir como evidencia'
   );
 });
+
+test('INFRA-1777: el bot @sauvageadminbot (8425738595) no se audita (ni fotos ni veredicto)', async () => {
+  const db = dbFalsa();
+  const llamadas: string[] = [];
+  await ejecutarConLogsSilenciados(configBase(), db, fetchTelegram({ ids: ['1000001', '8425738595'], llamadas }));
+  assert.equal(db.queries.filter(q => q.sql.includes('INSERT INTO savage_verdicts')).length, 1, 'solo el miembro');
+  assert.ok(!llamadas.some(u => u.includes('8425738595')), 'ni se piden sus fotos');
+  assert.ok(!db.queries.some(q => q.params.includes('8425738595')), 'ni se guarda veredicto');
+});

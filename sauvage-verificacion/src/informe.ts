@@ -1,4 +1,4 @@
-import { ConnectorClient } from './connector-client';
+import { ConnectorClient, type Participante } from './connector-client';
 import type { EstadoDb } from './estado';
 import { auditadosDesde, estadoModeracion, reingresosHoy, type EstadoModeracion } from './estado';
 
@@ -16,12 +16,19 @@ import { auditadosDesde, estadoModeracion, reingresosHoy, type EstadoModeracion 
  *   candidatos    — INFRA-1756: incumplidores dentro del grupo con user_id y
  *                   motivo, pendientes de la confirmacion de Dani (la pasada
  *                   ya no expulsa por si sola).
- * El total del informe es el de miembros auditados hoy y cuadra con la linea
- * `barrido total=...` de la misma pasada (C2/C5).
+ * INFRA-1777: `total` es el de miembros que declara Telegram (sin el, los
+ * leidos en la lista paginada) y `auditados` el de veredictos de hoy; si el
+ * barrido no termino antes del informe (15-12: 230 de 344) se ve la
+ * diferencia. Si la lista leida no cuadra con el total declarado, o no hay
+ * lista, la cabecera lo dice (`LECTURA INCOMPLETA`) en vez de dar la cifra
+ * por buena.
  */
 
 export interface ApartadosInforme {
   total: number;
+  auditados: number;
+  /** INFRA-1777: motivo de lectura incompleta de la lista de participantes. */
+  incompleta?: string;
   incumplidores: string[];
   reingresos: string[];
   pendientes: string[];
@@ -36,7 +43,7 @@ export interface ApartadosInforme {
 export function construirInforme(d: ApartadosInforme): string {
   const lista = (xs: string[]) => (xs.length ? xs.map(x => `  - ${x}`).join('\n') : '  - (ninguno)');
   const partes = [
-    `Informe Sauvage · verificacion de cara visible · total=${d.total}`,
+    `Informe Sauvage · verificacion de cara visible · total=${d.total} auditados=${d.auditados}${d.incompleta ? ` · LECTURA INCOMPLETA (${d.incompleta})` : ''}`,
     '',
     `incumplidores (${d.incumplidores.length}):`,
     lista(d.incumplidores),
@@ -70,6 +77,21 @@ export function construirInforme(d: ApartadosInforme): string {
 }
 
 /**
+ * INFRA-1777: nombre visible y @username de cada participante, por id. El
+ * informe pone cada cuenta como `id (Nombre Apellido @usuario)`.
+ */
+export function nombresDe(ps: Participante[]): Map<string, string> {
+  return new Map(
+    ps.map(p => [
+      p.id,
+      [[p.firstName, p.lastName].filter(Boolean).join(' '), p.username ? `@${p.username}` : '']
+        .filter(Boolean)
+        .join(' '),
+    ])
+  );
+}
+
+/**
  * Reune los apartados desde el estado de hoy. `reingresos` sale de
  * savage_actions (confirmado=true de hoy, C4): la confirmacion la dio la
  * lista de participantes, nunca el retorno del add.
@@ -83,18 +105,32 @@ export async function reunirInforme(
    * lleva el recuento de moderacion (INFRA-1561 C3): sin el, se omite el
    * apartado (no se puede decir quien sigue dentro).
    */
-  enGrupo?: Set<string>
+  enGrupo?: Set<string>,
+  /** `total` que declara Telegram para el grupo (INFRA-1777). */
+  totalDeclarado?: number
 ): Promise<ApartadosInforme> {
   const hoy = await auditadosDesde(db, account);
   const reingresos = await reingresosHoy(db);
-  const nombre = (id: string) => nombres.get(id) ?? id;
+  // El id va siempre primero (la mesa Sauvage lo usa para registrar la decision).
+  const nombre = (id: string) => (nombres.get(id) ? `${id} (${nombres.get(id)})` : id);
+  const moderacion = enGrupo ? await estadoModeracion(db, account, enGrupo) : undefined;
+  if (moderacion) {
+    moderacion.sinAccion = moderacion.sinAccion.map(nombre);
+    moderacion.candidatosDetalle = moderacion.candidatosDetalle.map(c => ({ ...c, userId: nombre(c.userId) }));
+  }
   return {
-    total: hoy.length,
+    total: totalDeclarado ?? enGrupo?.size ?? hoy.length,
+    auditados: hoy.length,
+    incompleta: !enGrupo
+      ? 'sin lista de participantes'
+      : totalDeclarado !== undefined && enGrupo.size < totalDeclarado
+        ? `leidos=${enGrupo.size} de ${totalDeclarado}`
+        : undefined,
     incumplidores: hoy.filter(v => v.verdict === 'sin_cara').map(v => nombre(v.userId)),
     reingresos: reingresos.map(nombre),
     pendientes: hoy.filter(v => v.verdict === 'no_auditar').map(v => nombre(v.userId)),
     ambiguedades: hoy.filter(v => v.verdict === 'dudoso').map(v => nombre(v.userId)),
-    moderacion: enGrupo ? await estadoModeracion(db, account, enGrupo) : undefined,
+    moderacion,
   };
 }
 
@@ -127,4 +163,27 @@ export async function enviarInforme(
     throw new Error(`informe no enviado status=${res.status} ${JSON.stringify(res.json ?? '')}`);
   }
   console.log(`informe enviado chat=${chatId} total=${texto.length}`);
+}
+
+/**
+ * INFRA-1777: el mismo texto a cada destino, en el orden dado (Dani primero,
+ * luego el grupo de admins). Un fallo (envio o resolucion del chat) no impide
+ * los siguientes; si alguno fallo, lanza al final para que la pasada lo vea.
+ */
+export async function enviarADestinos(
+  destinos: Array<{ cliente: ConnectorClient; chat: () => Promise<string> }>,
+  texto: string
+): Promise<void> {
+  const fallos: string[] = [];
+  for (const d of destinos) {
+    try {
+      await enviarInforme(d.cliente, await d.chat(), texto);
+    } catch (e) {
+      console.error(`informe: destino fallido (${String(e)})`);
+      fallos.push(String(e));
+    }
+  }
+  if (fallos.length) {
+    throw new Error(`${fallos.length}/${destinos.length} destinos fallaron: ${fallos.join('; ')}`);
+  }
 }

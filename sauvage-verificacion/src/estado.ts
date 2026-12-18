@@ -67,6 +67,13 @@ export async function guardarVeredicto(
   );
 }
 
+/**
+ * INFRA-1777 (Dani, 14-12: «si, excluye al bot»): cuentas fuera de la
+ * verificacion. @sauvageadminbot (8425738595) es el propio bot de la pasada:
+ * no se audita y su veredicto antiguo no lo hace incumplidor ni candidato.
+ */
+export const EXCLUIDOS = new Set(['8425738595']);
+
 export interface VeredictoActual {
   userId: string;
   verdict: Veredicto;
@@ -81,7 +88,9 @@ export async function auditadosDesde(db: EstadoDb, account: string): Promise<Ver
       ORDER BY user_id, audited_at DESC`,
     [account]
   );
-  return rows.map(r => ({ userId: String(r.user_id), verdict: r.verdict as Veredicto }));
+  return rows
+    .map(r => ({ userId: String(r.user_id), verdict: r.verdict as Veredicto }))
+    .filter(v => !EXCLUIDOS.has(v.userId));
 }
 
 /**
@@ -100,7 +109,11 @@ export async function veredictosActuales(
       ORDER BY user_id, audited_at DESC`,
     [account]
   );
-  return new Map(rows.map(r => [String(r.user_id), r.verdict as Veredicto]));
+  return new Map(
+    rows
+      .map(r => [String(r.user_id), r.verdict as Veredicto] as const)
+      .filter(([userId]) => !EXCLUIDOS.has(userId))
+  );
 }
 
 export interface Accion {
