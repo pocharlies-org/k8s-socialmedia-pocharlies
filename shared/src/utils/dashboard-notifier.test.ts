@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  notifyAccountState,
-  resetAccountStateAnnouncementsForTests,
-} from './dashboard-notifier';
+import { notifyAccountState, resetAccountStateAnnouncementsForTests } from './dashboard-notifier';
 
 // DGX-2192 P2: a connector announces its connection state to dgx-messages'
 // private account-state callback. Everything here runs against a fake receiver
@@ -58,7 +55,11 @@ test('sin DASHBOARD_ACCOUNT_STATE_URL no sale ninguna llamada', async () => {
   const { sent, restore } = fakeReceiver();
   try {
     await withEnv(
-      { DASHBOARD_ACCOUNT_STATE_URL: undefined, CONNECTOR_SHARED_SECRET: 's3cret', CONNECTOR_ACCOUNT: 'professional' },
+      {
+        DASHBOARD_ACCOUNT_STATE_URL: undefined,
+        CONNECTOR_SHARED_SECRET: 's3cret',
+        CONNECTOR_ACCOUNT: 'professional',
+      },
       async () => {
         await notifyAccountState('whatsapp', 'connected');
         await notifyAccountState('whatsapp', 'disconnected');
@@ -131,7 +132,11 @@ test('cuenta sin CONNECTOR_ACCOUNT = personal (default de la casa)', async () =>
   const { sent, restore } = fakeReceiver();
   try {
     await withEnv(
-      { DASHBOARD_ACCOUNT_STATE_URL: 'http://dgx:8001', CONNECTOR_SHARED_SECRET: 's3cret', CONNECTOR_ACCOUNT: undefined },
+      {
+        DASHBOARD_ACCOUNT_STATE_URL: 'http://dgx:8001',
+        CONNECTOR_SHARED_SECRET: 's3cret',
+        CONNECTOR_ACCOUNT: undefined,
+      },
       async () => {
         await notifyAccountState('whatsapp', 'qr');
         assert.equal(sent.length, 1);
@@ -161,7 +166,11 @@ test('un fallo de envío no fija el dedupe: el siguiente ciclo reintenta', async
   }) as typeof fetch;
   try {
     await withEnv(
-      { DASHBOARD_ACCOUNT_STATE_URL: 'http://dgx:8001', CONNECTOR_SHARED_SECRET: 's3cret', CONNECTOR_ACCOUNT: 'professional' },
+      {
+        DASHBOARD_ACCOUNT_STATE_URL: 'http://dgx:8001',
+        CONNECTOR_SHARED_SECRET: 's3cret',
+        CONNECTOR_ACCOUNT: 'professional',
+      },
       async () => {
         await notifyAccountState('whatsapp', 'connected'); // fails → no dedup
         assert.equal(sent.length, 1);
@@ -170,7 +179,10 @@ test('un fallo de envío no fija el dedupe: el siguiente ciclo reintenta', async
         healthy = true;
         await notifyAccountState('whatsapp', 'connected'); // lands → dedup fixed
         assert.equal(sent.length, 3);
-        assert.deepEqual(sent[2].body, { account: 'whatsapp:professional', connector: 'connected' });
+        assert.deepEqual(sent[2].body, {
+          account: 'whatsapp:professional',
+          connector: 'connected',
+        });
         await notifyAccountState('whatsapp', 'connected'); // now deduped
         assert.equal(sent.length, 3);
       }
@@ -184,13 +196,38 @@ test('unknown (conexión aún no determinable) no se anuncia', async () => {
   const { sent, restore } = fakeReceiver();
   try {
     await withEnv(
-      { DASHBOARD_ACCOUNT_STATE_URL: 'http://dgx:8001', CONNECTOR_SHARED_SECRET: 's3cret', CONNECTOR_ACCOUNT: 'personal' },
+      {
+        DASHBOARD_ACCOUNT_STATE_URL: 'http://dgx:8001',
+        CONNECTOR_SHARED_SECRET: 's3cret',
+        CONNECTOR_ACCOUNT: 'personal',
+      },
       async () => {
         await notifyAccountState('whatsapp', 'unknown');
         assert.deepEqual(sent, []);
         // once it becomes determinable it announces normally
         await notifyAccountState('whatsapp', 'connected');
         assert.equal(sent.length, 1);
+      }
+    );
+  } finally {
+    restore();
+  }
+});
+
+test('DGX-2237: el estado de sincronización viaja en `state` y cambia el dedupe', async () => {
+  const { sent, restore } = fakeReceiver();
+  try {
+    await withEnv(
+      { DASHBOARD_ACCOUNT_STATE_URL: 'http://dgx:8001', CONNECTOR_SHARED_SECRET: 's3cret' },
+      async () => {
+        await notifyAccountState('whatsapp', 'connected', 'pendiente');
+        await notifyAccountState('whatsapp', 'connected', 'pendiente');
+        await notifyAccountState('whatsapp', 'connected', 'al_dia');
+        assert.deepEqual(
+          sent.map(s => s.body.state),
+          ['pendiente', 'al_dia']
+        );
+        assert.equal(sent[0].body.connector, 'connected');
       }
     );
   } finally {
