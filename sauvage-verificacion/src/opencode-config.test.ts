@@ -20,3 +20,14 @@ test('el modelo del agente declara entrada de imagen con modalities', () => {
   assert.ok(m.modalities?.input?.includes('image'), 'sin modalities.input "image" opencode no le pasa las fotos');
   assert.equal(m.vision, undefined, '`vision` no es una clave de opencode: no activa nada');
 });
+
+/**
+ * SKIRM-885: opencode instala en segundo plano @opencode-ai/plugin en su carpeta
+ * de config con Arborist, dentro del proceso; con los indices de npm de miles de
+ * versiones su memoria crece sin tope y el CronJob muere OOMKilled. Con npm sin
+ * red esa instalacion falla al momento y opencode se queda en ~600 MiB.
+ */
+test('el CronJob deja a npm sin red para que opencode no instale nada', () => {
+  const cronjob = readFileSync(join(__dirname, '..', '..', 'k8s', 'base', 'sauvage-verificacion.yaml'), 'utf8');
+  assert.match(cronjob, /\{ name: npm_config_offline, value: "true" \}/, 'sin npm_config_offline vuelve la OOM de opencode');
+});
