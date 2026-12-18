@@ -13,7 +13,7 @@
       "models": {
         "local-flash-uncensored": {
           "tool_call": true,
-          "vision": true
+          "modalities": { "input": ["text", "image"], "output": ["text"] }
         }
       }
     }

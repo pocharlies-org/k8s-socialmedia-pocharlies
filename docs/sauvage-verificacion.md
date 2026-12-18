@@ -177,7 +177,10 @@ El criterio de visión vive en `k8s/base/sauvage-verificacion/prompt-vision.md`
 `deploy/prod` lo actualiza y la siguiente pasada lo lee sin rebuild ni
 rearranque. El prompt de la pasada completa es
 `k8s/base/sauvage-verificacion/prompt-pasada.md`, y el modelo y proveedor de
-opencode, `k8s/base/sauvage-verificacion/opencode.json`. La guía del aviso
+opencode, `k8s/base/sauvage-verificacion/opencode.json`. Ese modelo declara
+`modalities.input` con `image`: sin eso opencode cambia cada foto que el agente
+lee con `read` por «this model does not support image input» (SKIRM-885; la
+clave `vision` no existe en opencode y se ignora). La guía del aviso
 (`k8s/base/sauvage-verificacion/guia-dm.md`) está en el mismo ConfigMap: se
 edita igual, sin rebuild. Cambiar el modelo de visión requiere además que la
 clave `socialmedia` de LiteLLM tenga el alias alta (ver abajo).
