@@ -101,7 +101,7 @@ spec:
                 # Mismo patron que el Job PreSync y los CronJobs de voz: el
                 # kubelet expande $(DB_USER)/$(DB_PASSWORD) del envFrom.
                 - { name: DATABASE_URL, value: "postgresql://$(DB_USER):$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp" }
-                # Salida cruda del bash tool en el log del job (C2 busca
+                # Salida cruda de la herramienta de shell en el log del job (C2 busca
                 # `^barrido total=` al principio de linea).
                 - { name: NO_COLOR, value: "1" }
                 - { name: HOME, value: "/tmp" }
