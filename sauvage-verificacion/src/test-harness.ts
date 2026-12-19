@@ -7,8 +7,8 @@ import type { FetchFn } from './connector-client';
 
 /**
  * Andamiaje compartido de los tests de la pasada (INFRA-745): lo usan
- * pasada.test.ts, pasada-sesion.test.ts y sesion-salida.test.ts (el detector
- * de duplicados pide reutilizar, no copiar).
+ * pasada.test.ts, pasada-sesion.test.ts y moderacion.test.ts (el detector de
+ * duplicados pide reutilizar, no copiar).
  */
 
 export const GRUPO = '-1003365295248';
