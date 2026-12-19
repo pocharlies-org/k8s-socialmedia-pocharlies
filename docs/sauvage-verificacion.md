@@ -13,7 +13,8 @@ ningún miembro ni expulsa a nadie; solo informa.
 
 - Planificador: CronJob `sauvage-verificacion-diaria` (ns `whatsapp-mcp`,
   etiqueta `app=sauvage-verificacion`), GitOps desde `k8s/base/sauvage-verificacion.yaml`.
-- El job lanza `opencode run` headless con `local-flash-uncensored` (sigue al perfil
+- El job lanza opencode 2 headless (`opencode run --standalone`: servidor privado que
+  muere con el run; SKIRM-886) con `local-flash-uncensored` (sigue al perfil
   de cómputo: qwen38 en `llm-tp`, DeepSeek en `llm-ds`; DGX-2328) vía
   LiteLLM (`OPENAI_API_KEY` del pod = clave virtual `socialmedia`, item
   1Password `litellm` campo `SOCIALMEDIA_KEY`). El prompt está en el ConfigMap
@@ -177,10 +178,11 @@ El criterio de visión vive en `k8s/base/sauvage-verificacion/prompt-vision.md`
 `deploy/prod` lo actualiza y la siguiente pasada lo lee sin rebuild ni
 rearranque. El prompt de la pasada completa es
 `k8s/base/sauvage-verificacion/prompt-pasada.md`, y el modelo y proveedor de
-opencode, `k8s/base/sauvage-verificacion/opencode.json`. Ese modelo declara
-`modalities.input` con `image`: sin eso opencode cambia cada foto que el agente
-lee con `read` por «this model does not support image input» (SKIRM-885; la
-clave `vision` no existe en opencode y se ignora). La guía del aviso
+opencode, `k8s/base/sauvage-verificacion/opencode.json` (formato de opencode 2:
+`providers`, `permissions`). Ese modelo declara `capabilities.input` con `image`:
+sin eso opencode no le pasa al modelo las fotos que el agente lee con `read`
+(SKIRM-885). `websearch: false` deja al agente sin búsqueda web, como con
+opencode 1 (opencode 2 la trae activada). La guía del aviso
 (`k8s/base/sauvage-verificacion/guia-dm.md`) está en el mismo ConfigMap: se
 edita igual, sin rebuild. Cambiar el modelo de visión requiere además que la
 clave `socialmedia` de LiteLLM tenga el alias alta (ver abajo).

@@ -1,27 +1,26 @@
 {
   "$schema": "https://opencode.ai/config.json",
   "model": "litellm/local-flash-uncensored",
-  "autoupdate": false,
-  "provider": {
+  "update": "disable",
+  "websearch": false,
+  "providers": {
     "litellm": {
-      "npm": "@ai-sdk/openai-compatible",
       "name": "LiteLLM",
-      "options": {
+      "package": "aisdk:@ai-sdk/openai-compatible",
+      "settings": {
         "baseURL": "http://litellm.litellm.svc.cluster.local:4000/v1",
         "apiKey": "{env:OPENAI_API_KEY}"
       },
       "models": {
         "local-flash-uncensored": {
-          "tool_call": true,
-          "modalities": { "input": ["text", "image"], "output": ["text"] }
+          "capabilities": { "tools": true, "input": ["text", "image"], "output": ["text"] }
         }
       }
     }
   },
-  "permission": {
-    "bash": "allow",
-    "edit": "deny",
-    "write": "deny",
-    "webfetch": "deny"
-  }
+  "permissions": [
+    { "action": "shell", "resource": "*", "effect": "allow" },
+    { "action": "edit", "resource": "*", "effect": "deny" },
+    { "action": "webfetch", "resource": "*", "effect": "deny" }
+  ]
 }
