@@ -2,7 +2,6 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConnectorClient, descargarFotos, listarParticipantes, type FetchFn, type FetchResponse } from './connector-client';
 import { cargarEstado, auditadosHoy, EXCLUIDOS, guardarVeredicto, registrarPasada, type EstadoDb } from './estado';
-import { leerSesionDeSalidaDelRun, resolverSesionOpencode } from './sesion-opencode';
 import { veredictoHastaCara, type Veredicto } from './vision';
 
 /**
@@ -32,14 +31,8 @@ export interface ConfigPasada {
   visionModel: string;
   promptVision: string;
   fotosDir: string;
-  /**
-   * Fichero con la SALIDA del run de opencode (C1, fuente fiable):
-   * <data>/opencode/log/opencode.log — opencode graba ahi las mismas lineas
-   * que `--print-logs` vuelca a stdout, incluida `message=created id=ses_...`.
-   */
-  opencodeLogFile: string;
-  /** Fallback (C1): <dir>/<proyecto>/ses_<id>.json. No existe en 1.18.30 (SQLite). */
-  sesionesOpencodeDir: string;
+  /** `ses_` de la sesion de opencode que lanzo la pasada (C1); null si no hay. */
+  sesionOpencode: string | null;
 }
 
 export function configDesdeEntorno(env: NodeJS.ProcessEnv): ConfigPasada {
@@ -58,6 +51,9 @@ export function configDesdeEntorno(env: NodeJS.ProcessEnv): ConfigPasada {
   const key = env.OPENAI_API_KEY ?? '';
   if (!key) throw new Error('OPENAI_API_KEY vacio (clave socialmedia de LiteLLM)');
   if (!env.DATABASE_URL) throw new Error('DATABASE_URL vacio');
+  // SKIRM-886: opencode 2 exporta el id de su sesion a cada comando de su
+  // herramienta de shell (lo dice la descripcion de la herramienta).
+  const sesion = env.OPENCODE_SESSION_ID ?? '';
   return {
     group: env.SAUVAGE_GROUP_ID ?? '-1003365295248',
     account: env.SAUVAGE_ACCOUNT ?? 'professional',
@@ -72,17 +68,7 @@ export function configDesdeEntorno(env: NodeJS.ProcessEnv): ConfigPasada {
     visionModel: env.SAUVAGE_VISION_MODEL ?? 'local-flash-uncensored',
     promptVision,
     fotosDir: env.SAUVAGE_FOTOS_DIR ?? '/tmp/sauvage-fotos',
-    // Fuente del ses_ (C1): la SALIDA del run, que opencode graba en
-    // <XDG_DATA_HOME>/opencode/log/opencode.log (medido en 1.18.30; el job fija
-    // XDG_DATA_HOME=/tmp/.local/share, emptyDir nuevo en cada job: hay
-    // exactamente un run y una sesion). El almacenamiento (storage/session) es
-    // solo fallback: 1.18.30 guarda las sesiones en SQLite y no lo escribe.
-    opencodeLogFile:
-      env.SAUVAGE_OPENCODE_LOG_FILE ??
-      join(env.XDG_DATA_HOME ?? join(env.HOME ?? '/tmp', '.local/share'), 'opencode', 'log', 'opencode.log'),
-    sesionesOpencodeDir:
-      env.SAUVAGE_OPENCODE_SESSIONS_DIR ??
-      join(env.XDG_DATA_HOME ?? join(env.HOME ?? '/tmp', '.local/share'), 'opencode', 'storage', 'session'),
+    sesionOpencode: /^ses_[A-Za-z0-9]+$/.test(sesion) ? sesion : null,
   };
 }
 
@@ -160,16 +146,11 @@ export async function ejecutarPasada(
   // C1 (defecto encontrado por qa tras el cierre): la evidencia del ses_ no
   // puede vivir solo en el log (savage-pod-reaper borra el pod a las 2 h). La
   // fila en savage_pasadas es la prueba estable; el log del ses_ sigue igual.
-  // 2a vuelta (nota-qa-c1-18nov.md): la fuente es la SALIDA del run
-  // (opencode.log, SIEMPRE con `message=created id=ses_...`); el
-  // almacenamiento queda solo como fallback (1.18.30 no lo escribe: SQLite).
   // Fallo blando: sin tabla o sin ses_ la pasada termina y su informe se manda
   // igual (la evidencia es metadata; no tumba el barrido).
-  const sesion =
-    leerSesionDeSalidaDelRun(cfg.opencodeLogFile) ?? resolverSesionOpencode(cfg.sesionesOpencodeDir);
   try {
-    await registrarPasada(db, { account: cfg.account, sesionId: sesion });
-    console.log(`pasada-sesion ses=${sesion ?? 'desconocido'}`);
+    await registrarPasada(db, { account: cfg.account, sesionId: cfg.sesionOpencode });
+    console.log(`pasada-sesion ses=${cfg.sesionOpencode ?? 'desconocido'}`);
   } catch (e) {
     console.log(`pasada-sesion: registro en BD fallo (${String(e)}); la pasada sigue`);
   }

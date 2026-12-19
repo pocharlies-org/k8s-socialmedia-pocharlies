@@ -1,8 +1,8 @@
 # INFRA-745 — imagen del bot diario de verificacion facial del grupo Sauvage.
 # Base exacta de connectors/telegram/Dockerfile (veredicto del architect: no
 # existe ninguna imagen de la compania que traiga node + opencode). Trae
-# opencode-ai fijado a la version del digest en produccion (1.18.30): el job
-# del CronJob lanza `opencode run` headless contra LiteLLM y los scripts
+# opencode 2 (@opencode/cli, SKIRM-886) fijado: el job del CronJob lanza
+# `opencode run --standalone` headless contra LiteLLM y los scripts
 # versionados del paquete.
 # INFRA-1500 (INFRA-540 P2) — base comun del dominio fijada por digest: base-node:22
 # (docs/images/bases.md de k8s-infra-pocharlies). El host es el registry al que ya
@@ -17,8 +17,8 @@ RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 # npm only exists here to place pnpm/tsx/opencode. It is removed right after:
 # the npm bundled with Node ships its own fixable advisories and nothing at
 # runtime uses it (opencode's binary bundles the provider SDK — measured with
-# opencode-ai 1.18.30, no npm at run time).
-RUN npm install -g pnpm@11.18.0 tsx@4.23.1 opencode-ai@1.18.30 \
+# @opencode/cli 2.6.4, no npm at run time).
+RUN npm install -g pnpm@11.18.0 tsx@4.23.1 @opencode/cli@2.6.4 \
  && npm cache clean --force \
  && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx /root/.npm
 
