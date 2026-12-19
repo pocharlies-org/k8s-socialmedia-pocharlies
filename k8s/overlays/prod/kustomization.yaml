@@ -419,6 +419,8 @@ images:
   # SKIRM-886 19-12: v1.3.269 -> v1.3.272 (run 50495043307, deploy/prod@631b6a7f, build GREEN):
   # opencode 2 (@opencode/cli 2.6.4). Va en el mismo PR que el comando del CronJob
   # (--standalone, sin --pure, que opencode 2 rechaza) y opencode.json v2. Digest con crane.
+  # SKIRM-887 19-12: v1.3.272 -> v1.3.273 (run 50507104887, deploy/prod@5e5417d5): la vision pide el
+  # modelo sin razonamiento (reasoning_effort none). Digest con crane.
   - name: harbor.e-dani.com/homelab/whatsappmcp-sauvage-verificacion
-    newTag: v1.3.272
-    digest: sha256:425ce038d18416124f21a720f4dd3853c9ea6ca0fc95bdc09c51e66c446934e7
+    newTag: v1.3.273
+    digest: sha256:21e38bc7216268c9fee0acc7848ab06251fb344aabbdb89a41a166e5d9c04b40
