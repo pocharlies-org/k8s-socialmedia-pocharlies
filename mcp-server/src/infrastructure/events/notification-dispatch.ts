@@ -140,7 +140,12 @@ export class NotificationDispatcher {
       'SELECT mode, coalesce_s FROM notification_policies WHERE chat_id = $1',
       [msg.chatId]
     );
-    if (rows.length === 0 || rows[0].mode !== 'instant') return; // sin fila = silent; digest = el cron
+    if (rows.length === 0 || rows[0].mode !== 'instant') {
+      // DGX-2151: la decisión queda en el log (sin fila = heredada; digest = el cron).
+      const politica = rows.length === 0 ? 'sin política (heredada)' : `política ${rows[0].mode}`;
+      this.logger.info(`sin aviso (${chatSafe(msg.chatId)}): ${politica}`);
+      return;
+    }
     // DGX-2150: el silenciado de la red manda sobre la política — un chat
     // silenciado en Telegram/WhatsApp no avisa aunque su fila diga `instant`.
     if (await chatSilenciadoEnLaRed(msg.chatId, this.pool, { logger: this.logger })) {
@@ -198,6 +203,10 @@ export class NotificationDispatcher {
       // shortcut: un 429 de ritmo/presupuesto se pierde (NATS core es at-most-once); si la
       // pérdida de avisos molesta, encolar en Postgres y reintentar con backoff.
       this.logger.warn(`alerta ${res.status} no entregada (${chatSafe(titulo)}): ${res.detalle}`);
+    } else {
+      this.logger.info(
+        `aviso entregado a Messages+ (destino=messages, ${res.status}): ${chatSafe(titulo)}`
+      );
     }
   }
 }

@@ -20,7 +20,8 @@ const enviar = enviarAlertaNormal as unknown as jest.Mock;
 function poolFalso(waSilenciado: boolean): Pool {
   return {
     query: async (sql: string) => {
-      if (sql.includes('notification_policies')) return { rows: [{ mode: 'instant', coalesce_s: 0 }] };
+      if (sql.includes('notification_policies'))
+        return { rows: [{ mode: 'instant', coalesce_s: 0 }] };
       if (sql.includes('silenciado')) return { rows: [{ silenciado: waSilenciado }] };
       return { rows: [{ name: 'Grupo Sauvage' }] };
     },
@@ -73,7 +74,10 @@ describe('dispatch DGX-2150: el silenciado de la red manda sobre `instant`', () 
       isOutbound: false,
     });
     expect(enviar).toHaveBeenCalledTimes(1);
-    expect(enviar.mock.calls[0][0]).toMatchObject({ titulo: 'Grupo Sauvage', origen: 'socialmedia-notificaciones' });
+    expect(enviar.mock.calls[0][0]).toMatchObject({
+      titulo: 'Grupo Sauvage',
+      origen: 'socialmedia-notificaciones',
+    });
   });
 
   it('WhatsApp silenciado en la BD (política instant): sin banner', async () => {
@@ -92,5 +96,72 @@ describe('dispatch DGX-2150: el silenciado de la red manda sobre `instant`', () 
       pushName: 'Mireia',
     });
     expect(enviar).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** Pool falso con la política indicada (`null` = sin fila = heredada). */
+function poolPolitica(mode: string | null): Pool {
+  return {
+    query: async (sql: string) => {
+      if (sql.includes('notification_policies')) {
+        return { rows: mode === null ? [] : [{ mode, coalesce_s: 0 }] };
+      }
+      return { rows: [{ name: 'Chat de prueba' }] };
+    },
+  } as unknown as Pool;
+}
+
+function conLog(pool: Pool) {
+  const d = new NotificationDispatcher(pool, 'nats://x');
+  const logger = { info: jest.fn(), warn: jest.fn() };
+  (d as unknown as { logger: typeof logger }).logger = logger;
+  const handle = (
+    d as unknown as { handle: (s: string, b: Uint8Array) => Promise<void> }
+  ).handle.bind(d);
+  return { logger, handle };
+}
+
+describe('DGX-2151: el emisor deja su decisión en el log', () => {
+  const evento = { conversationId: '123@g.us', content: 'hola', pushName: 'Mireia' };
+  const subject = 'whatsapp.MessageReceived';
+
+  beforeEach(() => {
+    enviar.mockClear();
+    process.env.CONNECTOR_SHARED_SECRET = 'test-only-secret';
+  });
+
+  afterEach(() => {
+    delete (globalThis as { fetch?: unknown }).fetch;
+  });
+
+  it('sin fila (heredada): loggea sin aviso y no envía', async () => {
+    const { logger, handle } = conLog(poolPolitica(null));
+    await handle(subject, json(evento));
+    expect(enviar).not.toHaveBeenCalled();
+    expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('sin aviso'));
+    expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('sin política (heredada)'));
+  });
+
+  it('política silent: loggea la política y no envía', async () => {
+    const { logger, handle } = conLog(poolPolitica('silent'));
+    await handle(subject, json(evento));
+    expect(enviar).not.toHaveBeenCalled();
+    expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('política silent'));
+  });
+
+  it('política digest: loggea la política (lo consume el cron) y no envía', async () => {
+    const { logger, handle } = conLog(poolPolitica('digest'));
+    await handle(subject, json(evento));
+    expect(enviar).not.toHaveBeenCalled();
+    expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('política digest'));
+  });
+
+  it('política instant y no silenciado: loggea el aviso entregado a Messages+', async () => {
+    globalThis.fetch = fetchFalso(false);
+    const { logger, handle } = conLog(poolPolitica('instant'));
+    await handle(subject, json(evento));
+    expect(enviar).toHaveBeenCalledTimes(1);
+    expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('Messages+'));
+    expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('destino=messages'));
   });
 });
