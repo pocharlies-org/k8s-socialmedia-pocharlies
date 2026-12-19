@@ -274,9 +274,10 @@ spec:
         # lleva el código del aviso de estado de cuenta (account-state, #677), que el env
         # DASHBOARD_ACCOUNT_STATE_URL activa. Digest del run publicado (no recalculado).
         # DGX-2192 12-12: v1.3.260 -> v1.3.261 (Release Production run 48930242962, GREEN): el cuerpo del aviso account-state conforme al contrato vivo del dashboard (PR #680). Digest por crane.
+        # DGX-2364 19-12: v1.3.263 -> v1.3.274 (Release Production run 50547221744, GREEN, deploy/prod@32c150e9 = #719): el conector de Telegram manda los vídeos como InputMedia.video cuando el cuerpo trae video:true. Digest por crane.
         - name: telegram-connector
           # DGX-2202 12-12: -> v1.3.263 (Release Production run 49023124327, deploy/prod@203235c, GREEN): estado mtcute en SQLite sobre el PVC telegram-session-local-<cuenta> + updates.catchUp (#686). Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.263@sha256:3df7271b4ee3cef516ca778646e046693c63f3bfe3dd5457bb31c29d7856adae
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.274@sha256:f55deddc0cc76e78dcdce98c30c69c3c4925caaec2442c7039dd38506b4983d6
 ---
 # telegram-connector-professional was pinned ONLY by the `images:` block
 # (generated/connectors.yaml ships it `:latest`); explicit pin, same digest
@@ -313,9 +314,10 @@ spec:
         # DGX-2192 12-12: avanza a v1.3.260 con la casa personal (mismo run 48910628425 y digest):
         # el aviso de estado de cuenta (account-state, #677).
         # DGX-2192 12-12: avanza a v1.3.261 con la casa personal (mismo run 48930242962 y digest): cuerpo del aviso account-state conforme al contrato vivo (PR #680).
+        # DGX-2364 19-12: v1.3.263 -> v1.3.274 (Release Production run 50547221744, GREEN, deploy/prod@32c150e9 = #719): el conector de Telegram manda los vídeos como InputMedia.video cuando el cuerpo trae video:true. Digest por crane.
         - name: telegram-connector
           # DGX-2202 12-12: -> v1.3.263 (Release Production run 49023124327, deploy/prod@203235c, GREEN): estado mtcute en SQLite sobre el PVC telegram-session-local-<cuenta> + updates.catchUp (#686). Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.263@sha256:3df7271b4ee3cef516ca778646e046693c63f3bfe3dd5457bb31c29d7856adae
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.274@sha256:f55deddc0cc76e78dcdce98c30c69c3c4925caaec2442c7039dd38506b4983d6
 ---
 # SC-1197 encendido — the pairing pools ran v1.3.57 (run 36135670213,
 # deploy/prod@115c066, the tip carrying #70..#85: the pairing entrypoints
