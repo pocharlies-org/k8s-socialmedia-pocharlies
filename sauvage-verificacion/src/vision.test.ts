@@ -173,3 +173,16 @@ test('cara en la 1a foto: una sola llamada a vision (sin carga extra por miembro
   assert.equal(r.verdict, 'cara');
   assert.deepEqual(llamadas, ['FOTOS1']);
 });
+
+// SKIRM-887: con el pensamiento encendido, el modelo gastaba los 200 tokens
+// razonando y no daba veredicto (97 de 339 llamadas de la pasada del 19-12).
+test('la llamada de vision pide el modelo sin razonamiento', async () => {
+  let cuerpo: Record<string, unknown> = {};
+  const fetchImpl: FetchFn = async (_u, init) => {
+    cuerpo = JSON.parse(String(init?.body ?? '{}'));
+    const res: FetchResponse = { status: 200, text: async () => completion('{"veredicto": "cara"}') };
+    return res;
+  };
+  await veredictoDeVision(opciones({ fetchImpl }));
+  assert.equal(cuerpo.reasoning_effort, 'none');
+});

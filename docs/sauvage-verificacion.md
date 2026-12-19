@@ -50,7 +50,9 @@ ningún miembro ni expulsa a nadie; solo informa.
   `dudoso`; un 504 de la descarga (corte del plazo del conector), un error del
   modelo o una salida no parseable = `no_auditar`, **nunca** `sin_cara`. El
   texto bruto de cada veredicto queda en `savage_verdicts.raw_text` (marca qué
-  foto decidió, p. ej. `foto 2/2:`).
+  foto decidió, p. ej. `foto 2/2:`). La llamada de visión va sin razonamiento
+  (`reasoning_effort: none`, SKIRM-887): con el pensamiento por defecto el modelo
+  gastaba los 200 tokens de la respuesta razonando y no daba veredicto.
 
 ## Moderación: activación y pausa (INFRA-746)
 
