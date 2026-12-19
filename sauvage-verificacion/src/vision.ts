@@ -78,6 +78,9 @@ export async function veredictoDeVision(opts: VisionOptions): Promise<ResultadoV
         body: JSON.stringify({
           model: opts.model,
           max_tokens: 200,
+          // SKIRM-887: el residente piensa por defecto y razonando se comia los
+          // 200 tokens sin dar veredicto (28,6 % de las llamadas del 19-12).
+          reasoning_effort: 'none',
           messages: [
             {
               role: 'user',
