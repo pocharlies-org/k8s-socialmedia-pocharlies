@@ -1448,6 +1448,7 @@ export function createRouter(
           caption,
           voiceNote,
           videoNote,
+          video,
           sticker,
           fileName,
           mimeType,
@@ -1459,6 +1460,7 @@ export function createRouter(
           caption?: string;
           voiceNote?: boolean;
           videoNote?: boolean;
+          video?: boolean;
           sticker?: boolean;
           fileName?: string;
           mimeType?: string;
@@ -1485,6 +1487,7 @@ export function createRouter(
           caption,
           voiceNote,
           videoNote,
+          video,
           sticker,
           fileName,
           mimeType,

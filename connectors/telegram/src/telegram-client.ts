@@ -2461,6 +2461,7 @@ export class TelegramClientWrapper extends EventEmitter {
       caption?: string;
       voiceNote?: boolean;
       videoNote?: boolean;
+      video?: boolean;
       sticker?: boolean;
       fileName?: string;
       mimeType?: string;
@@ -2486,6 +2487,10 @@ export class TelegramClientWrapper extends EventEmitter {
     } else if (options?.videoNote) {
       media = InputMedia.video(source, {
         isRound: true,
+        ...(options.caption ? { caption: options.caption } : {}),
+      });
+    } else if (options?.video) {
+      media = InputMedia.video(source, {
         ...(options.caption ? { caption: options.caption } : {}),
       });
     } else {
