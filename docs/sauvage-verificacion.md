@@ -117,7 +117,7 @@ Con `on`, cada pasada, después del informe:
 **Activación** (paso del operador, tras verificar la cadena dm→ban sobre un
 caso controlado): PR a `deploy/prod` que añade
 `k8s/overlays/prod/patch-sauvage-moderacion-on.yaml` (patrón
-`patch-correo-bridge-on.yaml`) y lo referencia en `patches:` de
+`patch-social-pairing-on.yaml`) y lo referencia en `patches:` de
 `k8s/overlays/prod/kustomization.yaml`:
 
 ```yaml

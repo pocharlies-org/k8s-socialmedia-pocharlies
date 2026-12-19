@@ -12,7 +12,6 @@
 | `mcp-server` (:3000) y `mcp-sse` (:3010), superficie en `contracts/socialmedia-tools.json` | `mcp-server/src` | digest del `mcp-server`, compartido con los CronJobs de digest | ídem |
 | Puente Synapse | `connectors/whatsapp-synapse-bridge` | digest | ídem |
 | Workers residentes por evento: `brain-windows` (ventanas → `brain_window.*`, despierta con el `pg_notify('brain_windows_changes')` de la migración 045, SC-5926) y `whatsapp-voice-transcribe` (consume `eventos.whatsapp.voice.pending`, DGX-1640) | `mcp-server/src/jobs/brain-windows.ts`, `voice-transcribe-worker.ts`; `k8s/base/manifest.yaml`, `whatsapp-voice.yaml` | el pin de `mcp-server` | ídem (Deployment `replicas: 1`; nada de CronJob que relea por reloj) |
-| `correo-bridge` (:8080), provider de `correo.connector.v1` (DGX-1235) | `connectors/correo-bridge`, `k8s/base/correo-bridge.yaml` | inerte (`replicas: 0`); el pin `tag@digest` entra con su primer release | ídem |
 | API de emparejamientos por sub: `social-api` (:3020, imagen `mcp-server`), `whatsapp-pairing` (:3001, imagen del conector, `src/pairing/main.ts`), `telegram-pairing` (:3002) | `k8s/base/social-pairing.yaml` | `social-api`: el `images:` del overlay prod (el pin de `mcp-server`); `whatsapp-pairing` y `telegram-pairing`: sus propias secciones de `k8s/overlays/prod/patch-image.yaml`, que no siguen a los conectores de la casa | ídem |
 | `dgx-messages` (consola, ns `messages`) | fuera de este repo | su propia imagen | cliente de `social-api` (`SOCIAL_API_ALLOWED_AZP=dgx-messages,oauth2-proxy`, `networkpolicy-social-pairing.yaml`); lee los adjuntos de `socialmedia-media` (:9000, `networkpolicy.yaml`) |
 
@@ -32,9 +31,6 @@ Los clientes de producto (Hermes, Claude, Synapse) consumen el MCP vía AgentGat
 - **Búsqueda semántica → Hindsight** (banco `personal`, ruta de máquina `/hindsight-personal` de AgentGateway con el principal
   `socialmedia-hindsight` de solo lectura; SC-4304 S8; SC-5827 retiró el Brain y Qdrant). Hacia el otro lado, Hindsight depende de
   `brain-windows` (este repo) para su contenido: publica `brain_window.*` por Synapse y `synapse-adapter-hindsight` lo retiene.
-- **Núcleo de «correo» (DGX-1235)** — `correo-bridge` mete en el núcleo (`correo-machine.correo`, `POST /v2/mensajes/{conector}` de
-  `correo.ingest.v2`) cada mensaje 1:1 de las cuentas profesionales de WhatsApp y Telegram, sin texto, y le sirve la lectura en vivo de
-  `correo.connector.v1`. Hacia el otro lado, el núcleo llama a sus rutas de lectura con la clave de cada conector.
 - **Dependen de él** — AgentGateway `/social` (`social_*`), Synapse (eventos `whatsapp.MessageReceived`), Hermes, `auto-reply-worker`
   (tombstone), skirmshop-chatbot. **`CONTRACTS.yaml` con 105 entradas** (`grep -c '^  - id:' CONTRACTS.yaml`) (`http.whatsapp-connector.*`, `http.telegram-pairing.*`, subjects NATS…,
   más `contracts/socialmedia-tools.json`): nunca renombrar, solo `.vN+1` + `Contract-Change:`.
@@ -90,7 +86,7 @@ Los clientes de producto (Hermes, Claude, Synapse) consumen el MCP vía AgentGat
 | Eventos efímeros al dashboard (escribiendo, reacciones entrantes), firmados con la clave del conector | `notifyDashboard(path, payload)` | `shared/src/utils/dashboard-notifier.ts` | `baileys-client.ts` (whatsapp-web) y `telegram-client.ts` |
 | Clave opaca por cuenta (`personal` sin prefijo, el resto namespaceadas — migración 002) | `mcp-server/src/domain/account.ts` (`accountKey` / `normalizeAccount`) — **la única con guard**: `accountKey` lanza `Cross-account identifier` si el id ya está namespaced a otra cuenta (SKIRM-107); sin `normalizeAccount` dentro, porque la búsqueda sin cuenta (`inEveryNamespace`, `brainScopes`) recorre también cuentas deshabilitadas | `mcp-server/src/domain/` | MCP y job de embeddings. Dos **espejos sin guard** de la misma regla (no pueden importar TS): `connectors/whatsapp-web/src/db-writer.ts` `accountKey` y `connectors/telegram-sync/sync/db.py` `account_key`. No llevan el guard porque cada proceso escribe solo su cuenta (`CONNECTOR_ACCOUNT`) y los ids vienen del proveedor (un JID nativo no lleva estos prefijos); cambiar la regla en una sin las otras deja mensajes sin embedding |
 | Recuperación de medios de Telegram (reintento con espera creciente, estado en `messages.metadata`) | `media_recovery.run` + `db.pending_media` / `db.media_transaction` / `db.media_result` | `connectors/telegram-sync/sync/` | `telegram-sync` (una tarea por cuenta, junto al consumidor NATS y la historia); pide el mensaje exacto a `GET /api/v1/messages/single/:chatId/:msgId` y los bytes a `.../messages/media/...` del conector |
-| Andamiaje de un puente NATS (dedup, jid propio, helpers de config, `normalizeJid`, suscripción con reconexión) | `DedupCache`, `MeCache`, `requireEnv`/`optionalEnv`/`httpUrl`/`intEnv`/`ConfigError`, `normalizeJid`, `NatsSubscriber` (DGX-1235 B0) | `shared/src/bridge/` | `whatsapp-synapse-bridge` y `correo-bridge`; el filtro, el cliente del gateway y las métricas siguen en cada puente |
+| Andamiaje de un puente NATS (dedup, jid propio, helpers de config, `normalizeJid`, suscripción con reconexión) | `DedupCache`, `MeCache`, `requireEnv`/`optionalEnv`/`httpUrl`/`intEnv`/`ConfigError`, `normalizeJid`, `NatsSubscriber` (DGX-1235 B0) | `shared/src/bridge/` | `whatsapp-synapse-bridge`; el filtro, el cliente del gateway y las métricas siguen en cada puente |
 
 ## 5. Cómo se construye aquí
 
@@ -123,28 +119,6 @@ Total de casos Jest: **pendiente de medir**.
 
 ## 8. Decisiones y trampas
 
-- **`correo-bridge` (DGX-1235 B1).** Sin Postgres y sin estado más allá de memoria (dedup, jid propio, índice `ref → hilo_ref`). Entrada:
-  `whatsapp.MessageReceived` y `telegram.MessageReceived` con su propio grupo de cola `correo-bridge` (nunca `synapse-bridge`, que se
-  repartiría los mensajes con el puente de Synapse), con el andamiaje de `shared/src/bridge/` (dedup, jid propio, config, `NatsSubscriber`); filtro cerrado por defecto con las puertas de `whatsapp-synapse-bridge` (solo `professional`, solo
-  1:1, sin grupos, difusiones, canales ni estados) y un cuerpo cerrado sin texto, con la identidad en la forma canónica del contrato (los
-  vectores de `correo-core` viven copiados en `connectors/correo-bridge/fixtures/`). NATS es core, sin JetStream, y el bucle es secuencial:
-  la entrega al núcleo hace 3 intentos en menos de 30 s (un 4xx no se reintenta) y luego descarta y cuenta en `correo_bridge_agotados_total`
-  (`/status`, `/metrics` y la alerta `CorreoBridgeMensajesPerdidos` de `k8s/base/correo-bridge.yaml`): un mensaje de entrada puede perderse si el puente o el núcleo están caídos más de 30 s; no hay reconciliación.
-  Lectura: `GET /mensajes/{ref}` y `GET /hilos/{hilo_ref}` con HMAC V2 verificado sobre la URL cruda (`req.url` de `node:http`, `@` y `:` sin
-  reescribir), leyendo de `/api/public/history/:chatId` (WhatsApp) y `/api/public/messages/:chatId` (Telegram) del conector profesional. El texto
-  vive solo en memoria y en la respuesta. **Leer no marca nada como leído**: el cliente HTTP del puente tiene dos listas cerradas de rutas, las
-  lecturas GET (`conectores.ts`, `RUTAS_CONECTOR`) y los dos envíos de texto POST (`RUTAS_ENVIO`), y `src/sin-lectura.test.ts` falla si aparece
-  una llamada de marcar leído, otra ruta o un envío fuera de `envios.ts`. Esas listas son una restricción de código, no de credencial:
-  `CONNECTOR_SHARED_SECRET` abre todas las rutas de todos los conectores (riesgo residual aceptado por security, DGX-1210). `GET /mensajes/{ref}`
-  solo conoce los `ref` que el proceso reenvió desde que arrancó (los conectores no leen un mensaje por id); tras un reinicio, uno anterior da 404.
-- **Envío de `correo-bridge` (DGX-1235 B2).** `POST /envios` es el único camino del puente que envía a un cliente: la respuesta que una persona
-  aprobó en Postia, firmada por el núcleo con la clave del conector. El puente solo traduce: cuerpo cerrado, `sha256` del texto, conversación con
-  algún entrante entre sus últimos 50 mensajes (si no, 422 `primer_contacto` sin llamar al conector; un número en frío sigue siendo de WhatsApp
-  Web con navegador) y `ENABLE_OUTBOUND=true` (si no, 403). No guarda nada: pasa la `idempotencia` del núcleo como `Idempotency-Key` a
-  `POST /api/v1/messages/send` (WhatsApp, con el id canónico `…@c.us`/`…@lid` tal cual como `conversationId`) o `POST /api/v1/messages/:chatId`
-  (Telegram), y **quien guarda la idempotencia es el conector**. Quien pueda llamar a `/envios` envía como Skirmshop: `ENABLE_OUTBOUND` va a
-  `false` en `base/` y solo se enciende en el overlay de prod junto al pin `tag@digest` de la imagen. Riesgo residual (no se toca): el envío de
-  WhatsApp degrada a «sin idempotencia» si `whatsapp_send_attempts` falla.
 - **Idempotencia de envío de Telegram (DGX-1235 B2).** `connectors/telegram/src/send-idempotency.ts`, gemelo del de WhatsApp para texto, sobre
   `telegram_send_attempts` (migración 040), opt-in por `Idempotency-Key` en las dos rutas de envío de texto. A propósito distinto de WhatsApp:
   con clave y sin almacén (tabla inalcanzable o sin `DATABASE_URL`) responde 503 y **no envía**. El `random_id` del mensaje se deriva de
