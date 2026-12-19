@@ -98,8 +98,15 @@ spec:
                   echo "sauvage-verificacion: fin rc=$rc $(date -u -Is)"
                   exit $rc
               env:
-                # Mismo patron que el Job PreSync y los CronJobs de voz: el
-                # kubelet expande $(DB_USER)/$(DB_PASSWORD) del envFrom.
+                # SKIRM-888: del Secret solo las cuatro claves que usa la pasada, nunca
+                # envFrom (eran las 32, sesiones de Telegram incluidas, y el agente
+                # tiene shell). DB_USER/DB_PASSWORD van antes de DATABASE_URL: el
+                # kubelet solo expande $(VAR) de entradas anteriores (y un patch de
+                # overlay que toque DATABASE_URL la subiria al principio de la lista).
+                - { name: DB_USER, valueFrom: { secretKeyRef: { name: whatsapp-mcp-secrets, key: DB_USER } } }
+                - { name: DB_PASSWORD, valueFrom: { secretKeyRef: { name: whatsapp-mcp-secrets, key: DB_PASSWORD } } }
+                - { name: OPENAI_API_KEY, valueFrom: { secretKeyRef: { name: whatsapp-mcp-secrets, key: OPENAI_API_KEY } } }
+                - { name: CONNECTOR_SHARED_SECRET, valueFrom: { secretKeyRef: { name: whatsapp-mcp-secrets, key: CONNECTOR_SHARED_SECRET } } }
                 - { name: DATABASE_URL, value: "postgresql://$(DB_USER):$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp" }
                 # Salida cruda de la herramienta de shell en el log del job (C2 busca
                 # `^barrido total=` al principio de linea).
@@ -121,7 +128,6 @@ spec:
                 # viaja como media nueva, el conector lo descarga de esta URL y lo
                 # sube). Vacio = guia solo texto.
                 - { name: SAUVAGE_GUIA_VIDEO_URL, value: "" }
-              envFrom: [{ secretRef: { name: whatsapp-mcp-secrets } }]
               volumeMounts:
                 - { name: prompt, mountPath: /sauvage-prompt, readOnly: true }
                 # opencode.json en la raiz del paquete (donde lo busca

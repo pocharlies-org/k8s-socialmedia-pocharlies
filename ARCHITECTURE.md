@@ -42,7 +42,9 @@ Los clientes de producto (Hermes, Claude, Synapse) consumen el MCP vía AgentGat
   `local-flash-uncensored`, el alias que sigue al perfil de cómputo (DGX-2328; `OPENAI_API_KEY` = clave `socialmedia`;
   el alta del alias en la clave es de devops),
   y Postgres `whatsappmcp` (tablas propias de la migración 042). Cero clientes MTProto: la sesión es propiedad del
-  proceso del conector (`sauvage-verificacion/src/sin-mtproto.test.ts`). Runbook: `docs/sauvage-verificacion.md`.
+  proceso del conector (`sauvage-verificacion/src/sin-mtproto.test.ts`). Del Secret `whatsapp-mcp-secrets` recibe solo
+  `DB_USER`, `DB_PASSWORD`, `OPENAI_API_KEY` y `CONNECTOR_SHARED_SECRET` por `secretKeyRef`, nunca `envFrom` (SKIRM-888:
+  el agente tiene shell; lo guarda `sauvage-verificacion/src/opencode-config.test.ts`). Runbook: `docs/sauvage-verificacion.md`.
 - **Quién llama a qué, y con qué firma.** La API de los conectores se firma con una sola clave, `CONNECTOR_SHARED_SECRET`: HMAC-SHA256 de
   `<ts>:<cuerpo JSON>` en `x-connector-timestamp` y `x-connector-signature`, ventana de 5 min. `mcp-sse` (código de `mcp-server`) firma
   sus llamadas al conector de WhatsApp, `providerGet` incluido (un GET no tiene cuerpo: firma `{}`); el conector exige la firma en
