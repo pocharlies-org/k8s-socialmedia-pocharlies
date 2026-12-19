@@ -88,8 +88,10 @@ spec:
                   # no quedaba evidencia en Loki de ningun run (ni exito ni
                   # fallo). Marcadores de inicio/fin + stderr volcado a stdout;
                   # el exit code de opencode es el del contenedor.
+                  # SKIRM-886: opencode 2. --standalone = servidor privado que muere
+                  # con el run (sin el, arranca un servicio compartido en segundo plano).
                   echo "sauvage-verificacion: inicio $(date -u -Is)"
-                  opencode run --pure --auto --print-logs \
+                  opencode run --standalone --auto --print-logs \
                     -m litellm/local-flash-uncensored \
                     "$(cat /sauvage-prompt/prompt-pasada.md)" 2>&1
                   rc=$?
@@ -104,12 +106,6 @@ spec:
                 - { name: NO_COLOR, value: "1" }
                 - { name: HOME, value: "/tmp" }
                 - { name: XDG_DATA_HOME, value: "/tmp/.local/share" }
-                # SKIRM-885: opencode instala en segundo plano @opencode-ai/plugin en su
-                # carpeta de config (Arborist dentro del proceso) y con los indices de npm
-                # de miles de versiones se queda sin tope de memoria: esa era la OOM.
-                # Sin red para npm esa instalacion falla al momento (aviso
-                # «background dependency install failed») y el agente no la necesita.
-                - { name: npm_config_offline, value: "true" }
                 - { name: SAUVAGE_GROUP_ID, value: "-1003365295248" }
                 - { name: SAUVAGE_ACCOUNT, value: "professional" }
                 - { name: SAUVAGE_VISION_MODEL, value: "local-flash-uncensored" }
@@ -135,9 +131,9 @@ spec:
                 # el unico estado duradero).
                 - { name: tmp, mountPath: /tmp }
               # Las OOM de INFRA-1739 (12-12 a 1Gi, 13-12 a 2Gi) y la del 18-12 a 4Gi eran
-              # de opencode, no de la pasada: su instalacion de npm en segundo plano
-              # (SKIRM-885, ver npm_config_offline arriba). Sin ella opencode se queda en
-              # ~600 MiB; el limite de 4Gi queda como margen.
+              # de opencode 1.18.30, no de la pasada: su instalacion de npm en segundo
+              # plano (SKIRM-885). opencode 2 no instala nada: medido con la pasada
+              # entera, ~370 MiB de RSS (SKIRM-886); el limite de 4Gi queda como margen.
               resources:
                 requests: { cpu: 100m, memory: 512Mi }
                 limits: { memory: 4Gi }

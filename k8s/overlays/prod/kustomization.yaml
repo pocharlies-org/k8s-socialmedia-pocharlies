@@ -416,6 +416,9 @@ images:
   # El pin anterior salio del build 68090011, anterior al squash 75ab85e8 del total: su informe.ts
   # (blob 78bb84f6) sigue dando el total de auditados. v1.3.269 lleva el blob c57845ae, el del fix
   # (total = miembros del grupo, 344). Digest con crane.
+  # SKIRM-886 19-12: v1.3.269 -> v1.3.272 (run 50495043307, deploy/prod@631b6a7f, build GREEN):
+  # opencode 2 (@opencode/cli 2.6.4). Va en el mismo PR que el comando del CronJob
+  # (--standalone, sin --pure, que opencode 2 rechaza) y opencode.json v2. Digest con crane.
   - name: harbor.e-dani.com/homelab/whatsappmcp-sauvage-verificacion
-    newTag: v1.3.269
-    digest: sha256:388c77dcca89f25371c215615b26987091c4a7788ff069df062238738a402895
+    newTag: v1.3.272
+    digest: sha256:425ce038d18416124f21a720f4dd3853c9ea6ca0fc95bdc09c51e66c446934e7

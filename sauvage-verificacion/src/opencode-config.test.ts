@@ -3,31 +3,26 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+const k8s = join(__dirname, '..', '..', 'k8s', 'base');
+
 /**
- * SKIRM-885: el agente de la pasada mira con `read` las fotos de los dudosos
- * (prompt-pasada.md, paso 2). opencode solo pasa una imagen al modelo si el
- * modelo declara `modalities.input` con "image"; si no, la cambia por
- * «ERROR: Cannot read image (this model does not support image input)».
- * La clave `vision` no existe en su esquema y se ignora (INFRA-745 la usaba).
+ * SKIRM-885/886: el agente de la pasada mira con `read` las fotos de los
+ * dudosos (prompt-pasada.md, paso 2). opencode 2 solo pasa una imagen al
+ * modelo si el modelo declara `capabilities.input` con "image".
  */
-test('el modelo del agente declara entrada de imagen con modalities', () => {
-  const cfg = JSON.parse(
-    readFileSync(join(__dirname, '..', '..', 'k8s', 'base', 'sauvage-verificacion', 'opencode.json'), 'utf8')
-  );
+test('el modelo del agente declara entrada de imagen (formato de opencode 2)', () => {
+  const cfg = JSON.parse(readFileSync(join(k8s, 'sauvage-verificacion', 'opencode.json'), 'utf8'));
   const [proveedor, modelo] = String(cfg.model).split('/');
-  const m = cfg.provider?.[proveedor]?.models?.[modelo];
-  assert.ok(m, `el modelo ${cfg.model} no esta definido en provider.${proveedor}.models`);
-  assert.ok(m.modalities?.input?.includes('image'), 'sin modalities.input "image" opencode no le pasa las fotos');
-  assert.equal(m.vision, undefined, '`vision` no es una clave de opencode: no activa nada');
+  const m = cfg.providers?.[proveedor]?.models?.[modelo];
+  assert.ok(m, `el modelo ${cfg.model} no esta definido en providers.${proveedor}.models`);
+  assert.ok(m.capabilities?.input?.includes('image'), 'sin capabilities.input "image" opencode no le pasa las fotos');
 });
 
 /**
- * SKIRM-885: opencode instala en segundo plano @opencode-ai/plugin en su carpeta
- * de config con Arborist, dentro del proceso; con los indices de npm de miles de
- * versiones su memoria crece sin tope y el CronJob muere OOMKilled. Con npm sin
- * red esa instalacion falla al momento y opencode se queda en ~600 MiB.
+ * SKIRM-886: opencode 2 rechaza `--pure` (sale con error sin hacer la pasada)
+ * y sin `--standalone` arranca un servicio compartido en segundo plano.
  */
-test('el CronJob deja a npm sin red para que opencode no instale nada', () => {
-  const cronjob = readFileSync(join(__dirname, '..', '..', 'k8s', 'base', 'sauvage-verificacion.yaml'), 'utf8');
-  assert.match(cronjob, /\{ name: npm_config_offline, value: "true" \}/, 'sin npm_config_offline vuelve la OOM de opencode');
+test('el CronJob lanza opencode 2 con --standalone y sin --pure', () => {
+  const cronjob = readFileSync(join(k8s, 'sauvage-verificacion.yaml'), 'utf8');
+  assert.match(cronjob, /^\s+opencode run --standalone --auto --print-logs \\$/m);
 });
