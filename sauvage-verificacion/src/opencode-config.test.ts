@@ -26,3 +26,23 @@ test('el CronJob lanza opencode 2 con --standalone y sin --pure', () => {
   const cronjob = readFileSync(join(k8s, 'sauvage-verificacion.yaml'), 'utf8');
   assert.match(cronjob, /^\s+opencode run --standalone --auto --print-logs \\$/m);
 });
+
+/**
+ * SKIRM-888: el agente tiene shell, asi que el pod solo lleva las cuatro claves
+ * del Secret que usa la pasada; con envFrom recibia las 32 (sesiones de Telegram
+ * incluidas). El kubelet solo expande $(DB_USER)/$(DB_PASSWORD) en DATABASE_URL
+ * si esas entradas van antes.
+ */
+test('el CronJob toma del Secret solo las cuatro claves que usa', () => {
+  const cronjob = readFileSync(join(k8s, 'sauvage-verificacion.yaml'), 'utf8');
+  assert.doesNotMatch(cronjob, /^\s*envFrom:/m);
+  const refs = [...cronjob.matchAll(/secretKeyRef:\s*\{\s*name:\s*([\w-]+),\s*key:\s*(\w+)\s*\}/g)];
+  assert.equal(cronjob.match(/secretKeyRef/g)?.length, refs.length, 'secretKeyRef en otra forma');
+  assert.deepEqual(
+    refs.map(([, secreto, clave]) => `${secreto}/${clave}`).sort(),
+    ['CONNECTOR_SHARED_SECRET', 'DB_PASSWORD', 'DB_USER', 'OPENAI_API_KEY'].map(c => `whatsapp-mcp-secrets/${c}`),
+  );
+  const pos = (nombre: string) => cronjob.search(new RegExp(`name: ${nombre},`));
+  assert.ok(pos('DB_USER') >= 0 && pos('DB_USER') < pos('DATABASE_URL'), 'DB_USER detras de DATABASE_URL');
+  assert.ok(pos('DB_PASSWORD') >= 0 && pos('DB_PASSWORD') < pos('DATABASE_URL'), 'DB_PASSWORD detras de DATABASE_URL');
+});
