@@ -3086,9 +3086,11 @@ contracts:
     role: provider
     files:
       - connectors/correo-bridge/src/lectura.ts
-    status: active
+    status: deprecated
+    replaced_by: ninguno — retirada de correo-bridge y del producto correo (SKIRM-882)
+    remove_after: '2027-06-18'
     note:
-      'DGX-1235 B1. correo-bridge serves the read routes of correo.connector.v1, the contract the correo
+      'SKIRM-882 (19-12-2026): deprecated; retirado correo-bridge con el producto correo (sin el núcleo correo-core no hay quien llame a estas rutas). Se conserva como tombstone hasta remove_after. DGX-1235 B1. correo-bridge serves the read routes of correo.connector.v1, the contract the correo
       core defines and calls (pocharlies-org/correo-core openapi/correo.connector.v1.yaml, publisher there):
       GET /mensajes/{ref} and GET /hilos/{hilo_ref}?limite= (1-50, default 30, oldest to newest), HMAC V2
       with the key of the connector (X-Correo-Key-Id wa-*/tg-*, X-Correo-Timestamp ±60 s, X-Correo-Signature
@@ -3103,9 +3105,11 @@ contracts:
     role: provider
     files:
       - connectors/correo-bridge/src/envios.ts
-    status: active
+    status: deprecated
+    replaced_by: ninguno — retirada de correo-bridge y del producto correo (SKIRM-882)
+    remove_after: '2027-06-18'
     note:
-      "DGX-1235 B2. correo-bridge serves POST /envios of correo.connector.v1 (pocharlies-org/correo-core
+      "SKIRM-882 (19-12-2026): deprecated; retirado correo-bridge con el producto correo. Tombstone hasta remove_after. DGX-1235 B2. correo-bridge serves POST /envios of correo.connector.v1 (pocharlies-org/correo-core
       openapi/correo.connector.v1.yaml, publisher there; caller CanalHttp.enviar), HMAC V2 with the key of the
       connector like the read routes. Closed body {destino_ref, texto, sha256, idempotencia}: destino_ref canonical
       for the channel of the key that signed, texto 1-4096 characters, sha256 of texto in UTF-8, idempotencia
@@ -3123,9 +3127,11 @@ contracts:
     role: consumer
     files:
       - connectors/correo-bridge/src/filter.ts
-    status: active
+    status: deprecated
+    replaced_by: ninguno — retirada de correo-bridge y del producto correo (SKIRM-882)
+    remove_after: '2027-06-18'
     note:
-      'DGX-1235 B1. correo-bridge consumes the core-NATS subject the WhatsApp connectors publish (MessageReceivedEvent
+      'SKIRM-882 (19-12-2026): deprecated; retirado correo-bridge (su único consumidor en este repo). Tombstone hasta remove_after. DGX-1235 B1. correo-bridge consumes the core-NATS subject the WhatsApp connectors publish (MessageReceivedEvent
       of shared/src/types/events.ts), queue group correo-bridge, and reads only account, conversationId, waMessageId,
       waTimestamp, senderWaId, fromMe and, for the tracking opt-in control message and the DGX-1533 secretary wake
       card, content (sanitized and truncated, never to a customer). Renaming the subject or those fields breaks it.'
@@ -3164,10 +3170,10 @@ contracts:
     value: /eventos
     role: consumer
     files:
-      - connectors/correo-bridge/src/eventos.ts
+      - connectors/whatsapp-web/src/voice-events.ts
     status: active
     note:
-      "SC-5382. correo-bridge POSTs the secretary wake to the Synapse gateway (producer `correo`):
+      "SKIRM-882 (19-12-2026): retirado correo-bridge; el consumidor que queda en este repo es voice-events.ts (eventos.whatsapp.voice.pending). El detalle siguiente es del productor correo retirado. SC-5382. correo-bridge POSTs the secretary wake to the Synapse gateway (producer `correo`):
       headers X-Synapse-Producer: correo and X-Hub-Signature-256: sha256=<hex HMAC(secret, raw body)>,
       secret = 1Password item synapse-eventos-correo (field webhook_secret), the same one the gateway reads
       as eventos.correo.webhook.secret. Flat signed body {routing_key, tenant, profile, route, request_id,
@@ -3183,9 +3189,11 @@ contracts:
     role: publisher
     files:
       - connectors/correo-bridge/src/eventos.ts
-    status: active
+    status: deprecated
+    replaced_by: ninguno — retirada de correo-bridge y del producto correo (SKIRM-882)
+    remove_after: '2027-06-18'
     note:
-      "SC-7652 (09-12-2026): correo-bridge now publishes it for profile orca-bot-soporte-skirmshop (the Orca mail
+      "SKIRM-882 (19-12-2026): deprecated en este repo; correo-bridge (su único publicador aquí) se retira. El adapter de Synapse sigue publicando la key. Tombstone hasta remove_after. SC-7652 (09-12-2026): correo-bridge now publishes it for profile orca-bot-soporte-skirmshop (the Orca mail
       desk; synapse-adapter-gmail delivers an orca-bot-* profile in bot mode, SC-7080) instead of the retired Hermes
       secretaria-skirmshop; the command shape is unchanged.
       SC-5382 (pieza 5 de SC-5370). The command that wakes a Hermes profile: {tenant, profile, route,
@@ -3232,9 +3240,11 @@ contracts:
     role: consumer
     files:
       - connectors/correo-bridge/src/filter.ts
-    status: active
+    status: deprecated
+    replaced_by: ninguno — retirada de correo-bridge y del producto correo (SKIRM-882)
+    remove_after: '2027-06-18'
     note:
-      'DGX-1235 B1. correo-bridge consumes the core-NATS subject the Telegram connectors publish (TelegramMessageReceivedEvent),
+      'SKIRM-882 (19-12-2026): deprecated; retirado correo-bridge (su único consumidor en este repo). Tombstone hasta remove_after. DGX-1235 B1. correo-bridge consumes the core-NATS subject the Telegram connectors publish (TelegramMessageReceivedEvent),
       queue group correo-bridge, and reads only account, conversationId, chatType, telegramMessageId, telegramTimestamp,
       senderTelegramId and isOutbound. Renaming the subject or those fields breaks it.'
   - id: env.whatsapp-connector.max-inbound-media.v1
