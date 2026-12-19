@@ -38,9 +38,9 @@ ningún miembro ni expulsa a nadie; solo informa.
   `cancelacion`) y la fuente de C3/C4/C7. `candidato` (motivo y fecha) lo
   escribe la pasada; `decision` (confirmed=true/false) la mesa Sauvage tras
   preguntar a Dani (INFRA-1756).
-- Evidencia de C1 (cada pasada en su propia sesión): la pasada resuelve el `ses_`
-  de su sesión de opencode y deja una fila en `savage_pasadas` (cuenta, `sesion_id`,
-  `pasada_at`; migración 044). El `ses_` del log del pod se lo lleva
+- Evidencia de C1 (cada pasada en su propia sesión): la pasada lee el `ses_`
+  que opencode 2 exporta en `OPENCODE_SESSION_ID` y deja una fila en
+  `savage_pasadas` (cuenta, `sesion_id`, `pasada_at`; migración 044). El `ses_` del log del pod se lo lleva
   `savage-pod-reaper` a las 2 h del éxito — la fila de la BD es la prueba estable;
   el grep de logs (`pasada-sesion ses=`) sigue valiendo solo el mismo día.
 - Veredictos: `cara | sin_cara | dudoso | no_auditar`. El miembro cumple si

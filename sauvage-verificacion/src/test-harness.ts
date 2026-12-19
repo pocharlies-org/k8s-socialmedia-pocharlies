@@ -7,8 +7,8 @@ import type { FetchFn } from './connector-client';
 
 /**
  * Andamiaje compartido de los tests de la pasada (INFRA-745): lo usan
- * pasada.test.ts, pasada-sesion.test.ts y sesion-salida.test.ts (el detector
- * de duplicados pide reutilizar, no copiar).
+ * pasada.test.ts, pasada-sesion.test.ts y moderacion.test.ts (el detector de
+ * duplicados pide reutilizar, no copiar).
  */
 
 export const GRUPO = '-1003365295248';
@@ -55,12 +55,11 @@ export function dbFalsa(): EstadoDb & { queries: Array<{ sql: string; params: un
 }
 
 /**
- * Configuracion de pasada con fuentes de sesion INEXISTENTES por defecto (ni
- * salida del run ni almacenamiento): la fila sale con sesion NULL, salvo que
- * el test pase las suyas.
+ * Configuracion de pasada sin sesion de opencode por defecto: la fila sale con
+ * sesion NULL, salvo que el test pase su `ses_`.
  */
 export function configBase(
-  overrides: { opencodeLogFile?: string; sesionesOpencodeDir?: string } = {}
+  overrides: { sesionOpencode?: string } = {}
 ): ConfigPasada {
   return {
     group: GRUPO,
@@ -72,10 +71,7 @@ export function configBase(
     visionModel: 'm',
     promptVision: 'criterio de prueba',
     fotosDir: mkdtempSync(join(tmpdir(), 'sauvage-fotos-')),
-    opencodeLogFile:
-      overrides.opencodeLogFile ?? join(mkdtempSync(join(tmpdir(), 'sauvage-sinlog-')), 'no-existe.log'),
-    sesionesOpencodeDir:
-      overrides.sesionesOpencodeDir ?? join(mkdtempSync(join(tmpdir(), 'sauvage-vacio-')), 'no-existe'),
+    sesionOpencode: overrides.sesionOpencode ?? null,
   };
 }
 

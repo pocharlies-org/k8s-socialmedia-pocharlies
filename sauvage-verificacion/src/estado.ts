@@ -27,7 +27,7 @@ export async function cargarEstado(db: EstadoDb): Promise<number> {
  * de opencode que ejecuto la pasada y su fecha/hora. Es la evidencia estable de
  * C1: el log del pod con el `ses_` lo borre savage-pod-reaper a las 2 h del
  * exito (SUCCEEDED_TTL_SECONDS=7200). `sesionId` null = pasada sin ses_
- * resoluble (ver sesion-opencode.ts); la fila existe igual.
+ * (fuera de opencode, sin OPENCODE_SESSION_ID); la fila existe igual.
  */
 export async function registrarPasada(
   db: EstadoDb,
