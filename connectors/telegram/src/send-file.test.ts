@@ -112,3 +112,26 @@ test('sticker keeps its webp document shape', async () => {
   assert.equal(sent[0].fileName, 'sticker.webp');
   assert.equal(sent[0].fileMime, 'image/webp');
 });
+
+test('video goes as InputMedia.video (not a document), with its caption', async () => {
+  const { sent, sendFile, restore } = wrapperWithFetch(null);
+  try {
+    await sendFile(Buffer.from('mp4'), { video: true, caption: 'clip' });
+  } finally {
+    restore();
+  }
+  assert.equal(sent[0].type, 'video');
+  assert.equal(sent[0].caption, 'clip');
+  assert.notEqual(sent[0].type, 'document');
+});
+
+test('videoNote keeps its round video shape', async () => {
+  const { sent, sendFile, restore } = wrapperWithFetch(null);
+  try {
+    await sendFile(Buffer.from('mp4'), { videoNote: true });
+  } finally {
+    restore();
+  }
+  assert.equal(sent[0].type, 'video');
+  assert.equal((sent[0] as SentMedia & { isRound?: boolean }).isRound, true);
+});
