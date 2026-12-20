@@ -19,6 +19,18 @@ test('el modelo del agente declara entrada de imagen (formato de opencode 2)', (
 });
 
 /**
+ * SKIRM-889: opencode 2 corta a los 300 s (headerTimeout por defecto; 600 s
+ * solo para ids que empiezan por deepseek/gemini) la llamada que aun no ha
+ * empezado a contestar, y con el residente saturado la pasada moria sin hacer
+ * nada. 10 min: el mismo tope que LiteLLM pone al residente.
+ */
+test('el agente espera hasta 10 minutos a que el residente empiece a contestar', () => {
+  const cfg = JSON.parse(readFileSync(join(k8s, 'sauvage-verificacion', 'opencode.json'), 'utf8'));
+  const [proveedor] = String(cfg.model).split('/');
+  assert.equal(cfg.providers?.[proveedor]?.settings?.headerTimeout, 600000);
+});
+
+/**
  * SKIRM-886: opencode 2 rechaza `--pure` (sale con error sin hacer la pasada)
  * y sin `--standalone` arranca un servicio compartido en segundo plano.
  */
