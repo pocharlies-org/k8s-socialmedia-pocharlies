@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { ConnectorClient, descargarFotos, listarParticipantes, type FetchFn } from './connector-client';
+import { ConnectorClient, descargarFotos, esperaFlood, listarParticipantes, type FetchFn } from './connector-client';
 import {
   accionesPorUsuario,
   anulacionManual,
@@ -394,6 +394,7 @@ export function crearApiModeracion(
     fetchImpl,
   });
   const chat = encodeURIComponent(cfg.group);
+  const espera = esperaFlood();
   const ok = (r: { status: number; json: unknown }, que: string): unknown => {
     if (r.status !== 200) throw new Error(`${que} fallo status=${r.status} ${JSON.stringify(r.json ?? '')}`);
     return r.json;
@@ -406,7 +407,7 @@ export function crearApiModeracion(
     async reauditar(userId) {
       // INFRA-1655: la cara puede estar en cualquier foto del perfil; se
       // prueban en orden hasta la primera `cara` antes de dar por incumplido.
-      const fotos = await descargarFotos(pro, userId);
+      const fotos = await descargarFotos(pro, userId, { espera });
       if (!fotos.ok) {
         if (fotos.clase === 'sin_foto') return { verdict: 'dudoso', rawText: 'sin fotos visibles para la cuenta (404)' };
         if (fotos.clase === 'timeout') return { verdict: 'no_auditar', rawText: 'descarga de fotos cortada por el plazo del conector (504)' };

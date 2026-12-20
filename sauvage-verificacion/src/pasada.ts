@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ConnectorClient, descargarFotos, listarParticipantes, type FetchFn, type FetchResponse } from './connector-client';
+import { ConnectorClient, descargarFotos, esperaFlood, listarParticipantes, type FetchFn, type FetchResponse } from './connector-client';
 import { cargarEstado, auditadosHoy, EXCLUIDOS, guardarVeredicto, registrarPasada, type EstadoDb } from './estado';
 import { veredictoHastaCara, type Veredicto } from './vision';
 
@@ -96,6 +96,7 @@ export async function ejecutarPasada(
   const total = participantes.length;
   const yaHoy = await auditadosHoy(db, cfg.account);
   mkdirSync(cfg.fotosDir, { recursive: true });
+  const espera = esperaFlood();
 
   let auditados = 0;
   let noAuditados = 0;
@@ -107,7 +108,7 @@ export async function ejecutarPasada(
     }
     let verdict: Veredicto;
     let rawText: string;
-    const fotos = await descargarFotos(pro, p.id);
+    const fotos = await descargarFotos(pro, p.id, { espera });
     if (!fotos.ok) {
       if (fotos.clase === 'sin_foto') {
         // Sin ninguna foto visible para la cuenta (o privacidad) = dudoso (spec).
