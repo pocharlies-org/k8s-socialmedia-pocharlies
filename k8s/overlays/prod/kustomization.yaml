@@ -426,6 +426,8 @@ images:
   # (--standalone, sin --pure, que opencode 2 rechaza) y opencode.json v2. Digest con crane.
   # SKIRM-887 19-12: v1.3.272 -> v1.3.273 (run 50507104887, deploy/prod@5e5417d5): la vision pide el
   # modelo sin razonamiento (reasoning_effort none). Digest con crane.
+  # INFRA-1777 20-12: v1.3.273 -> v1.3.276 (run 50609388726, deploy/prod@11f79b97, build GREEN): el
+  # informe no cuenta como candidato a quien tiene anulacion_manual (PR #723). Digest con crane.
   - name: harbor.e-dani.com/homelab/whatsappmcp-sauvage-verificacion
-    newTag: v1.3.273
-    digest: sha256:21e38bc7216268c9fee0acc7848ab06251fb344aabbdb89a41a166e5d9c04b40
+    newTag: v1.3.276
+    digest: sha256:8f9f90e9653c92890fafcc25fcf34c577996f0a1f9317bd4252a879c25b52b4d
