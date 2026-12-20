@@ -358,9 +358,14 @@ images:
   # cambia en brain-windows(-synapse).ts y su spec. Digest en Harbor (crane digest; revisión dba602f).
   # DGX-2269 17-12: v1.3.266 -> v1.3.270 (Release Production run 50032790840): incluye migración 058 (variante HD de
   # adjuntos, PR #706). Digest en Harbor (crane digest).
+  # DGX-2151 20-12: v1.3.270 -> v1.3.275 (Release Production run 50557987738, deploy/prod@8977a76
+  # = #720 + #721): el emisor deja su decisión en el log (sin política/heredada, silent, digest y
+  # aviso entregado a Messages+ destino=messages). Mueve también a los demás consumidores del
+  # mismo nombre (mcp-sse, social-api, brain-windows, voice-*, notification-digest, migrate);
+  # el delta es un log en notification-dispatch y no cambia decisiones. Digest en Harbor (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.270
-    digest: sha256:8feb54bd745058dac134a37e89e4608b0764b2f8e6f80d74472665453a2c3ab1
+    newTag: v1.3.275
+    digest: sha256:2e7133d1f44a956607a5983689d6e407e9962661c7fac84175faa1b26a38b3e6
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).
