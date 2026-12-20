@@ -13,7 +13,6 @@ const CHAT = -1001234567890;
 
 type Topic = {
   raw: { topMessage: number };
-  unreadCount: number;
   unreadMentionsCount: number;
   unreadReactionsCount: number;
   unreadPollVotesCount: number;
@@ -22,7 +21,6 @@ type Topic = {
 function topic(topMessage: number, counts: Partial<Topic> = {}): Topic {
   return {
     raw: { topMessage },
-    unreadCount: 2,
     unreadMentionsCount: 0,
     unreadReactionsCount: 0,
     unreadPollVotesCount: 0,

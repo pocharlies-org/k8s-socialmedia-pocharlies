@@ -634,7 +634,7 @@ export function createRouter(
   });
 
   /**
-   * Parse a :topicId path param. Topic ids are the top message id, always positive.
+   * Parse a topicId (path param or body field). Topic ids are the top message id, always positive.
    */
   function parseTopicId(raw: unknown): number | null {
     const n = Number(raw);
