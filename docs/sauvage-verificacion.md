@@ -48,7 +48,10 @@ ningún miembro ni expulsa a nadie; solo informa.
   CUALQUIER foto visible muestra la cara (INFRA-1655); si ninguna la da vale el
   veredicto de la principal. Sin ninguna foto visible para la cuenta (404) =
   `dudoso`; un 504 de la descarga (corte del plazo del conector), un error del
-  modelo o una salida no parseable = `no_auditar`, **nunca** `sin_cara`. El
+  modelo o una salida no parseable = `no_auditar`, **nunca** `sin_cara`. Un 429
+  (FLOOD_WAIT de Telegram) se espera lo que dice su `retryAfter` y se repite la
+  descarga (SKIRM-890), con 15 min de espera en total por ejecución; el que no
+  cabe queda `no_auditar` (`descarga de fallo (status=429)`). El
   texto bruto de cada veredicto queda en `savage_verdicts.raw_text` (marca qué
   foto decidió, p. ej. `foto 2/2:`). La llamada de visión va sin razonamiento
   (`reasoning_effort: none`, SKIRM-887): con el pensamiento por defecto el modelo

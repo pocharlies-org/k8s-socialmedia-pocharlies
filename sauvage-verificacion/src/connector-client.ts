@@ -176,18 +176,52 @@ export type ResultadoFotos =
   | { ok: false; clase: 'timeout' }
   | { ok: false; clase: 'error'; status: number };
 
+/** Espera `segundos` de un FLOOD_WAIT si caben en lo que queda; `false` si no. */
+export type EsperaFlood = (segundos: number) => Promise<boolean>;
+
+/**
+ * SKIRM-890: una por ejecucion. El presupuesto suma todas las esperas: con un
+ * flood que no cede, el resto cae a no_auditar como antes y la pasada, el
+ * informe y la moderacion caben en el plazo del Job (2 h).
+ */
+export function esperaFlood(
+  presupuestoMs = 15 * 60_000,
+  dormir = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
+): EsperaFlood {
+  let restanteMs = presupuestoMs;
+  return async segundos => {
+    const ms = Math.max(1, segundos) * 1000;
+    if (ms > restanteMs) {
+      console.log(`429 de Telegram: retryAfter=${segundos}s no cabe en los ${Math.round(restanteMs / 1000)}s de espera que quedan`);
+      return false;
+    }
+    restanteMs -= ms;
+    console.log(`429 de Telegram: espero ${segundos}s (quedan ${Math.round(restanteMs / 1000)}s de espera)`);
+    await dormir(ms);
+    return true;
+  };
+}
+
 /**
  * Todas las fotos del perfil de golpe (INFRA-1655): el miembro cumple si
  * CUALQUIERA muestra la cara, asi que la pasada las baja en bloque y las
  * prueba en orden (vision.ts). Tope 5 por defecto: los 429 de Telegram ya se
  * ven en la descarga, y cada foto extra es una descarga extra por miembro.
+ * Un 429 (FLOOD_WAIT, con floodSleepThreshold 0 en el conector) trae
+ * `retryAfter` en segundos: con `espera`, se espera y se repite (SKIRM-890).
  */
 export async function descargarFotos(
   client: ConnectorClient,
   userId: string,
-  limite = 5
+  { limite = 5, espera }: { limite?: number; espera?: EsperaFlood } = {}
 ): Promise<ResultadoFotos> {
-  const res = await client.get(`/peers/${encodeURIComponent(userId)}/photos?limit=${limite}`);
+  const ruta = `/peers/${encodeURIComponent(userId)}/photos?limit=${limite}`;
+  let res = await client.get(ruta);
+  while (res.status === 429 && espera) {
+    const retryAfter = Number((res.json as { retryAfter?: unknown } | null)?.retryAfter);
+    if (!(retryAfter > 0 && (await espera(retryAfter)))) break;
+    res = await client.get(ruta);
+  }
   if (res.status === 200) {
     const fotos = (res.json as { photos?: unknown } | null)?.photos;
     const base64 = Array.isArray(fotos)

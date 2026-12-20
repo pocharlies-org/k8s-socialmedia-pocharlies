@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateHMACSignature } from '@mcp-socialmedia/shared';
-import { ConnectorClient, barrerParticipantes, descargarFotos, listarParticipantes } from './connector-client';
+import { ConnectorClient, barrerParticipantes, descargarFotos, esperaFlood, listarParticipantes } from './connector-client';
 
 interface Llamada {
   url: string;
@@ -103,7 +103,7 @@ test('fotos (INFRA-1655): 200 con fotos = lista en orden; 404 = sin_foto (dudoso
         fetchImpl: fetchRegistra(llamadas, status, body),
       }),
       '7',
-      limite
+      { limite }
     );
   assert.deepEqual(
     await fotos(200, '{"photos":[{"data":"QUJD","size":3},{"data":"AQI=","size":2}],"contentType":"image/jpeg"}'),
@@ -118,4 +118,39 @@ test('fotos (INFRA-1655): 200 con fotos = lista en orden; 404 = sin_foto (dudoso
   assert.deepEqual(await fotos(503, '{"error":"Not connected"}'), { ok: false, clase: 'error', status: 503 });
   await fotos(200, '{"photos":[{"data":"QUJD"}]}', 2);
   assert.match(llamadas.at(-1)!.url, /\/photos\?limit=2$/, 'el limite pedido viaja en la query');
+});
+
+test('fotos (SKIRM-890): un 429 espera su retryAfter y repite; lo que no cabe en el presupuesto de la pasada, error 429 sin esperar', async () => {
+  const respuestas: Array<[number, string]> = [];
+  const llamadas: Llamada[] = [];
+  const client = new ConnectorClient({
+    baseUrl: 'http://c:3002/api/v1',
+    sharedSecret: 's',
+    fetchImpl: async (url, init) => {
+      llamadas.push({ url, ...init });
+      const [status, body] = respuestas.shift()!;
+      return { status, text: async () => body };
+    },
+  });
+  const flood = '{"error":"Telegram rate limit","retryAfter":7}';
+  const dormido: number[] = [];
+  // 10 s de presupuesto para toda la pasada: cabe una espera de 7 s, no dos.
+  const espera = esperaFlood(10_000, async ms => { dormido.push(ms); });
+
+  respuestas.push([429, flood], [200, '{"photos":[{"data":"QUJD"}]}']);
+  assert.deepEqual(await descargarFotos(client, '7', { espera }), { ok: true, fotos: ['QUJD'] }, 'tras esperar, las fotos del reintento');
+  assert.deepEqual(dormido, [7000], 'espera exactamente el retryAfter del conector');
+  assert.equal(llamadas.length, 2);
+
+  respuestas.push([429, flood]);
+  assert.deepEqual(await descargarFotos(client, '8', { espera }), { ok: false, clase: 'error', status: 429 }, 'no cabe en los 3 s que quedan: no_auditar como antes');
+  assert.deepEqual(dormido, [7000], 'sin segunda espera');
+  assert.equal(llamadas.length, 3);
+
+  respuestas.push([429, '{"error":"Telegram rate limit"}']);
+  assert.deepEqual(await descargarFotos(client, '9', { espera: esperaFlood(60_000, async ms => { dormido.push(ms); }) }), { ok: false, clase: 'error', status: 429 }, 'sin retryAfter no hay espera');
+  respuestas.push([429, flood]);
+  assert.deepEqual(await descargarFotos(client, '9'), { ok: false, clase: 'error', status: 429 }, 'sin espera, el 429 de siempre');
+  assert.deepEqual(dormido, [7000]);
+  assert.equal(llamadas.length, 5);
 });
