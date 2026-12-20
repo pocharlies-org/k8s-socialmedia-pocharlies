@@ -428,6 +428,8 @@ images:
   # modelo sin razonamiento (reasoning_effort none). Digest con crane.
   # INFRA-1777 20-12: v1.3.273 -> v1.3.276 (run 50609388726, deploy/prod@11f79b97, build GREEN): el
   # informe no cuenta como candidato a quien tiene anulacion_manual (PR #723). Digest con crane.
+  # SKIRM-890 20-12: v1.3.276 -> v1.3.277 (run 50653907547, deploy/prod@2815dfcd, build GREEN): la
+  # descarga de fotos espera el FLOOD_WAIT de Telegram (429, retryAfter) y repite (PR #726). Digest con crane.
   - name: harbor.e-dani.com/homelab/whatsappmcp-sauvage-verificacion
-    newTag: v1.3.276
-    digest: sha256:8f9f90e9653c92890fafcc25fcf34c577996f0a1f9317bd4252a879c25b52b4d
+    newTag: v1.3.277
+    digest: sha256:51b4deb6a42b3831edc3839f8d95b7bbc8743d1196c33fa0252ea1ac43dff26d
