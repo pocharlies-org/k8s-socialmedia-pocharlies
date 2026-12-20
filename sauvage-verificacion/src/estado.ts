@@ -158,6 +158,34 @@ export function estadoCandidato(acts: Accion[]): EstadoCandidato {
 }
 
 /**
+ * C7: anulacion manual del dueno, pegajosa: cancelacion registrada, un omitido
+ * por anulacion ya emitido (la pasada siguiente vuelve a omitir y NUNCA repite
+ * el ban), o el miembro esta otra vez dentro sin que el bot lo hubiera
+ * readmitido (el dueno lo desbaneo/readmitio a mano). La comparten la
+ * moderacion (que omite) y el informe (que no lo cuenta como candidato).
+ */
+export function anulacionManual(acts: Accion[]): boolean {
+  const idxBan = ultimoIndice(acts, a => a.action === 'ban');
+  const trasElBan = (p: (a: Accion) => boolean): boolean =>
+    ultimoIndice(
+      acts,
+      a => p(a) && (idxBan === -1 || Date.parse(a.at) >= Date.parse(acts[idxBan].at))
+    ) !== -1;
+  const reingresoDelBot = trasElBan(
+    a =>
+      a.action === 'unban' ||
+      a.action === 'add' ||
+      (a.action === 'confirmado' && a.confirmed)
+  );
+  const duenoReadmitio = idxBan !== -1 && !reingresoDelBot;
+  return (
+    trasElBan(a => a.action === 'cancelacion') ||
+    trasElBan(a => a.action === 'omitido' && a.motivo === 'anulacion_manual') ||
+    duenoReadmitio
+  );
+}
+
+/**
  * Registro append-only de la moderacion (savage_actions, migracion 042).
  * `at` lo pone NOW(): dos acciones del mismo miembro en la misma pasada salen
  * con marcas distintas y el PK (user_id, at) no choca.
@@ -206,6 +234,10 @@ export async function accionesPorUsuario(db: EstadoDb): Promise<Map<string, Acci
  * INFRA-1756: el candidato rechazado (decision=false) deja de ser candidato y
  * no se lista; `candidatosDetalle` lleva user_id, motivo y decision para que
  * la mesa Sauvage pregunte a Dani solo por los pendientes.
+ *
+ * INFRA-1777: el miembro anulado a mano (dueno: ignorar) tampoco es candidato:
+ * la moderacion lo omite por anulacion_manual y, con su ultimo veredicto
+ * todavia sin_cara, el informe lo listaba como pendiente de confirmacion.
  */
 export interface CandidatoInforme {
   userId: string;
@@ -238,6 +270,7 @@ export async function estadoModeracion(
   for (const [userId, verdict] of veredictos) {
     if (verdict !== 'sin_cara' || !enGrupo.has(userId)) continue;
     const acts = acciones.get(userId) ?? [];
+    if (anulacionManual(acts)) continue; // anulado a mano: la moderacion lo omite (INFRA-1777)
     const estado = estadoCandidato(acts);
     if (estado === 'rechazada') continue; // rechazado: ya no es candidato (INFRA-1756)
     e.candidatos.push(userId);
