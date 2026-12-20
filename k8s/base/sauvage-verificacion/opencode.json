@@ -9,7 +9,8 @@
       "package": "aisdk:@ai-sdk/openai-compatible",
       "settings": {
         "baseURL": "http://litellm.litellm.svc.cluster.local:4000/v1",
-        "apiKey": "{env:OPENAI_API_KEY}"
+        "apiKey": "{env:OPENAI_API_KEY}",
+        "headerTimeout": 600000
       },
       "models": {
         "local-flash-uncensored": {
