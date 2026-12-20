@@ -1599,12 +1599,23 @@ export function createRouter(
   });
 
   /**
-   * POST /messages/read/:chatId - Mark chat as read
+   * POST /messages/read/:chatId - Mark chat as read (or only a forum topic with
+   * the optional body {topicId}, DGX-2366)
    */
   // CONTRACT: http.telegram-connector.messages-read.v1
   router.post('/messages/read/:chatId', (req: Request, res: Response): void => {
+    const rawTopic = (req.body as { topicId?: unknown } | undefined)?.topicId;
+    let topicId: number | undefined;
+    if (rawTopic !== undefined && rawTopic !== null) {
+      const parsed = parseTopicId(rawTopic);
+      if (parsed === null) {
+        res.status(400).json({ error: 'Invalid topicId' });
+        return;
+      }
+      topicId = parsed;
+    }
     client
-      .markAsRead(req.params.chatId)
+      .markAsRead(req.params.chatId, topicId)
       .then(() => res.json({ markedAsRead: true }))
       .catch(error => res.status(500).json({ error: String(error) }));
   });

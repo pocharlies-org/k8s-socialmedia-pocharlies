@@ -2547,10 +2547,35 @@ export class TelegramClientWrapper extends EventEmitter {
   }
 
   /**
-   * Mark a chat as read
+   * Mark a chat as read. With a forum topicId (the topic's top message id),
+   * marks only that topic read: messages.readDiscussion up to the topic's
+   * last message (General is the channel's main history) and clears that
+   * topic's unread mentions, reactions and poll votes.
    */
-  async markAsRead(chatId: string): Promise<void> {
+  async markAsRead(chatId: string, topicId?: number): Promise<void> {
     if (!this.connected) throw new Error('Not connected');
-    await this.client.readHistory(toMtcutePeer(chatId));
+    const target = toMtcutePeer(chatId);
+    if (topicId === undefined) {
+      await this.client.readHistory(target);
+      return;
+    }
+    const [topic] = await this.client.getForumTopicsById(target, [topicId]);
+    if (!topic) throw new Error(`Forum topic ${topicId} not found`);
+    const maxId = topic.raw.topMessage;
+    const peer = await this.client.resolvePeer(target);
+    if (topicId === 1) {
+      await this.client.readHistory(target, { maxId });
+    } else {
+      await this.client.call({ _: 'messages.readDiscussion', peer, msgId: topicId, readMaxId: maxId });
+    }
+    if (topic.unreadMentionsCount > 0) {
+      await this.client.call({ _: 'messages.readMentions', peer, topMsgId: topicId });
+    }
+    if (topic.unreadReactionsCount > 0) {
+      await this.client.call({ _: 'messages.readReactions', peer, topMsgId: topicId });
+    }
+    if (topic.unreadPollVotesCount > 0) {
+      await this.client.call({ _: 'messages.readPollVotes', peer, topMsgId: topicId });
+    }
   }
 }
