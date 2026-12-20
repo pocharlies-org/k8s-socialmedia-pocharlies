@@ -122,6 +122,40 @@ test('INFRA-1756: el informe marca candidatos confirmados y oculta los rechazado
   assert.ok(!texto.slice(texto.indexOf('candidatos (1):')).includes('222'), 'el rechazado no sale en la seccion');
 });
 
+// INFRA-1777: el miembro anulado a mano (dueno: ignorar) no es candidato del
+// informe aunque su ultimo veredicto siga sin_cara; la moderacion lo omite.
+test('INFRA-1777: quien tiene anulacion_manual no sale en candidatos del informe', async () => {
+  const db: EstadoDb = {
+    query: async sql => {
+      if (sql.includes('savage_actions')) {
+        if (sql.includes('date_trunc')) return { rows: [] };
+        return {
+          rows: [
+            { user_id: '1246701575', action: 'dm', at: '2026-11-25T06:42:03Z', confirmed: false, motivo: null },
+            { user_id: '1246701575', action: 'ban', at: '2026-11-25T06:42:04Z', confirmed: false, motivo: null },
+            { user_id: '1246701575', action: 'cancelacion', at: '2026-11-30T00:02:57Z', confirmed: false, motivo: 'dueno: ignorar' },
+            { user_id: '1246701575', action: 'omitido', at: '2026-12-20T05:41:44Z', confirmed: false, motivo: 'anulacion_manual' },
+            { user_id: '721652387', action: 'dm', at: '2026-12-19T05:54:00Z', confirmed: false, motivo: null },
+            { user_id: '721652387', action: 'candidato', at: '2026-12-19T05:54:01Z', confirmed: false, motivo: 'sin_cara' },
+          ],
+        };
+      }
+      return {
+        rows: [
+          { user_id: '1246701575', verdict: 'sin_cara' },
+          { user_id: '721652387', verdict: 'sin_cara' },
+        ],
+      };
+    },
+  };
+  const d = await reunirInforme(db, 'professional', new Map(), new Set(['1246701575', '721652387']));
+  assert.deepEqual(d.moderacion?.candidatos, ['721652387'], 'el anulado (1246701575) no es candidato');
+  const texto = construirInforme(d);
+  assert.match(texto, /moderacion \(candidatos=1 avisados=1 expulsados=0\)/);
+  assert.match(texto, /candidatos \(1\):\n {2}- 721652387 — sin_cara — pendiente de confirmacion de Dani/);
+  assert.ok(!texto.slice(texto.indexOf('candidatos (1):')).includes('1246701575'), 'el anulado no sale en la seccion');
+});
+
 test('C3 (INFRA-1561): sin lista de participantes el apartado de moderacion se omite (no se inventa)', async () => {
   const db: EstadoDb = { query: async () => ({ rows: [] }) };
   const d = await reunirInforme(db, 'professional', new Map());

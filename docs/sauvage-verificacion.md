@@ -117,6 +117,10 @@ Con `on`, cada pasada, después del informe:
    VALUES ('<id>', 'cancelacion', 'dueno');
    ```
 
+   Quien tiene anulación manual tampoco cuenta como candidato en el informe
+   (INFRA-1777): aunque su último veredicto siga `sin_cara`, no sale en
+   `candidatos`, `avisados` ni `expulsados`.
+
 **Activación** (paso del operador, tras verificar la cadena dm→ban sobre un
 caso controlado): PR a `deploy/prod` que añade
 `k8s/overlays/prod/patch-sauvage-moderacion-on.yaml` (patrón

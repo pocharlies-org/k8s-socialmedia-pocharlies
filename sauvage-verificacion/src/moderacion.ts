@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { ConnectorClient, descargarFotos, listarParticipantes, type FetchFn } from './connector-client';
 import {
   accionesPorUsuario,
+  anulacionManual,
   estadoCandidato,
   guardarVeredicto,
   registrarAccion,
@@ -233,29 +234,7 @@ export async function ejecutarModeracion(
       }
       continue;
     }
-    const idxBan = ultimoIndice(acts, a => a.action === 'ban');
-    // Accion posterior al ultimo ban del bot (o sin ban previo).
-    const trasElBan = (p: (a: Accion) => boolean): boolean =>
-      ultimoIndice(
-        acts,
-        a => p(a) && (idxBan === -1 || Date.parse(a.at) >= Date.parse(acts[idxBan].at))
-      ) !== -1;
-    // Anulacion manual (C7), pegajosa: cancelacion registrada, un omitido por
-    // anulacion ya emitido (la pasada siguiente vuelve a omitir y NUNCA
-    // repite el ban), o el miembro esta otra vez dentro sin que el bot lo
-    // hubiera readmitido (el dueno lo desbaneo/readmitio a mano).
-    const reingresoDelBot = trasElBan(
-      a =>
-        a.action === 'unban' ||
-        a.action === 'add' ||
-        (a.action === 'confirmado' && a.confirmed)
-    );
-    const duenoReadmitio = idxBan !== -1 && !reingresoDelBot;
-    const anulacion =
-      trasElBan(a => a.action === 'cancelacion') ||
-      trasElBan(a => a.action === 'omitido' && a.motivo === 'anulacion_manual') ||
-      duenoReadmitio;
-    if (anulacion) {
+    if (anulacionManual(acts)) {
       console.log(`omitido ID=${userId} motivo=anulacion_manual`);
       await registrarAccion(db, { userId, action: 'omitido', motivo: 'anulacion_manual' });
       res.omitidos++;
