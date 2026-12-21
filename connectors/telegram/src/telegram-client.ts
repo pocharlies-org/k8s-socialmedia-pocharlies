@@ -98,6 +98,7 @@ export interface TelegramMessage {
     fileName?: string;
     mimeType?: string;
     size?: number;
+    durationSeconds?: number;
   }>;
   isForwarded: boolean;
   replyToMessageId?: string;
@@ -397,6 +398,7 @@ export class TelegramClientWrapper extends EventEmitter {
               type: 'voice',
               fileId: media.fileId,
               mimeType: media.mimeType || undefined,
+              durationSeconds: Number.isFinite(media.duration) ? Math.round(media.duration) : undefined,
             });
             break;
           case 'audio':
@@ -405,6 +407,7 @@ export class TelegramClientWrapper extends EventEmitter {
               type: 'audio',
               fileId: media.fileId,
               mimeType: media.mimeType || undefined,
+              durationSeconds: Number.isFinite(media.duration) ? Math.round(media.duration) : undefined,
             });
             break;
           case 'document':

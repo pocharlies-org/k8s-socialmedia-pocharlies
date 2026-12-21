@@ -93,6 +93,7 @@ export interface TelegramMessageReceivedEvent {
     fileName?: string;
     mimeType?: string;
     size?: number;
+    durationSeconds?: number;
   }>;
   isForwarded: boolean;
   replyToMessageId?: string;
