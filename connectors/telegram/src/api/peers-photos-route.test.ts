@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test, afterEach } from 'node:test';
-import { MtArgumentError } from '@mtcute/node';
+import { MtArgumentError, tl } from '@mtcute/node';
 import { connectorFixture, getFirmado, TEST_CONNECTOR_SECRET as SECRET } from '../test-harness';
 
 // GET /peers/:id/photos (INFRA-1655): el bot Sauvage audita TODAS las fotos
@@ -17,6 +17,9 @@ class FakeMtcute {
   // photo → bytes; una entrada ausente se descarga vacia (se descarta).
   bytes = new Map<unknown, Uint8Array>();
   failWith: Error | null = null;
+  // Avatar actual del peer (peers-photo.v1): `photo.big` si existe.
+  peerPhoto: unknown = null;
+  albumError: Error | null = null;
   // getDialogs() (la reconstruccion de la cache de DGX-2035) se sirve por aqui.
   dialogsCalled = 0;
 
@@ -31,11 +34,12 @@ class FakeMtcute {
   // getProfilePhotos no resuelve ids: el peer debe venir de getPeer (si no,
   // mtcute tira «not found in local cache» con usuarios no cacheados).
   async getPeer(peer: unknown): Promise<unknown> {
-    return { resolvedFrom: peer };
+    return { resolvedFrom: peer, photo: this.peerPhoto };
   }
 
   async getProfilePhotos(peer: unknown, params: Record<string, unknown>): Promise<unknown[]> {
     this.calls.push({ peer, params });
+    if (this.albumError) throw this.albumError;
     return this.photos;
   }
 
@@ -121,18 +125,66 @@ test('una foto que no se puede descargar (forma no soportada) se salta, no tumba
   assert.deepEqual(Buffer.from(photos[0].data, 'base64'), Buffer.from([9, 9]));
 });
 
-test('los avatares animados se saltan (no son un jpeg estatico para vision)', async () => {
+test('INFRA-1831: los avatares animados se descargan por su jpeg estatico (el mp4 no se pide)', async () => {
   const fake = new FakeMtcute();
   const animated = photo(1, { animated: true });
   const still = photo(2);
   fake.photos = [animated, still];
-  fake.bytes.set(still, new Uint8Array([7]));
+  fake.bytes.set(animated, new Uint8Array([7]));
+  fake.bytes.set(still, new Uint8Array([8]));
   const base = await serve(fake);
 
   const r = await get(base, `/api/v1/peers/${PEER}/photos?limit=2`);
   assert.equal(r.status, 200);
-  assert.equal((r.body.photos as unknown[]).length, 1, 'solo la foto estatica');
-  assert.equal(fake.downloads.length, 1, 'el avatar animado ni se descarga');
+  assert.equal((r.body.photos as unknown[]).length, 2, 'el avatar animado ya no se salta');
+  assert.equal(fake.downloads.length, 2);
+});
+
+test('INFRA-1831: album vacio → cae al avatar actual (lo que daba peers-photo.v1)', async () => {
+  const fake = new FakeMtcute();
+  const big = { big: true };
+  fake.photos = [];
+  fake.peerPhoto = { big };
+  fake.bytes.set(big, new Uint8Array([5, 5]));
+  const base = await serve(fake);
+
+  const r = await get(base, `/api/v1/peers/${PEER}/photos`);
+  assert.equal(r.status, 200);
+  const photos = r.body.photos as Array<{ data: string }>;
+  assert.equal(photos.length, 1);
+  assert.deepEqual(Buffer.from(photos[0].data, 'base64'), Buffer.from([5, 5]));
+});
+
+test('INFRA-1831: un album que mtcute no puede parsear cae al avatar actual', async () => {
+  const fake = new FakeMtcute();
+  const big = { big: true };
+  fake.albumError = new MtArgumentError('Photo does not have any sizes');
+  fake.peerPhoto = { big };
+  fake.bytes.set(big, new Uint8Array([6]));
+  const base = await serve(fake);
+
+  const r = await get(base, `/api/v1/peers/${PEER}/photos`);
+  assert.equal(r.status, 200);
+  assert.equal((r.body.photos as unknown[]).length, 1);
+});
+
+test('INFRA-1831: la privacidad de Telegram es 403, no 404', async () => {
+  const fake = new FakeMtcute();
+  fake.albumError = new tl.RpcError(403, 'USER_PRIVACY_RESTRICTED');
+  const base = await serve(fake);
+
+  const r = await get(base, `/api/v1/peers/${PEER}/photos`);
+  assert.equal(r.status, 403);
+  assert.match(String(r.body.error), /privacy/i);
+});
+
+test('INFRA-1831: sin album y sin avatar sigue siendo 404', async () => {
+  const fake = new FakeMtcute();
+  fake.photos = [];
+  const base = await serve(fake);
+
+  const r = await get(base, `/api/v1/peers/${PEER}/photos`);
+  assert.equal(r.status, 404);
 });
 
 // DGX-2035: tras un reinicio del conector la caché de peers esta vacia y Telegram

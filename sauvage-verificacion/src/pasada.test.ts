@@ -138,3 +138,27 @@ test('INFRA-1777: el bot @sauvageadminbot (8425738595) no se audita (ni fotos ni
   assert.ok(!llamadas.some(u => u.includes('8425738595')), 'ni se piden sus fotos');
   assert.ok(!db.queries.some(q => q.params.includes('8425738595')), 'ni se guarda veredicto');
 });
+
+test('INFRA-1831: un 403 por privacidad no cuenta como «sin fotos visibles» (no_auditar, no dudoso)', async () => {
+  const db = dbFalsa();
+  const fetchImpl = async (url: string) => {
+    if (url.includes('/photos')) return { status: 403, text: async () => '{"error":"Photos not visible (privacy)"}' };
+    if (url.includes('/participants')) {
+      return {
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            participants: [{ id: '1055788859', firstName: 'Cb', lastName: null, username: 'cb2018', isBot: false }],
+            total: 1,
+          }),
+      };
+    }
+    return { status: 404, text: async () => '{}' };
+  };
+  const res = await ejecutarPasada(configBase(), db, fetchImpl as never);
+  assert.equal(res.auditados, 0);
+  assert.equal(res.noAuditados, 1);
+  const fila = db.queries.find(q => q.sql.includes('INSERT INTO savage_verdicts'));
+  assert.equal(fila?.params[2], 'no_auditar');
+  assert.match(String(fila?.params[3]), /privacidad \(403\)/);
+});

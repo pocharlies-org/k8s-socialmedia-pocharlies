@@ -47,8 +47,11 @@ ningún miembro ni expulsa a nadie; solo informa.
 - Veredictos: `cara | sin_cara | dudoso | no_auditar`. El miembro cumple si
   CUALQUIER foto visible muestra la cara (INFRA-1655); si ninguna la da vale el
   veredicto de la principal. Sin ninguna foto visible para la cuenta (404) =
-  `dudoso`; un 504 de la descarga (corte del plazo del conector), un error del
-  modelo o una salida no parseable = `no_auditar`, **nunca** `sin_cara`. Un 429
+  `dudoso`; un 403 de privacidad (Telegram no da las fotos, INFRA-1831), un 504
+  de la descarga (corte del plazo del conector), un error del modelo o una
+  salida no parseable = `no_auditar`, **nunca** `sin_cara`. La ruta incluye los
+  avatares animados por su jpeg estático y, si el álbum no da foto descargable,
+  cae al avatar actual (lo que daba `peers-photo.v1`). Un 429
   (FLOOD_WAIT de Telegram) se espera lo que dice su `retryAfter` y se repite la
   descarga (SKIRM-890), con 15 min de espera en total por ejecución; el que no
   cabe queda `no_auditar` (`descarga de fallo (status=429)`). El

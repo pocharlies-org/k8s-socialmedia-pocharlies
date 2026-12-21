@@ -410,6 +410,7 @@ export function crearApiModeracion(
       const fotos = await descargarFotos(pro, userId, { espera });
       if (!fotos.ok) {
         if (fotos.clase === 'sin_foto') return { verdict: 'dudoso', rawText: 'sin fotos visibles para la cuenta (404)' };
+        if (fotos.clase === 'privacidad') return { verdict: 'no_auditar', rawText: 'fotos de perfil no visibles por privacidad (403)' };
         if (fotos.clase === 'timeout') return { verdict: 'no_auditar', rawText: 'descarga de fotos cortada por el plazo del conector (504)' };
         return { verdict: 'no_auditar', rawText: `descarga de fallo (status=${fotos.status})` };
       }

@@ -86,6 +86,23 @@ export function isTelegramDownloadTimeout(error: unknown): boolean {
   return error instanceof Error && error.name === 'TelegramDownloadTimeoutError';
 }
 
+/** Telegram refused a user's profile photos by privacy (403 USER_PRIVACY_RESTRICTED). */
+export class TelegramPhotoPrivacyError extends Error {
+  constructor(cause: unknown) {
+    super(`Profile photos not visible (privacy): ${String(cause)}`);
+    this.name = 'TelegramPhotoPrivacyError';
+  }
+}
+
+export function isTelegramPhotoPrivacyError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'TelegramPhotoPrivacyError';
+}
+
+function isPhotoPrivacyError(error: unknown): boolean {
+  if (tl.RpcError.is(error)) return /PRIVACY|FORBIDDEN/i.test(String((error as { text?: unknown }).text ?? ''));
+  return false;
+}
+
 async function withDownloadDeadline<T>(
   operation: (signal: AbortSignal) => Promise<T>,
   deadlineMs = AVATAR_DEADLINE_MS
@@ -2360,6 +2377,37 @@ export class TelegramClientWrapper extends EventEmitter {
   }
 
   /**
+   * Current avatar of a resolved peer (the same candidates peers-photo.v1
+   * has always tried). All shapes share the operation's deadline.
+   */
+  private async downloadPeerAvatar(
+    client: any,
+    peer: any,
+    signal: AbortSignal
+  ): Promise<Buffer | null> {
+    const photo: any = peer.photo;
+    if (!photo) return null;
+    const candidates: any[] = [photo.big, photo.small, photo, photo.fileId];
+    let shapeError: unknown;
+    for (const c of candidates) {
+      if (!c) continue;
+      signal.throwIfAborted();
+      try {
+        const u8 = await client.downloadAsBuffer(c, { abortSignal: signal });
+        if (u8 && u8.length > 0) return Buffer.from(u8);
+      } catch (e) {
+        signal.throwIfAborted();
+        if (isPhotoPrivacyError(e)) throw new TelegramPhotoPrivacyError(e);
+        // Unsupported shapes can still fall back to the next candidate.
+        if (!(e instanceof MtArgumentError) && !(e instanceof MtUnsupportedError)) throw e;
+        shapeError = e;
+      }
+    }
+    if (shapeError) throw shapeError;
+    return null;
+  }
+
+  /**
    * Download the profile photo (big size) of a peer (user OR chat).
    * Returns null if the peer has no photo or it's not accessible (privacy).
    */
@@ -2369,36 +2417,22 @@ export class TelegramClientWrapper extends EventEmitter {
       const client = telegramReadClient(this.client.withParams({ abortSignal: signal }), signal);
       const peer: any = await this.peerForPhotos(client, peerId);
       signal.throwIfAborted();
-      const photo: any = peer.photo;
-      if (!photo) return null;
-      // All candidate shapes share the operation's deadline.
-      const candidates: any[] = [photo.big, photo.small, photo, photo.fileId];
-      let shapeError: unknown;
-      for (const c of candidates) {
-        if (!c) continue;
-        signal.throwIfAborted();
-        try {
-          const u8 = await client.downloadAsBuffer(c, { abortSignal: signal });
-          if (u8 && u8.length > 0) return Buffer.from(u8);
-        } catch (e) {
-          signal.throwIfAborted();
-          // Unsupported shapes can still fall back to the next candidate.
-          if (!(e instanceof MtArgumentError) && !(e instanceof MtUnsupportedError)) throw e;
-          shapeError = e;
-        }
-      }
-      if (shapeError) throw shapeError;
-      return null;
+      return this.downloadPeerAvatar(client, peer, signal);
     });
   }
 
   /**
    * Download up to `limit` profile photos of a USER (mtcute
    * `getProfilePhotos`), most recent first: `out[0]` is the current profile
-   * photo. Empty array when the user has no accessible photo (privacy).
-   * Animated avatars are skipped: they are not a still jpeg. Chats throw
-   * (getProfilePhotos is user-only). Shares the operation's deadline with all
-   * downloads, like downloadPeerPhoto.
+   * photo. Animated avatars are downloaded through their static JPEG size
+   * (the Photo location mtcute builds from `sizes`; the MP4 in `videoSizes`
+   * is never requested), so they are audited like any other photo.
+   * INFRA-1831: when the album gives no downloadable photo (empty album or a
+   * photo shape mtcute rejects), fall back to the current avatar exactly as
+   * peers-photo.v1 did — the old route served those members. Chats throw
+   * (getProfilePhotos is user-only). Privacy refusals surface as
+   * TelegramPhotoPrivacyError so the route can answer 403 instead of 404.
+   * Shares the operation's deadline with all downloads, like downloadPeerPhoto.
    */
   async downloadPeerPhotos(peerId: string, limit: number): Promise<Buffer[]> {
     if (!this.connected) throw new Error('Not connected');
@@ -2408,19 +2442,31 @@ export class TelegramClientWrapper extends EventEmitter {
       // peerForPhotos resolves it (rebuilding the cache on a miss), like downloadPeerPhoto.
       const peer: any = await this.peerForPhotos(client, peerId);
       signal.throwIfAborted();
-      const photos: readonly any[] = await client.getProfilePhotos(peer, { limit });
+      let photos: readonly any[] = [];
+      try {
+        photos = await client.getProfilePhotos(peer, { limit });
+      } catch (e) {
+        signal.throwIfAborted();
+        if (isPhotoPrivacyError(e)) throw new TelegramPhotoPrivacyError(e);
+        // An album mtcute cannot even parse still has the current avatar below.
+        if (!(e instanceof MtArgumentError) && !(e instanceof MtUnsupportedError)) throw e;
+      }
       const out: Buffer[] = [];
       for (const photo of photos) {
         signal.throwIfAborted();
-        if (photo?.isAnimatedAvatar) continue;
         try {
           const u8 = await client.downloadAsBuffer(photo, { abortSignal: signal });
           if (u8 && u8.length > 0) out.push(Buffer.from(u8));
         } catch (e) {
           signal.throwIfAborted();
+          if (isPhotoPrivacyError(e)) throw new TelegramPhotoPrivacyError(e);
           // An unsupported photo shape skips this photo, not the whole list.
           if (!(e instanceof MtArgumentError) && !(e instanceof MtUnsupportedError)) throw e;
         }
+      }
+      if (out.length === 0) {
+        const avatar = await this.downloadPeerAvatar(client, peer, signal);
+        if (avatar) out.push(avatar);
       }
       return out;
     });

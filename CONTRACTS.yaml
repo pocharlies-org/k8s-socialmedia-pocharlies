@@ -1410,10 +1410,13 @@ contracts:
       the member complies if ANY visible profile photo shows a face, not just the main one. Download up
       to `?limit=N` profile photos of a USER (mtcute getProfilePhotos; default 5, clamped 1..10), most
       recent first — photos[0] is the current profile photo. 200 {photos: [{data: base64, size}],
-      contentType: image/jpeg}; 404 no accessible photo (privacy); 429 Telegram FLOOD_WAIT {error,
+      contentType: image/jpeg}; 404 no accessible photo; 403 Telegram refused the photos by privacy
+      (INFRA-1831: USER_PRIVACY_RESTRICTED is not «no photo»); 429 Telegram FLOOD_WAIT {error,
       retryAfter: seconds} + Retry-After (Sauvage waits it and retries, SKIRM-890); 503 not connected or
-      transient upstream failure (Retry-After); the shared 20 s deadline returns 504. Animated avatars are
-      skipped; chats throw (getProfilePhotos is user-only). peers-photo.v1 is untouched.'
+      transient upstream failure (Retry-After); the shared 20 s deadline returns 504. Animated avatars
+      are downloaded through their static JPEG size (INFRA-1831; the MP4 is never requested); when the
+      album gives no downloadable photo the current avatar is returned as peers-photo.v1 did; chats
+      throw (getProfilePhotos is user-only). peers-photo.v1 is untouched.'
   - id: http.instagram-connector.webhook.v1
     kind: http-route
     value: /webhook

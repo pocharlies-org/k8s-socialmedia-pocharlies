@@ -111,9 +111,13 @@ export async function ejecutarPasada(
     const fotos = await descargarFotos(pro, p.id, { espera });
     if (!fotos.ok) {
       if (fotos.clase === 'sin_foto') {
-        // Sin ninguna foto visible para la cuenta (o privacidad) = dudoso (spec).
+        // Sin ninguna foto visible para la cuenta = dudoso (spec).
         verdict = 'dudoso';
         rawText = 'sin fotos visibles para la cuenta (404)';
+      } else if (fotos.clase === 'privacidad') {
+        // INFRA-1831: Telegram no las da por privacidad; no es «sin fotos visibles».
+        verdict = 'no_auditar';
+        rawText = 'fotos de perfil no visibles por privacidad (403)';
       } else if (fotos.clase === 'timeout') {
         // Corte del plazo del conector (SKIRM-101): no auditar hoy, nunca incumplimiento.
         verdict = 'no_auditar';

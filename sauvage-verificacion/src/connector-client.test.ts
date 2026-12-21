@@ -114,6 +114,7 @@ test('fotos (INFRA-1655): 200 con fotos = lista en orden; 404 = sin_foto (dudoso
   assert.deepEqual(await fotos(200, '{"photos":[],"contentType":"image/jpeg"}'), { ok: false, clase: 'sin_foto' }, '200 sin fotos = sin foto visible');
   assert.deepEqual(await fotos(200, '{"photos":[{"data":""}]}'), { ok: false, clase: 'sin_foto' }, 'una foto vacia no es foto');
   assert.deepEqual(await fotos(404, '{"error":"No photos"}'), { ok: false, clase: 'sin_foto' });
+  assert.deepEqual(await fotos(403, '{"error":"Photos not visible (privacy)"}'), { ok: false, clase: 'privacidad' });
   assert.deepEqual(await fotos(504, '{"error":"timeout"}'), { ok: false, clase: 'timeout' });
   assert.deepEqual(await fotos(503, '{"error":"Not connected"}'), { ok: false, clase: 'error', status: 503 });
   await fotos(200, '{"photos":[{"data":"QUJD"}]}', 2);
