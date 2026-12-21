@@ -247,6 +247,7 @@ export class NotificationDispatcher {
     });
   }
 
+  // shortcut: la cola vive en memoria del proceso y NATS core es at-most-once; un reinicio pierde lo pendiente, si molesta persistir en Postgres.
   private async bombear(): Promise<void> {
     if (this.bombeando || this.parado) return;
     this.bombeando = true;
