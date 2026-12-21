@@ -1645,9 +1645,9 @@ export class StatusSendUncertainError extends Error {
  *
  * When a Baileys socket drops, WhatsApp keeps the messages that arrived while
  * offline only in the phone; the reconnect itself replays nothing. So on every
- * `connection.update: open` we walk each chat FORWARD from its newest known
- * message until a batch brings nothing newer — no fixed lookback window, so a
- * cut longer than any hour cap still closes. Pure function of env so the
+ * `connection.update: open` we anchor each chat at the right edge of the dropped
+ * window and page backwards to its mark — no fixed lookback window, so a cut
+ * longer than any hour cap still closes. Pure function of env so the
  * constructor and the tests share one reading of the flags:
  *
  * - WA_RECONNECT_BACKFILL_MAX_MESSAGES (default 2000): total messages asked for
@@ -1706,8 +1706,6 @@ export interface BaileysClientOptions {
 
 /** One answered `fetchMessageHistory` burst, per conversation. */
 interface HistoryBatchAnswer {
-  /** conversationId → newest message timestamp (ms) in the batch. */
-  newestMsByChat: Map<string, number>;
   /** conversationId → oldest message key + timestamp (ms): the next anchor when paging backwards. */
   oldestByChat: Map<string, { key: WAMessageKey; timestampMs: number }>;
 }
@@ -2313,10 +2311,8 @@ export class BaileysClient extends EventEmitter {
           this.logger.warn(`history ingest failed for ${m.key?.id}: ${e?.message || e}`);
         }
       }
-      const newestMsByChat = new Map<string, number>();
       const oldestByChat = new Map<string, { key: WAMessageKey; timestampMs: number }>();
       for (const [conversationId, state] of Array.from(byChat.entries())) {
-        if (state.newest) newestMsByChat.set(conversationId, state.newest.waTimestamp.getTime());
         if (state.oldestKey && state.oldestMs !== undefined)
           oldestByChat.set(conversationId, { key: state.oldestKey, timestampMs: state.oldestMs });
         await recordHistorySyncProgress({
@@ -2332,7 +2328,7 @@ export class BaileysClient extends EventEmitter {
       }
       // DGX-2268: the answer the reconnect catch-up waits on; its oldest
       // message per chat is the next anchor when paging backwards to the window mark.
-      if (this.pendingHistoryBatch) this.settleHistoryBatch({ newestMsByChat, oldestByChat });
+      if (this.pendingHistoryBatch) this.settleHistoryBatch({ oldestByChat });
     });
 
     sock.ev.on('chats.update', updates => {
@@ -9396,7 +9392,7 @@ export class BaileysClient extends EventEmitter {
   }
 
   /** The wire key for a `whatsapp_message_keys` row (bare ids on the wire). */
-  private historyAnchorKey(row: any, requestJid: string = row.remote_jid): WAMessageKey {
+  private historyAnchorKey(row: any, requestJid: string): WAMessageKey {
     return {
       remoteJid: requestJid,
       id: stripAccountKey(row.wa_message_id),
@@ -9429,10 +9425,9 @@ export class BaileysClient extends EventEmitter {
   private async requestPhoneHistory(
     count: number,
     key: WAMessageKey,
-    anchorMs: number,
-    waChatId?: unknown
+    anchorMs: number
   ): Promise<string> {
-    const requestJid = await this.historyRequestJid(key.remoteJid || '', waChatId);
+    const requestJid = await this.historyRequestJid(key.remoteJid || '');
     return (this.sock as any).fetchMessageHistory(
       count,
       { ...key, remoteJid: requestJid },
@@ -9456,7 +9451,6 @@ export class BaileysClient extends EventEmitter {
     count: number
   ): Promise<HistoryBatchAnswer> {
     const empty = (): HistoryBatchAnswer => ({
-      newestMsByChat: new Map(),
       oldestByChat: new Map(),
     });
     const answer = new Promise<HistoryBatchAnswer>(resolve => {

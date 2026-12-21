@@ -132,7 +132,7 @@ test('reconnect backfill caps total volume at MAX_MESSAGES in batches of <=50, f
 });
 
 // ---------------------------------------------------------------------------
-// D. A cut longer than the old 6h window pages forward until "now"
+// D. A cut longer than the old 6h window pages backwards to the outage start
 // ---------------------------------------------------------------------------
 
 test('a cut longer than the old 6h window closes: pages backwards from the right edge until the outage start', async () => {
@@ -223,7 +223,6 @@ function silentClient(fetchCalls: FetchCall[], phoneAnswers: boolean) {
       fetchCalls.push({ count, key, oldestTimestamp: ts });
       setImmediate(() =>
         priv(client).settleHistoryBatch({
-          newestMsByChat: new Map([['chat', 1]]),
           oldestByChat: new Map([
             ['chat', { key: { remoteJid: 'chat', id: 'M' } as any, timestampMs: 1 }],
           ]),
