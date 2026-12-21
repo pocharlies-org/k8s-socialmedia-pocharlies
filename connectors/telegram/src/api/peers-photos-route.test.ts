@@ -77,14 +77,6 @@ test('fotos en el orden de Telegram (la actual primero), base64 y size, y limit 
   assert.ok((fake.calls[0].peer as { resolvedFrom?: unknown }).resolvedFrom, 'el peer llega resuelto por getPeer (sin caché local no hay 502)');
 });
 
-test('sin fotos accesibles (privacidad) = 404', async () => {
-  const fake = new FakeMtcute();
-  fake.photos = [];
-  const base = await serve(fake);
-  const r = await get(base, `/api/v1/peers/${PEER}/photos`);
-  assert.equal(r.status, 404);
-});
-
 test('limit por defecto 5 y topado a 1..10 (los 429 ya se ven en la descarga)', async () => {
   const fake = new FakeMtcute();
   fake.photos = [];

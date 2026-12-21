@@ -2409,7 +2409,8 @@ export class TelegramClientWrapper extends EventEmitter {
 
   /**
    * Download the profile photo (big size) of a peer (user OR chat).
-   * Returns null if the peer has no photo or it's not accessible (privacy).
+   * Returns null if the peer has no photo. Throws TelegramPhotoPrivacyError
+   * when Telegram refuses it by privacy.
    */
   async downloadPeerPhoto(peerId: string): Promise<Buffer | null> {
     if (!this.connected) throw new Error('Not connected');
