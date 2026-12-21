@@ -149,15 +149,18 @@ test('E2E: socket drops, a message arrives during the outage, the reconnect back
     assert.equal(fetchCalls.length, 0, 'sock A never asked for history');
     assert.equal(priv(client).sock, sockB.sock, 'reconnectNow replaced the socket');
 
-    // Phase 7: sock B opens → the catch-up asks from the chat's own newest
-    // known message (there is no `now - window` start any more).
+    // Phase 7: sock B opens → the catch-up anchors on the RIGHT edge of the
+    // dropped window (DGX-2268: fetchMessageHistory pages backwards).
     await fireOpenAwaitBackfill(client, sockB.handlers);
     assert.equal(fetchCalls.length, 1, 'exactly one fetchMessageHistory burst per reconnect');
     const fetch = fetchCalls[0];
     assert.ok(fetch.count <= 50, `batch stays <= 50 (got ${fetch.count})`);
-    assert.equal(fetch.key.id, 'MSG-OLD', 'wire key is bare, no account prefix');
+    assert.equal(fetch.key.id, '', 'right-edge anchor carries no message key');
     assert.equal(fetch.key.remoteJid, '34600@s.whatsapp.net');
-    assert.equal(fetch.oldestTimestamp, anchorTsMs);
+    assert.ok(
+      Math.abs(fetch.oldestTimestamp - Math.floor(Date.now() / 1000)) <= 5,
+      `right-edge anchor timestamp in seconds (got ${fetch.oldestTimestamp})`
+    );
     const anchorQuery = calls.find(c => isAnchorSelect(c.sql))!;
     assert.equal(anchorQuery.params[0], 'professional', 'anchors scoped to this account');
 

@@ -86,7 +86,7 @@ test('empty chat without a real provider key reports no_anchor and makes no requ
   }
 });
 
-test('empty chat recovers a real message carried in a chat snapshot and requests older history in milliseconds', async () => {
+test('empty chat recovers a real message carried in a chat snapshot and requests older history in seconds', async () => {
   const db = stubPool();
   try {
     const { client, internals, history } = harness();
@@ -103,7 +103,7 @@ test('empty chat recovers a real message carried in a chat snapshot and requests
     assert.equal(result.status, 'requested');
     assert.equal(ingested[0].message?.conversation, 'captured');
     assert.deepEqual(history, [
-      [50, { id: 'REAL', remoteJid: '123@lid', fromMe: false }, timestamp],
+      [50, { id: 'REAL', remoteJid: '123@lid', fromMe: false }, Math.floor(timestamp / 1000)],
     ]);
   } finally {
     db.restore();
@@ -133,7 +133,7 @@ test('persisted placeholders request the exact provider key and scope history to
     assert.deepEqual(resends, [
       { id: 'MISSING', remoteJid: '123@lid', fromMe: false, participant: undefined },
     ]);
-    assert.equal(history[0][2], timestamp);
+    assert.equal(history[0][2], Math.floor(timestamp / 1000));
   } finally {
     db.restore();
   }

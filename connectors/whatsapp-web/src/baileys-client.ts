@@ -1645,9 +1645,9 @@ export class StatusSendUncertainError extends Error {
  *
  * When a Baileys socket drops, WhatsApp keeps the messages that arrived while
  * offline only in the phone; the reconnect itself replays nothing. So on every
- * `connection.update: open` we walk each chat FORWARD from its newest known
- * message until a batch brings nothing newer — no fixed lookback window, so a
- * cut longer than any hour cap still closes. Pure function of env so the
+ * `connection.update: open` we anchor each chat at the right edge of the dropped
+ * window and page backwards to its mark — no fixed lookback window, so a cut
+ * longer than any hour cap still closes. Pure function of env so the
  * constructor and the tests share one reading of the flags:
  *
  * - WA_RECONNECT_BACKFILL_MAX_MESSAGES (default 2000): total messages asked for
@@ -1702,6 +1702,12 @@ export interface BaileysClientOptions {
    * table checks. v1 of the pairing pool does not ingest (SC-1197 D1).
    */
   ingest?: boolean;
+}
+
+/** One answered `fetchMessageHistory` burst, per conversation. */
+interface HistoryBatchAnswer {
+  /** conversationId → oldest message key + timestamp (ms): the next anchor when paging backwards. */
+  oldestByChat: Map<string, { key: WAMessageKey; timestampMs: number }>;
 }
 
 export class BaileysClient extends EventEmitter {
@@ -1773,7 +1779,7 @@ export class BaileysClient extends EventEmitter {
   private forceBackfillOnNextOpen = false;
   // The phone answers an on-demand history request with `messaging-history.set`;
   // this holds the loop's waiter so batch N+1 only goes out after batch N landed.
-  private pendingHistoryBatch: ((batch: Map<string, number>) => void) | null = null;
+  private pendingHistoryBatch: ((batch: HistoryBatchAnswer) => void) | null = null;
   private readonly historyBatchTimeoutMs = parseInt(
     process.env.WA_RECONNECT_BACKFILL_BATCH_TIMEOUT_MS || '20000',
     10
@@ -1870,7 +1876,7 @@ export class BaileysClient extends EventEmitter {
     fetch: (count, key, timestampMs) => {
       if (!this.sock || !this.isConnected())
         return Promise.reject(new Error('WhatsApp disconnected'));
-      return this.sock.fetchMessageHistory(count, key, timestampMs);
+      return this.requestPhoneHistory(count, key, timestampMs);
     },
     persist: async (target, message) => {
       if (!this.ingest || target.account !== connectorAccount())
@@ -2275,7 +2281,13 @@ export class BaileysClient extends EventEmitter {
       );
       const byChat = new Map<
         string,
-        { inserted: number; oldest?: WhatsAppMessage; newest?: WhatsAppMessage }
+        {
+          inserted: number;
+          oldest?: WhatsAppMessage;
+          newest?: WhatsAppMessage;
+          oldestKey?: WAMessageKey;
+          oldestMs?: number;
+        }
       >();
       for (const m of responsesLast(messages)) {
         try {
@@ -2287,8 +2299,11 @@ export class BaileysClient extends EventEmitter {
           if (!result.waMessage) continue;
           const entry = byChat.get(result.waMessage.conversationId) || { inserted: 0 };
           if (result.inserted) entry.inserted += 1;
-          if (!entry.oldest || result.waMessage.waTimestamp < entry.oldest.waTimestamp)
+          if (!entry.oldest || result.waMessage.waTimestamp < entry.oldest.waTimestamp) {
             entry.oldest = result.waMessage;
+            entry.oldestKey = m.key;
+            entry.oldestMs = result.waMessage.waTimestamp.getTime();
+          }
           if (!entry.newest || result.waMessage.waTimestamp > entry.newest.waTimestamp)
             entry.newest = result.waMessage;
           byChat.set(result.waMessage.conversationId, entry);
@@ -2296,9 +2311,10 @@ export class BaileysClient extends EventEmitter {
           this.logger.warn(`history ingest failed for ${m.key?.id}: ${e?.message || e}`);
         }
       }
-      const newestByChat = new Map<string, number>();
+      const oldestByChat = new Map<string, { key: WAMessageKey; timestampMs: number }>();
       for (const [conversationId, state] of Array.from(byChat.entries())) {
-        if (state.newest) newestByChat.set(conversationId, state.newest.waTimestamp.getTime());
+        if (state.oldestKey && state.oldestMs !== undefined)
+          oldestByChat.set(conversationId, { key: state.oldestKey, timestampMs: state.oldestMs });
         await recordHistorySyncProgress({
           conversationId,
           oldestMessageId: state.oldest?.waMessageId,
@@ -2310,9 +2326,9 @@ export class BaileysClient extends EventEmitter {
           this.logger.warn(`history state update failed for ${conversationId}: ${e?.message || e}`)
         );
       }
-      // INFRA-1665: this batch is the answer the reconnect catch-up is waiting
-      // on; its newest timestamp per chat tells the loop where to page next.
-      if (this.pendingHistoryBatch) this.settleHistoryBatch(newestByChat);
+      // DGX-2268: the answer the reconnect catch-up waits on; its oldest
+      // message per chat is the next anchor when paging backwards to the window mark.
+      if (this.pendingHistoryBatch) this.settleHistoryBatch({ oldestByChat });
     });
 
     sock.ev.on('chats.update', updates => {
@@ -9215,7 +9231,7 @@ export class BaileysClient extends EventEmitter {
       : Number(cached?.messageTimestamp) * 1000;
     if (key?.id && key.remoteJid && Number.isFinite(timestampMs) && timestampMs > 0) {
       this.historyBackfillRequestedUntil = Date.now() + 5 * 60 * 1000;
-      await this.sock!.fetchMessageHistory(50, key, timestampMs);
+      await this.requestPhoneHistory(50, key, timestampMs);
       result.requested = 1;
     }
     if (result.requested || result.placeholderRequests) result.status = 'requested';
@@ -9357,11 +9373,7 @@ export class BaileysClient extends EventEmitter {
           participant: row.participant_jid || undefined,
         };
         this.historyBackfillRequestedUntil = Date.now() + 5 * 60 * 1000;
-        await (this.sock as any).fetchMessageHistory(
-          batchSize,
-          key,
-          Number(row.message_timestamp_ms)
-        );
+        await this.requestPhoneHistory(batchSize, key, Number(row.message_timestamp_ms));
         requested += 1;
         requestedCursors.add(cursorKey(row));
         await recordHistorySyncProgress({
@@ -9380,51 +9392,72 @@ export class BaileysClient extends EventEmitter {
   }
 
   /** The wire key for a `whatsapp_message_keys` row (bare ids on the wire). */
-  private historyAnchorKey(row: any): WAMessageKey {
+  private historyAnchorKey(row: any, requestJid: string): WAMessageKey {
     return {
-      remoteJid: row.remote_jid,
+      remoteJid: requestJid,
       id: stripAccountKey(row.wa_message_id),
       fromMe: row.from_me,
       participant: row.participant_jid || undefined,
     };
   }
 
-  /** Newest known message of one chat — the point the catch-up pages forward from. */
-  private async loadNewestChatAnchor(chatId: string): Promise<any> {
-    const rows = (
-      await getPool().query(
-        `SELECT DISTINCT ON (k.conversation_id)
-            k.conversation_id, k.wa_message_id, k.remote_jid, k.from_me,
-            k.participant_jid, k.message_timestamp_ms
-         FROM whatsapp_message_keys k
-         WHERE k.conversation_id = $1
-         ORDER BY k.conversation_id, k.message_timestamp_ms DESC
-         LIMIT 1`,
-        [accountKey(chatId)]
-      )
-    ).rows;
-    return rows[0] ?? null;
+  /**
+   * DGX-2268: chat JID the phone answers on-demand history on. For a DM the
+   * phone only answers on the phone-number JID; a `@lid` request is silently
+   * ignored (mautrix/whatsapp#969). Groups keep `@g.us`; a LID chat uses the PN
+   * alias stored on its conversation, else Baileys' LID→PN mapping.
+   */
+  private async historyRequestJid(jid: string, waChatId?: unknown): Promise<string> {
+    const bare = stripAccountKey(jid || '');
+    if (!bare.endsWith('@lid')) return bare;
+    if (typeof waChatId === 'string' && waChatId) {
+      const pn = stripAccountKey(waChatId);
+      if (pn.endsWith('@s.whatsapp.net') || pn.endsWith('@c.us')) return pn;
+    }
+    const aliases = await this.jidAliases(bare);
+    return aliases.find(id => id.endsWith('@s.whatsapp.net') || id.endsWith('@c.us')) || bare;
   }
 
   /**
-   * Ask the phone for history from `oldestTsMs` on and wait for the
-   * `messaging-history.set` answer (INFRA-1665). Waiting on the event is what
-   * lets the loop chain batch after batch; a silent phone resolves an empty
-   * batch on timeout instead of hanging the handler.
+   * One on-demand history request the way the phone expects it: PN chat JID
+   * and timestamp in SECONDS (see historyRequestJid / requestHistoryBatch).
+   */
+  private async requestPhoneHistory(
+    count: number,
+    key: WAMessageKey,
+    anchorMs: number
+  ): Promise<string> {
+    const requestJid = await this.historyRequestJid(key.remoteJid || '');
+    return (this.sock as any).fetchMessageHistory(
+      count,
+      { ...key, remoteJid: requestJid },
+      Math.floor(anchorMs / 1000)
+    );
+  }
+
+  /**
+   * Ask the phone for history BEFORE the anchor and wait for the
+   * `messaging-history.set` answer (INFRA-1665, DGX-2268). Waiting on the event
+   * is what lets the loop chain batch after batch; a silent phone resolves an
+   * empty batch on timeout instead of hanging the handler.
+   *
+   * Baileys forwards `oldestMsgTimestampMs` verbatim; the wire value is in
+   * SECONDS (whatsmeow BuildHistorySyncRequest: "Despite the field name saying
+   * MS, this is actually supposed to contain seconds").
    */
   private async requestHistoryBatch(
     key: WAMessageKey,
-    oldestTsMs: number,
+    anchorTsSeconds: number,
     count: number
-  ): Promise<Map<string, number>> {
-    const answer = new Promise<Map<string, number>>(resolve => {
+  ): Promise<HistoryBatchAnswer> {
+    const empty = (): HistoryBatchAnswer => ({
+      oldestByChat: new Map(),
+    });
+    const answer = new Promise<HistoryBatchAnswer>(resolve => {
       // Ref'd on purpose: an in-flight request is real work, and an unref'd
       // timer let node empty the loop and cancel the awaiting test (CI
       // 02-12, e2e-disconnect cancelledByParent) before the batch settled.
-      const timer = setTimeout(
-        () => this.settleHistoryBatch(new Map()),
-        this.historyBatchTimeoutMs
-      );
+      const timer = setTimeout(() => this.settleHistoryBatch(empty()), this.historyBatchTimeoutMs);
       this.pendingHistoryBatch = batch => {
         clearTimeout(timer);
         resolve(batch);
@@ -9435,10 +9468,9 @@ export class BaileysClient extends EventEmitter {
     // covered, not only the first chat.
     this.historyBackfillRequestedUntil = Date.now() + 5 * 60 * 1000;
     try {
-      // rc13 serializes this value as oldestMsgTimestampMs, not seconds.
-      await (this.sock as any).fetchMessageHistory(count, key, oldestTsMs);
+      await (this.sock as any).fetchMessageHistory(count, key, Math.floor(anchorTsSeconds));
     } catch (e) {
-      this.settleHistoryBatch(new Map());
+      this.settleHistoryBatch(empty());
       throw e;
     }
     return answer;
@@ -9456,12 +9488,13 @@ export class BaileysClient extends EventEmitter {
     try {
       const [anchor] = await this.loadRecentChatAnchors(1);
       if (!anchor) return false;
+      const requestJid = await this.historyRequestJid(anchor.remote_jid, anchor.wa_chat_id);
       const batch = await this.requestHistoryBatch(
-        this.historyAnchorKey(anchor),
-        Number(anchor.message_timestamp_ms),
+        this.historyAnchorKey(anchor, requestJid),
+        Math.floor(Number(anchor.message_timestamp_ms) / 1000),
         1
       );
-      return batch.size > 0;
+      return batch.oldestByChat.size > 0;
     } catch (e: any) {
       this.logger.warn(`stream probe failed: ${e?.message || e}`);
       return false;
@@ -9469,12 +9502,13 @@ export class BaileysClient extends EventEmitter {
   }
 
   /**
-   * One anchor per chat: its NEWEST known message, chats ordered by that
-   * message so the freshest holes are closed first (a plain
-   * DISTINCT ON (conversation_id) returns chats alphabetically, which spent
-   * the whole budget on the first ten). whatsapp_message_keys has no account
-   * column and the DB is shared, so anchors are scoped through messages
-   * (m.account) — same pattern as the unread keys query in db-writer;
+   * One row per chat: its NEWEST known message (the left mark of the dropped
+   * window), chats ordered by that message so the freshest holes are closed
+   * first (a plain DISTINCT ON (conversation_id) returns chats alphabetically,
+   * which spent the whole budget on the first ten). `wa_chat_id` carries the
+   * conversation's phone-number JID for a LID chat. whatsapp_message_keys has
+   * no account column and the DB is shared, so anchors are scoped through
+   * messages (m.account) — same pattern as the unread keys query in db-writer;
    * unscoped, the budget would be spent on other accounts.
    */
   private async loadRecentChatAnchors(limit: number): Promise<any[]> {
@@ -9484,9 +9518,10 @@ export class BaileysClient extends EventEmitter {
         `SELECT * FROM (
            SELECT DISTINCT ON (k.conversation_id)
                k.conversation_id, k.wa_message_id, k.remote_jid, k.from_me,
-               k.participant_jid, k.message_timestamp_ms
+               k.participant_jid, k.message_timestamp_ms, c.wa_chat_id
            FROM whatsapp_message_keys k
            JOIN messages m ON m.wa_message_id = k.wa_message_id
+           LEFT JOIN conversations c ON c.id = k.conversation_id AND c.account = m.account
            WHERE m.account = $1
            ORDER BY k.conversation_id, k.message_timestamp_ms DESC
          ) latest
@@ -9498,11 +9533,25 @@ export class BaileysClient extends EventEmitter {
   }
 
   /** Resolve the in-flight catch-up waiter (empty batch = timeout). */
-  private settleHistoryBatch(batch: Map<string, number>): void {
+  private settleHistoryBatch(batch: HistoryBatchAnswer): void {
     const resolve = this.pendingHistoryBatch;
     if (!resolve) return;
     this.pendingHistoryBatch = null;
     resolve(batch);
+  }
+
+  /** Oldest message of `chatId` in an answer, matching PN/LID aliases. */
+  private oldestForChat(
+    batch: HistoryBatchAnswer,
+    chatId: string
+  ): { key: WAMessageKey; timestampMs: number } | undefined {
+    const direct = batch.oldestByChat.get(chatId);
+    if (direct) return direct;
+    const bare = this.normalizeJid(stripAccountKey(chatId));
+    for (const [id, value] of batch.oldestByChat.entries()) {
+      if (this.normalizeJid(stripAccountKey(id)) === bare) return value;
+    }
+    return undefined;
   }
 
   /** Never hammer the socket: pause between batches of the same chat. */
@@ -9511,15 +9560,21 @@ export class BaileysClient extends EventEmitter {
   }
 
   /**
-   * INFRA-288 (P1 INFRA-112) + INFRA-1665: catch up with everything that
-   * arrived while the socket was down, triggered from `connection.update:
+   * INFRA-288 (P1 INFRA-112) + INFRA-1665 + DGX-2268: catch up with everything
+   * that arrived while the socket was down, triggered from `connection.update:
    * open` and from the silent-session watchdog.
    *
-   * For each chat, most recently active first, ask from its NEWEST known
-   * message and keep paging forward until a batch brings nothing newer — so
-   * no fixed lookback window can leave a hole — with a pause between batches.
+   * fetchMessageHistory returns messages BEFORE the anchor (Baileys docs,
+   * whatsmeow), so anchoring on the newest stored message can never see a hole
+   * after it. Each chat anchors on the RIGHT edge of the dropped window — its
+   * PN chat JID, an empty key and the current timestamp in SECONDS — and pages
+   * backwards, batch after batch, re-anchoring on the oldest message received
+   * until it reaches the window mark (the outage start, or the newest stored
+   * message when the process has no downtime start). That covers a hole newer
+   * than the last saved message and never walks unbounded history.
+   *
    * WA_RECONNECT_BACKFILL_MAX_MESSAGES and ..._MAX_MINUTES are the hard
-   * ceilings of one run.
+   * ceilings of one run; the summary line logs both and why it stopped.
    *
    * Chain-reconnect safety: a 60s cooldown between runs plus an in-flight
    * flag, so flapping sockets ask for history once, not once per `open`.
@@ -9558,56 +9613,83 @@ export class BaileysClient extends EventEmitter {
     try {
       const { maxMessages, maxRunMs, batchSize } = this.reconnectBackfillLimits;
       const deadline = maxRunMs > 0 ? now + maxRunMs : Infinity;
+      const edgeSeconds = Math.floor(now / 1000);
+      const outageStartMs = this.lastDisconnectedAt ? this.lastDisconnectedAt.getTime() : null;
       const anchors = await this.loadRecentChatAnchors(200);
 
       let requested = 0;
       let chats = 0;
+      let stopped = 'done';
       for (const row of anchors) {
-        if (requested >= maxMessages || Date.now() >= deadline) break;
+        if (requested >= maxMessages) {
+          stopped = 'max_messages';
+          break;
+        }
+        if (Date.now() >= deadline) {
+          stopped = 'max_minutes';
+          break;
+        }
         const chatId = stripAccountKey(row.conversation_id);
-        let anchor = row;
+        const requestJid = await this.historyRequestJid(row.remote_jid, row.wa_chat_id);
+        const markMs = outageStartMs ?? Number(row.message_timestamp_ms);
+        let anchorKey: WAMessageKey = { remoteJid: requestJid, id: '', fromMe: false };
+        let anchorSeconds = edgeSeconds;
         let counted = false;
         for (;;) {
           const remaining = maxMessages - requested;
-          if (remaining <= 0 || Date.now() >= deadline) break;
+          if (remaining <= 0) {
+            stopped = 'max_messages';
+            break;
+          }
+          if (Date.now() >= deadline) {
+            stopped = 'max_minutes';
+            break;
+          }
           const count = Math.min(batchSize, remaining);
-          let batch: Map<string, number>;
+          let batch: HistoryBatchAnswer;
           try {
-            batch = await this.requestHistoryBatch(
-              this.historyAnchorKey(anchor),
-              Number(anchor.message_timestamp_ms),
-              count
-            );
+            batch = await this.requestHistoryBatch(anchorKey, anchorSeconds, count);
           } catch (e: any) {
             // The socket is gone or the phone refused: stop the run, not the
             // connector. The next reconnect resumes from where this left off.
             this.logger.warn(`reconnect backfill request failed (${chatId}): ${e?.message || e}`);
-            return { requested, chats };
+            stopped = 'error';
+            break;
           }
           requested += count;
           if (!counted) {
             chats += 1;
             counted = true;
           }
-          const bareWaMessageId = stripAccountKey(anchor.wa_message_id);
+          const oldest = this.oldestForChat(batch, chatId);
           await recordHistorySyncProgress({
             conversationId: chatId,
-            oldestMessageId: bareWaMessageId,
-            oldestTimestamp: new Date(Number(anchor.message_timestamp_ms)),
+            oldestMessageId: oldest ? stripAccountKey(String(oldest.key.id)) : undefined,
+            oldestTimestamp: oldest ? new Date(oldest.timestampMs) : undefined,
             insertedCount: 0,
             status: 'requested',
           });
-          // Nothing came back (timeout) or the chat already had its newest
-          // message: caught up with "now" for this chat.
-          const next = batch.size ? await this.loadNewestChatAnchor(chatId) : null;
-          if (!next || Number(next.message_timestamp_ms) <= Number(anchor.message_timestamp_ms))
+          if (requested >= maxMessages) {
+            stopped = 'max_messages';
             break;
-          anchor = next;
+          }
+          // Nothing came back (silent phone) or this batch reached the window
+          // mark: the chat is caught up.
+          if (!oldest || oldest.timestampMs <= markMs) break;
+          anchorKey = {
+            remoteJid: requestJid,
+            id: stripAccountKey(String(oldest.key.id)),
+            fromMe: !!oldest.key.fromMe,
+            participant: oldest.key.participant || undefined,
+          };
+          anchorSeconds = Math.floor(oldest.timestampMs / 1000);
           if (Date.now() < deadline) await this.backfillBatchPause();
         }
+        if (stopped === 'error') break;
       }
-      if (requested > 0)
-        this.logger.info(`reconnect backfill requested=${requested} chats=${chats}`);
+      this.logger.info(
+        `reconnect backfill requested=${requested} chats=${chats} maxMessages=${maxMessages} maxRunMs=${maxRunMs} stopped=${stopped}`
+      );
       return { requested, chats };
     } finally {
       this.reconnectBackfillInFlight = false;
