@@ -1,5 +1,6 @@
 import { connect, NatsConnection, StringCodec, ConnectionOptions } from 'nats';
 import pino from 'pino';
+import type { TelegramAttachment } from '@mcp-socialmedia/shared';
 
 export interface TelegramMessageReceivedEvent {
   eventType: 'TelegramMessageReceived';
@@ -17,14 +18,7 @@ export interface TelegramMessageReceivedEvent {
   senderFirstName?: string;
   content: string;
   messageType: string;
-  attachments?: Array<{
-    type: string;
-    fileId: string;
-    fileName?: string;
-    mimeType?: string;
-    size?: number;
-    durationSeconds?: number;
-  }>;
+  attachments?: TelegramAttachment[];
   isForwarded: boolean;
   replyToMessageId?: string;
   topicId?: string;
