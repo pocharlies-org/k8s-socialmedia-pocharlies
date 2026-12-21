@@ -3,6 +3,7 @@ import {
   TelegramClientWrapper,
   TelegramMessageEdit,
   isTelegramDownloadTimeout,
+  isTelegramPhotoPrivacyError,
   telegramRetryAfter,
   telegramDownloadRetryAfter,
 } from '../telegram-client';
@@ -1671,6 +1672,11 @@ export function createRouter(
           contentType: 'image/jpeg',
         });
       } catch (error) {
+        // INFRA-1831: privacy is not "no photo" — the passer must tell them apart.
+        if (isTelegramPhotoPrivacyError(error)) {
+          res.status(403).json({ error: 'Photos not visible (privacy)' });
+          return;
+        }
         respondDownloadError(res, error);
       }
     })();

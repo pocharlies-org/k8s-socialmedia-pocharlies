@@ -170,8 +170,10 @@ export async function barrerParticipantes(
 export type ResultadoFotos =
   /** base64 de cada foto, en el orden del conector: la actual primero. */
   | { ok: true; fotos: string[] }
-  /** 404 = sin foto visible para la cuenta (o privacidad) → dudoso. */
+  /** 404 = sin foto visible para la cuenta → dudoso. */
   | { ok: false; clase: 'sin_foto' }
+  /** 403 = Telegram no da las fotos por privacidad (INFRA-1831) → no_auditar. */
+  | { ok: false; clase: 'privacidad' }
   /** 504 = corte del plazo del conector (SKIRM-101) → no_auditar. */
   | { ok: false; clase: 'timeout' }
   | { ok: false; clase: 'error'; status: number };
@@ -232,6 +234,7 @@ export async function descargarFotos(
     return base64.length ? { ok: true, fotos: base64 } : { ok: false, clase: 'sin_foto' };
   }
   if (res.status === 404) return { ok: false, clase: 'sin_foto' };
+  if (res.status === 403) return { ok: false, clase: 'privacidad' };
   if (res.status === 504) return { ok: false, clase: 'timeout' };
   return { ok: false, clase: 'error', status: res.status };
 }
