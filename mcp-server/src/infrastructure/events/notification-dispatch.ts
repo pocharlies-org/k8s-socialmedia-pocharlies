@@ -81,19 +81,39 @@ interface Ventana {
   lastText: string;
 }
 
+interface Aviso {
+  chatId: string;
+  titulo: string;
+  count: number; // 0 = `mensaje` ya compuesto (ventana de coalescencia); >0 = se agrupa en cola
+  ultimo: string; // "remitente: texto" del último mensaje agrupado
+  mensaje: string;
+  listo: Array<() => void>;
+}
+
+/** DGX-2373: un 429 del difusor (6/min global o 30/h por clase) se reintenta al cambiar el minuto; el aviso espera su turno. */
+export function esperaTras429(ahora: number = Date.now()): number {
+  return 60_000 - (ahora % 60_000) + 1_000;
+}
+
 export class NotificationDispatcher {
   private nc: NatsConnection | null = null;
   private subs: Subscription[] = [];
   private windows = new Map<string, Ventana>();
+  private cola: Aviso[] = [];
+  private bombeando = false;
+  private parado = false;
+  private espera: { timer: NodeJS.Timeout; resolver: () => void } | null = null;
   private logger = pino({ name: 'notification-dispatch' });
 
   constructor(
     private pool: Pool,
     private natsUrl: string,
-    private caCertPath?: string
+    private caCertPath?: string,
+    private espera429Ms: (ahora: number) => number = esperaTras429
   ) {}
 
   async start(): Promise<void> {
+    this.parado = false;
     if (!alertasConfigurado()) {
       this.logger.warn(
         'ALERTAS_HMAC_NOTIFICACIONES sin montar: dispatch de notificaciones desactivado'
@@ -125,6 +145,10 @@ export class NotificationDispatcher {
   }
 
   async stop(): Promise<void> {
+    this.parado = true;
+    this.espera?.resolver();
+    for (const a of this.cola) this.terminar(a);
+    this.cola = [];
     for (const w of this.windows.values()) clearTimeout(w.timer);
     this.windows.clear();
     for (const s of this.subs) s.unsubscribe();
@@ -155,7 +179,7 @@ export class NotificationDispatcher {
     const titulo = await this.tituloDelChat(msg.chatId);
     const coalesceS = Number(rows[0].coalesce_s) || 0;
     if (coalesceS <= 0) {
-      await this.enviar(titulo, `${msg.senderName}: ${msg.text}`);
+      await this.enviar(msg.chatId, titulo, msg.senderName, msg.text);
       return;
     }
     const abierta = this.windows.get(msg.chatId);
@@ -165,7 +189,7 @@ export class NotificationDispatcher {
       abierta.lastText = msg.text;
       return;
     }
-    await this.enviar(titulo, `${msg.senderName}: ${msg.text}`);
+    await this.enviar(msg.chatId, titulo, msg.senderName, msg.text);
     const ventana: Ventana = {
       timer: undefined as unknown as NodeJS.Timeout,
       count: 1,
@@ -175,8 +199,11 @@ export class NotificationDispatcher {
     ventana.timer = setTimeout(() => {
       this.windows.delete(msg.chatId);
       if (ventana.count > 1) {
-        this.enviar(
+        this.encolar(
+          msg.chatId,
           titulo,
+          0,
+          '',
           `${ventana.count} mensajes más · último: ${ventana.lastSender}: ${ventana.lastText}`
         ).catch(e => this.logger.error(`coalescencia: ${e}`));
       }
@@ -196,18 +223,90 @@ export class NotificationDispatcher {
     }
   }
 
-  private async enviar(titulo: string, mensaje: string): Promise<void> {
-    // DGX-2144: el aviso de mensajes nuevos es de Messages+ (destino=messages); la urgente de pago sigue a la app DGX.
-    const res = await enviarAlertaNormal({ titulo, mensaje, origen: ORIGEN, destino: 'messages' });
-    if (!res.ok) {
-      // shortcut: un 429 de ritmo/presupuesto se pierde (NATS core es at-most-once); si la
-      // pérdida de avisos molesta, encolar en Postgres y reintentar con backoff.
-      this.logger.warn(`alerta ${res.status} no entregada (${chatSafe(titulo)}): ${res.detalle}`);
-    } else {
-      this.logger.info(
-        `aviso entregado a Messages+ (destino=messages, ${res.status}): ${chatSafe(titulo)}`
-      );
+  private enviar(chatId: string, titulo: string, senderName: string, text: string): Promise<void> {
+    return this.encolar(chatId, titulo, 1, `${senderName}: ${text}`);
+  }
+
+  private encolar(
+    chatId: string,
+    titulo: string,
+    count: number,
+    ultimo: string,
+    mensaje = ''
+  ): Promise<void> {
+    return new Promise(resolve => {
+      const abierto = count > 0 ? this.cola.find(a => a.chatId === chatId && a.count > 0) : undefined;
+      if (abierto) {
+        abierto.count += count;
+        abierto.ultimo = ultimo;
+        abierto.listo.push(resolve);
+      } else {
+        this.cola.push({ chatId, titulo, count, ultimo, mensaje, listo: [resolve] });
+      }
+      void this.bombear();
+    });
+  }
+
+  private async bombear(): Promise<void> {
+    if (this.bombeando || this.parado) return;
+    this.bombeando = true;
+    try {
+      while (!this.parado && this.cola.length > 0) {
+        const aviso = this.cola.shift() as Aviso;
+        const mensaje =
+          aviso.mensaje ||
+          (aviso.count === 1
+            ? aviso.ultimo
+            : `${aviso.count} mensajes nuevos · último: ${aviso.ultimo}`);
+        // DGX-2144: el aviso de mensajes nuevos es de Messages+ (destino=messages); la urgente de pago sigue a la app DGX.
+        const res = await enviarAlertaNormal({ titulo: aviso.titulo, mensaje, origen: ORIGEN, destino: 'messages' });
+        if (res.ok) {
+          this.logger.info(
+            `aviso entregado a Messages+ (destino=messages, ${res.status}): ${chatSafe(aviso.titulo)}` +
+              (aviso.count > 1 ? ` (${aviso.count} mensajes)` : '')
+          );
+          this.terminar(aviso);
+        } else if (res.status === 429) {
+          // DGX-2373: el aviso espera su turno y se reintenta al cambiar el minuto (no se pierde).
+          if (this.parado) {
+            this.terminar(aviso);
+            break;
+          }
+          this.cola.unshift(aviso);
+          const ms = this.espera429Ms(Date.now());
+          this.logger.warn(
+            `alerta 429 en espera (${chatSafe(aviso.titulo)}): reintento en ${Math.ceil(ms / 1000)} s: ${res.detalle}`
+          );
+          await this.esperar(ms);
+        } else {
+          this.logger.warn(`alerta ${res.status} no entregada (${chatSafe(aviso.titulo)}): ${res.detalle}`);
+          this.terminar(aviso);
+        }
+      }
+    } finally {
+      this.bombeando = false;
     }
+  }
+
+  private esperar(ms: number): Promise<void> {
+    return new Promise(resolve => {
+      const timer = setTimeout(() => {
+        this.espera = null;
+        resolve();
+      }, ms);
+      this.espera = {
+        timer,
+        resolver: () => {
+          clearTimeout(timer);
+          this.espera = null;
+          resolve();
+        },
+      };
+    });
+  }
+
+  private terminar(aviso: Aviso): void {
+    for (const resolver of aviso.listo.splice(0)) resolver();
   }
 }
 
