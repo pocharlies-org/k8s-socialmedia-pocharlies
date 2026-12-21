@@ -75,6 +75,18 @@ async def _download_audio(connector: ConnectorClient, chat_id: int, message_id: 
     return path
 
 
+def _log_failure(tg_msg_id: int, attempts: int, reason: str):
+    if attempts >= db.MAX_TRANSCRIPTION_ATTEMPTS:
+        logger.error(
+            f"Transcription abandoned for {tg_msg_id} after {attempts} attempts: {reason}"
+        )
+    else:
+        logger.warning(
+            f"Transcription attempt {attempts}/{db.MAX_TRANSCRIPTION_ATTEMPTS} failed "
+            f"for {tg_msg_id} ({reason}); retry scheduled"
+        )
+
+
 async def run(pool: asyncpg.Pool, connector: ConnectorClient):
     """Main transcription loop — poll for pending audio, fetch, transcribe, save."""
     await asyncio.sleep(10)  # let realtime/history populate the queue first
@@ -92,8 +104,9 @@ async def run(pool: asyncpg.Pool, connector: ConnectorClient):
             tg_msg_id = row["telegram_message_id"]
             chat_id = row["chat_id"]
             chat_title = row.get("chat_title", "unknown")
+            attempts = int(row.get("attempts", 0)) + 1
 
-            logger.info(f"Transcribing msg {tg_msg_id} from {chat_title}")
+            logger.info(f"Transcribing msg {tg_msg_id} from {chat_title} (attempt {attempts})")
             await db.mark_transcription_processing(pool, msg_id)
 
             if not _check_disk_space():
@@ -106,17 +119,15 @@ async def run(pool: asyncpg.Pool, connector: ConnectorClient):
             try:
                 file_path = await _download_audio(connector, chat_id, tg_msg_id)
             except TRANSIENT_ERRORS as e:
-                # Increment attempts: some chats' media consistently 500s from the
-                # connector. Without incrementing, get_pending_transcription would
-                # re-pick the same failing message every cycle and block the queue.
-                # After 3 attempts it drops out (attempts<3 filter) and the worker
-                # moves on.
-                logger.warning(f"Download error for {tg_msg_id}: {e}")
-                await db.fail_transcription(pool, msg_id, f"download:{e}", increment_attempts=True)
+                # Some chats' media consistently 500s from the connector; the
+                # attempt counter plus the sweep's schedule stop it blocking the queue.
+                _log_failure(tg_msg_id, await db.fail_transcription(
+                    pool, msg_id, f"download:{e}", increment_attempts=True), f"download:{e}")
                 continue
 
             if file_path is None:
-                await db.fail_transcription(pool, msg_id, "message_deleted", increment_attempts=True)
+                _log_failure(tg_msg_id, await db.fail_transcription(
+                    pool, msg_id, "message_deleted", increment_attempts=True), "message_deleted")
                 continue
 
             try:
@@ -125,12 +136,17 @@ async def run(pool: asyncpg.Pool, connector: ConnectorClient):
                 )
                 if text:
                     await db.complete_transcription(pool, msg_id, text)
-                    logger.info(f"Transcription complete for {tg_msg_id}: {len(text)} chars")
+                    logger.info(
+                        f"Transcription complete for {tg_msg_id}: {len(text)} chars "
+                        f"(attempt {attempts}/{db.MAX_TRANSCRIPTION_ATTEMPTS})"
+                    )
                 else:
-                    await db.fail_transcription(pool, msg_id, "empty_transcription", increment_attempts=True)
+                    _log_failure(tg_msg_id, await db.fail_transcription(
+                        pool, msg_id, "empty_transcription", increment_attempts=True), "empty_transcription")
             except Exception as e:
                 logger.error(f"Transcription failed for {tg_msg_id}: {e}")
-                await db.fail_transcription(pool, msg_id, str(e)[:500], increment_attempts=True)
+                _log_failure(tg_msg_id, await db.fail_transcription(
+                    pool, msg_id, str(e)[:500], increment_attempts=True), str(e)[:500])
             finally:
                 if file_path and os.path.exists(file_path):
                     try:
