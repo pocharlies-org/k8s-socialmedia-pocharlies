@@ -3,13 +3,15 @@
  * Baileys disconnect and the reconnect.
  *
  * Criteria, no socket and no DB:
- *  A. volume/batch caps; each chat anchored on its NEWEST message, chats by
- *     recent activity (INFRA-1665 defect 1).
+ *  A. volume/batch caps; one anchor per chat ordered by recent activity,
+ *     right-edge timestamp in seconds (INFRA-1665 defect 1, DGX-2268).
  *  B. defaults, defensive ceilings and OFF (a 0 flag = zero fetches).
  *  C. the replayed messages are ingested as source=baileys_history_sync with
  *     publishEvent=false, and only while the history window is armed.
- *  D. a cut longer than the old 6h window pages forward until "now"
- *     (INFRA-1665 defect 2/3).
+ *  D. a cut longer than the old 6h window pages backwards from the right edge
+ *     until the outage start (INFRA-1665 defect 2/3, DGX-2268).
+ *  G. DGX-2268: the gap after the newest stored message is recovered; the
+ *     request uses the PN JID and seconds; bounded backwards paging.
  *  E. connected but silent sends a probe; only an unanswered probe forces a
  *     reconnect (INFRA-1665 defect 4, INFRA-1740).
  *  F. downtime gate (DGX-2122): only a real cut asks for catch-up; the
@@ -116,8 +118,13 @@ test('reconnect backfill caps total volume at MAX_MESSAGES in batches of <=50, f
     );
     assert.equal(anchorQuery.params[0], 'professional');
     // The wire key is the bare id (namespaced rows stripped once).
-    assert.equal(fetchCalls[0].key.id, 'MSG1');
+    assert.equal(fetchCalls[0].key.id, '', 'right-edge anchor carries no message key');
     assert.equal(fetchCalls[0].key.remoteJid, '111@s.whatsapp.net');
+    const nowSec = Math.floor(Date.now() / 1000);
+    assert.ok(
+      fetchCalls.every(c => c.oldestTimestamp > nowSec - 10 && c.oldestTimestamp <= nowSec + 2),
+      'right-edge anchor timestamp is in seconds at reconnect time'
+    );
   } finally {
     restore();
     restoreEnv();
@@ -128,65 +135,59 @@ test('reconnect backfill caps total volume at MAX_MESSAGES in batches of <=50, f
 // D. A cut longer than the old 6h window pages forward until "now"
 // ---------------------------------------------------------------------------
 
-test('a cut longer than the old 6h window pages forward until the chat is caught up with now', async () => {
+test('a cut longer than the old 6h window closes: pages backwards from the right edge until the outage start', async () => {
   const restoreEnv = useBackfillEnv({
     CONNECTOR_ACCOUNT: 'professional',
     WA_RECONNECT_BACKFILL_MAX_MESSAGES: '500',
     WA_RECONNECT_BACKFILL_MAX_MINUTES: '0', // no wall-clock cap inside the test
-    WA_RECONNECT_BACKFILL_BATCH_TIMEOUT_MS: '5',
+    WA_RECONNECT_BACKFILL_MIN_DOWNTIME_MINUTES: '0',
+    WA_RECONNECT_BACKFILL_BATCH_TIMEOUT_MS: '20',
   });
   resetDurableStoreStateForTests();
   const fetchCalls: FetchCall[] = [];
-  const now = Date.now();
-  const cutStart = now - 20 * 60 * 60 * 1000; // 20h hole = 3x the old 6h window
-  let newestTs = cutStart;
-  const rowsForChat = (tsMs: number): Rows => [
-    {
-      conversation_id: 'professional:34600@s.whatsapp.net',
-      wa_message_id: `professional:MSG@${tsMs}`,
-      remote_jid: '34600@s.whatsapp.net',
-      from_me: false,
-      participant_jid: null,
-      message_timestamp_ms: new Date(tsMs),
-    },
-  ];
-  const { restore } = stubPool(sql => {
-    if (/k\.conversation_id = \$1/.test(sql)) return rowsForChat(newestTs);
-    if (isAnchorSelect(sql)) return rowsForChat(cutStart);
-    return [];
-  });
+  const ingestCalls: { msg: WAMessage; options: any }[] = [];
+  const nowSec = Math.floor(Date.now() / 1000);
+  const outageStartSec = nowSec - 20 * 60 * 60; // 20h hole = 3x the old 6h window
+  // 170 messages spread over the hole, newest last.
+  const phoneMessages: PhoneMessage[] = Array.from({ length: 170 }, (_, i) => ({
+    id: `HOLE${i}`,
+    fromMe: i % 2 === 0,
+    tsSec: outageStartSec + 60 + i * Math.floor((19 * 3600) / 170),
+  }));
+  const { restore } = stubPool(
+    anchorRows([
+      {
+        conversation_id: 'professional:34600@c.us',
+        wa_message_id: 'professional:OLDEST',
+        remote_jid: '34600@s.whatsapp.net',
+        from_me: false,
+        participant_jid: null,
+        message_timestamp_ms: new Date((outageStartSec - 60) * 1000),
+      },
+    ])
+  );
   try {
-    const { client } = makeClientWithSock(fetchCalls);
-    // Each answered batch advances what the DB knows by 3h — the phone answers
-    // a contiguous chunk, newest known message moves forward, and the loop asks
-    // again from there. The last chunks land at "now".
-    priv(client).sock.fetchMessageHistory = async (
-      count: number,
-      key: any,
-      oldestTimestamp: number
-    ) => {
-      fetchCalls.push({ count, key, oldestTimestamp });
-      newestTs = Math.min(now, newestTs + 3 * 60 * 60 * 1000);
-      priv(client).settleHistoryBatch(new Map([['34600@c.us', newestTs]]));
-      return 'stub';
-    };
-
+    const { client, handlers } = makeClientWithSock(fetchCalls);
+    stubIngest(client, ingestCalls);
+    priv(client).lastDisconnectedAt = new Date(outageStartSec * 1000);
+    priv(client).sock.fetchMessageHistory = makePhone(
+      handlers,
+      { '34600@c.us': phoneMessages },
+      fetchCalls
+    );
     const result = await client.backfillReconnectWindow();
 
     assert.ok(
-      fetchCalls.length >= 7,
+      fetchCalls.length >= 4,
       `keeps paging past the old 6h window (got ${fetchCalls.length} batches)`
     );
+    assert.equal(fetchCalls[0].key.id, '', 'starts from the right edge, never the old newest stored');
     assert.ok(
-      fetchCalls[0].oldestTimestamp <= cutStart + 1000,
-      `first request starts from the real last known message, not now - 6h (got ${new Date(
-        fetchCalls[0].oldestTimestamp
-      ).toISOString()})`
+      Math.abs(fetchCalls[0].oldestTimestamp - nowSec) <= 5,
+      `first request anchors at the reconnect edge in seconds (got ${fetchCalls[0].oldestTimestamp})`
     );
-    assert.ok(
-      fetchCalls.at(-1)!.oldestTimestamp >= now - 3 * 60 * 60 * 1000,
-      'the last request starts from within 3h of now: the hole closed'
-    );
+    assert.ok(fetchCalls.every(c => c.oldestTimestamp < 1e11), 'every anchor timestamp is seconds');
+    assert.equal(ingestCalls.length, 170, 'the whole 20h hole closed');
     assert.equal(result.chats, 1);
   } finally {
     restore();
@@ -220,7 +221,14 @@ function silentClient(fetchCalls: FetchCall[], phoneAnswers: boolean) {
     // The phone's messaging-history.set lands through the stream: settle the waiter.
     priv(client).sock.fetchMessageHistory = async (count: number, key: any, ts: number) => {
       fetchCalls.push({ count, key, oldestTimestamp: ts });
-      setImmediate(() => priv(client).settleHistoryBatch(new Map([['chat', 1]])));
+      setImmediate(() =>
+        priv(client).settleHistoryBatch({
+          newestMsByChat: new Map([['chat', 1]]),
+          oldestByChat: new Map([
+            ['chat', { key: { remoteJid: 'chat', id: 'M' } as any, timestampMs: 1 }],
+          ]),
+        })
+      );
     };
   }
   return { client, reconnects };
@@ -503,5 +511,301 @@ test('DGX-2122: the silent-session watchdog keeps its catch-up despite the secon
   } finally {
     h.restore();
     h.restoreEnv();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// G. DGX-2268: the phone pages BACKWARDS (Baileys: fetchMessageHistory asks
+//    for messages older than the anchor), so a gap that lives AFTER the newest
+//    stored message needs the anchor at the RIGHT edge of the dropped window
+//    and the loop must page backwards to the window mark.
+// ---------------------------------------------------------------------------
+
+interface PhoneMessage {
+  id: string;
+  fromMe: boolean;
+  tsSec: number;
+}
+
+/**
+ * Fake primary phone that behaves like Baileys documents fetchMessageHistory:
+ * it returns up to `count` messages strictly BEFORE the anchor, newest first.
+ * A real anchor id locates its message; an empty id anchors on the timestamp
+ * boundary (seconds). @lid DMs are never answered (mautrix/whatsapp#969).
+ */
+function makePhone(
+  handlers: Record<string, (update: any) => unknown>,
+  chats: Record<string, PhoneMessage[]>,
+  fetchCalls: FetchCall[]
+): (count: number, key: any, ts: number) => Promise<string> {
+  const norm = (jid: string) =>
+    jid.endsWith('@s.whatsapp.net') ? jid.replace('@s.whatsapp.net', '@c.us') : jid;
+  return async (count, key, ts) => {
+    fetchCalls.push({ count, key, oldestTimestamp: ts });
+    const jid: string = key?.remoteJid || '';
+    if (jid.endsWith('@lid')) return 'stub';
+    const list = chats[norm(jid)] || chats[jid] || [];
+    const sorted = [...list].sort((a, b) => b.tsSec - a.tsSec);
+    let before: PhoneMessage[];
+    if (key.id) {
+      const idx = sorted.findIndex(m => m.id === key.id);
+      before = idx >= 0 ? sorted.slice(idx + 1) : [];
+    } else {
+      // Timestamp boundary is seconds; a millisecond value lands nowhere.
+      if (ts > 1e11) return 'stub';
+      before = sorted.filter(m => m.tsSec <= ts);
+    }
+    const picked = before.slice(0, count);
+    if (picked.length) {
+      const messages = picked.reverse().map(
+        m =>
+          ({
+            key: { remoteJid: norm(jid), id: m.id, fromMe: m.fromMe },
+            message: { conversation: m.id },
+            messageTimestamp: m.tsSec,
+          }) as WAMessage
+      );
+      void Promise.resolve().then(() =>
+        handlers['messaging-history.set']({ chats: [], messages, isLatest: false })
+      );
+    }
+    return 'stub';
+  };
+}
+
+function stubIngest(client: BaileysClient, calls: { msg: WAMessage; options: any }[]): void {
+  priv(client).ingestMessage = async (msg: WAMessage, options: any) => {
+    calls.push({ msg, options });
+    const jid = String(msg.key.remoteJid || '');
+    const conversationId = jid.endsWith('@s.whatsapp.net')
+      ? jid.replace('@s.whatsapp.net', '@c.us')
+      : jid;
+    return {
+      inserted: 1,
+      waMessage: {
+        waMessageId: `professional:${msg.key.id}`,
+        waTimestamp: new Date(Number(msg.messageTimestamp) * 1000),
+        conversationId,
+        senderWaId: conversationId,
+        content: null,
+        messageType: 'TEXT',
+        isForwarded: false,
+      },
+    };
+  };
+}
+
+function captureBackfillLogs(client: BaileysClient): string[] {
+  const logs: string[] = [];
+  const record = (m: unknown) => logs.push(String(m));
+  priv(client).logger = { info: record, warn: record, error: record, debug: record };
+  return logs;
+}
+
+function anchorRows(rows: Rows): (sql: string) => Rows {
+  return sql => (isAnchorSelect(sql) ? rows : []);
+}
+
+test('DGX-2268 C1/C2: a message newer than the newest stored one enters through the reconnect backfill', async () => {
+  const restoreEnv = useBackfillEnv({
+    CONNECTOR_ACCOUNT: 'professional',
+    WA_RECONNECT_BACKFILL_MIN_DOWNTIME_MINUTES: '0',
+    WA_RECONNECT_BACKFILL_MAX_MESSAGES: '200',
+    WA_RECONNECT_BACKFILL_BATCH_TIMEOUT_MS: '20',
+  });
+  resetDurableStoreStateForTests();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const holaSec = nowSec - 600;
+  const perdidoSec = nowSec - 300;
+  const oldSec = nowSec - 3600;
+  const fetchCalls: FetchCall[] = [];
+  const ingestCalls: { msg: WAMessage; options: any }[] = [];
+  const { restore } = stubPool(
+    anchorRows([
+      {
+        conversation_id: 'professional:34600@c.us',
+        wa_message_id: 'professional:HOLA',
+        remote_jid: '34600@s.whatsapp.net',
+        from_me: true,
+        participant_jid: null,
+        message_timestamp_ms: new Date(holaSec * 1000),
+      },
+    ])
+  );
+  try {
+    const { client, handlers } = makeClientWithSock(fetchCalls);
+    stubIngest(client, ingestCalls);
+    priv(client).sock.fetchMessageHistory = makePhone(handlers, {
+      '34600@c.us': [
+        { id: 'OLD', fromMe: false, tsSec: oldSec },
+        { id: 'HOLA', fromMe: true, tsSec: holaSec },
+        { id: 'PERDIDO', fromMe: true, tsSec: perdidoSec },
+      ],
+    }, fetchCalls);
+    await client.backfillReconnectWindow();
+    assert.ok(
+      ingestCalls.some(c => c.msg.key.id === 'PERDIDO'),
+      `the message newer than the newest saved one must enter (fetched: ${JSON.stringify(
+        fetchCalls.map(f => [f.key.id, f.oldestTimestamp])
+      )})`
+    );
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+test('DGX-2268 C3: the request carries the user (PN) JID and timestamp in seconds, and the phone answers', async () => {
+  const restoreEnv = useBackfillEnv({
+    CONNECTOR_ACCOUNT: 'professional',
+    WA_RECONNECT_BACKFILL_MIN_DOWNTIME_MINUTES: '0',
+    WA_RECONNECT_BACKFILL_MAX_MESSAGES: '200',
+    WA_RECONNECT_BACKFILL_BATCH_TIMEOUT_MS: '20',
+  });
+  resetDurableStoreStateForTests();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const lid = '34600000001@lid';
+  const pn = '34600000001@s.whatsapp.net';
+  const fetchCalls: FetchCall[] = [];
+  const ingestCalls: { msg: WAMessage; options: any }[] = [];
+  const { restore } = stubPool(
+    anchorRows([
+      {
+        conversation_id: `professional:${lid}`,
+        wa_message_id: 'professional:HOLA',
+        remote_jid: lid,
+        from_me: true,
+        participant_jid: null,
+        message_timestamp_ms: new Date((nowSec - 600) * 1000),
+        wa_chat_id: `professional:${pn}`,
+      },
+    ])
+  );
+  try {
+    const { client, handlers } = makeClientWithSock(fetchCalls);
+    stubIngest(client, ingestCalls);
+    priv(client).sock.fetchMessageHistory = makePhone(handlers, {
+      '34600000001@c.us': [
+        { id: 'OLD', fromMe: false, tsSec: nowSec - 3600 },
+        { id: 'HOLA', fromMe: true, tsSec: nowSec - 600 },
+        { id: 'PERDIDO', fromMe: true, tsSec: nowSec - 300 },
+      ],
+    }, fetchCalls);
+    await client.backfillReconnectWindow();
+    assert.ok(fetchCalls.length >= 1, 'the backfill asked the phone');
+    const first = fetchCalls[0];
+    assert.equal(first.key.remoteJid, pn, 'PN JID on the wire, never @lid');
+    assert.equal(first.key.id, '', 'right-edge anchor (no message key)');
+    assert.ok(
+      first.oldestTimestamp > 1e9 && first.oldestTimestamp < 1e11,
+      `timestamp in seconds (got ${first.oldestTimestamp})`
+    );
+    assert.ok(ingestCalls.length > 0, 'the phone answered non-empty for a chat with messages');
+    assert.ok(ingestCalls.some(c => c.msg.key.id === 'PERDIDO'));
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+test('DGX-2268 C3: a @lid chat without wa_chat_id resolves its PN through Baileys lidMapping', async () => {
+  const restoreEnv = useBackfillEnv({
+    CONNECTOR_ACCOUNT: 'professional',
+    WA_RECONNECT_BACKFILL_MIN_DOWNTIME_MINUTES: '0',
+    WA_RECONNECT_BACKFILL_MAX_MESSAGES: '200',
+    WA_RECONNECT_BACKFILL_BATCH_TIMEOUT_MS: '20',
+  });
+  resetDurableStoreStateForTests();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const lid = '34600000002@lid';
+  const pn = '34600000002@s.whatsapp.net';
+  const fetchCalls: FetchCall[] = [];
+  const ingestCalls: { msg: WAMessage; options: any }[] = [];
+  const { restore } = stubPool(
+    anchorRows([
+      {
+        conversation_id: `professional:${lid}`,
+        wa_message_id: 'professional:HOLA',
+        remote_jid: lid,
+        from_me: true,
+        participant_jid: null,
+        message_timestamp_ms: new Date((nowSec - 600) * 1000),
+        wa_chat_id: null,
+      },
+    ])
+  );
+  try {
+    const { client, handlers } = makeClientWithSock(fetchCalls);
+    stubIngest(client, ingestCalls);
+    priv(client).sock.signalRepository = {
+      lidMapping: { getPNForLID: async (jid: string) => (jid === lid ? pn : null) },
+    };
+    priv(client).sock.fetchMessageHistory = makePhone(handlers, {
+      '34600000002@c.us': [{ id: 'PERDIDO', fromMe: true, tsSec: nowSec - 300 }],
+    }, fetchCalls);
+    await client.backfillReconnectWindow();
+    assert.ok(fetchCalls.length >= 1);
+    assert.equal(fetchCalls[0].key.remoteJid, pn, 'LID resolved to PN before the wire');
+    assert.ok(ingestCalls.some(c => c.msg.key.id === 'PERDIDO'));
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+test('DGX-2268 C2/C4: pages backwards in batches until the window mark and stops at the budget; the log names the bound', async () => {
+  const restoreEnv = useBackfillEnv({
+    CONNECTOR_ACCOUNT: 'professional',
+    WA_RECONNECT_BACKFILL_MIN_DOWNTIME_MINUTES: '0',
+    WA_RECONNECT_BACKFILL_MAX_MESSAGES: '200',
+    WA_RECONNECT_BACKFILL_BATCH_TIMEOUT_MS: '20',
+  });
+  resetDurableStoreStateForTests();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const phoneMessages: PhoneMessage[] = Array.from({ length: 130 }, (_, i) => ({
+    id: `M${i}`,
+    fromMe: i % 2 === 0,
+    tsSec: nowSec - 10 - i * 20,
+  }));
+  const fetchCalls: FetchCall[] = [];
+  const ingestCalls: { msg: WAMessage; options: any }[] = [];
+  const { restore } = stubPool(
+    anchorRows([
+      {
+        conversation_id: 'professional:34600@c.us',
+        wa_message_id: 'professional:OLDEST',
+        remote_jid: '34600@s.whatsapp.net',
+        from_me: false,
+        participant_jid: null,
+        message_timestamp_ms: new Date((nowSec - 7200) * 1000),
+      },
+    ])
+  );
+  try {
+    const { client, handlers } = makeClientWithSock(fetchCalls);
+    const logs = captureBackfillLogs(client);
+    stubIngest(client, ingestCalls);
+    priv(client).lastDisconnectedAt = new Date((nowSec - 3600) * 1000);
+    priv(client).sock.fetchMessageHistory = makePhone(handlers, {
+      '34600@c.us': phoneMessages,
+    }, fetchCalls);
+    const result = await client.backfillReconnectWindow();
+    assert.equal(result.chats, 1);
+    assert.ok(result.requested <= 200, `bounded by MAX_MESSAGES (got ${result.requested})`);
+    assert.deepEqual(
+      fetchCalls.map(c => c.key.id),
+      ['', 'M49', 'M99', 'M129'],
+      'first anchors the right edge; each next batch anchors on the previous oldest'
+    );
+    assert.equal(ingestCalls.length, 130, 'every message in the gap entered');
+    const summary = logs.find(l => l.startsWith('reconnect backfill requested='))!;
+    assert.match(
+      summary,
+      /requested=200 chats=1 maxMessages=200 maxRunMs=900000 stopped=max_messages/,
+      `log names the bound and its effect (got: ${summary})`
+    );
+  } finally {
+    restore();
+    restoreEnv();
   }
 });
