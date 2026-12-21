@@ -5,7 +5,7 @@ import json
 import logging
 import os
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 import asyncpg
@@ -28,6 +28,13 @@ def utc_timestamp(value: datetime) -> datetime:
 # "professional" for the second instance). Non-personal row ids are namespaced
 # ("<account>:<id>") so two Telegram accounts never merge in the shared tables.
 ACCOUNT = os.environ.get("CONNECTOR_ACCOUNT", "personal")
+
+MAX_TRANSCRIPTION_ATTEMPTS = int(os.environ.get("TRANSCRIPTION_MAX_ATTEMPTS", "3"))
+# Seconds to wait after attempt 1, 2, ... before the sweep picks the row again;
+# the last value repeats if MAX_TRANSCRIPTION_ATTEMPTS is raised past the list.
+TRANSCRIPTION_RETRY_DELAYS = tuple(
+    int(s) for s in os.environ.get("TRANSCRIPTION_RETRY_DELAYS", "60,300,900").split(",") if s.strip()
+)
 
 
 def account_key(raw_id: str) -> str:
@@ -385,29 +392,66 @@ async def record_media_result(pool: asyncpg.Pool, message_id: MessageId,
 
 # --- Transcription helpers ---------------------------------------------------
 
+def transcription_retry_delay_seconds(attempts: int) -> int:
+    return TRANSCRIPTION_RETRY_DELAYS[min(attempts - 1, len(TRANSCRIPTION_RETRY_DELAYS) - 1)]
+
+
+def _parse_ts(value: str) -> datetime:
+    dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def transcription_due(metadata: dict, now: datetime, max_attempts: int | None = None) -> bool:
+    """Whether the sweep should (re)transcribe a row now."""
+    max_attempts = MAX_TRANSCRIPTION_ATTEMPTS if max_attempts is None else max_attempts
+    attempts = int(metadata.get("transcription_attempts") or 0)
+    if attempts >= max_attempts:
+        return False
+    status = metadata.get("transcription_status")
+    if status == "pending":
+        return True
+    if status != "failed":
+        return False
+    next_at = metadata.get("transcription_next_attempt_at")
+    # Rows that failed before the retry policy existed carry no schedule: due now.
+    return not next_at or _parse_ts(next_at) <= now
+
+
 async def get_pending_transcription(pool: asyncpg.Pool, account: str) -> dict | None:
     # Account-scoped: each sync worker (personal / professional) only drains its own
     # account's queue. Without this the two workers race on one shared queue and the
     # professional worker grabs personal rows, whose media the professional connector
     # cannot resolve ("Peer ... not found in local cache" -> 502), marking them failed
-    # so the personal worker — which selects only status='pending' — never recovers them.
+    # so the personal worker — which used to select only status='pending' — never
+    # recovered them. Failed rows come back while attempts remain and the scheduled
+    # retry time has passed (transcription_due).
     async with pool.acquire() as conn:
-        row = await conn.fetchrow(
+        rows = await conn.fetch(
             "SELECT m.id, "
             "  (m.metadata->>'telegram_message_id')::bigint as telegram_message_id, "
             "  (m.metadata->>'telegram_chat_id')::bigint as chat_id, "
-            "  c.name as chat_title "
+            "  c.name as chat_title, m.metadata "
             "FROM messages m "
             "LEFT JOIN conversations c ON m.conversation_id = c.id "
             "WHERE m.platform = 'telegram' "
-            "  AND m.account = $1 "
+            "  AND m.account = $2 "
             "  AND (m.metadata->>'needs_transcription')::text = 'true' "
-            "  AND m.metadata->>'transcription_status' = 'pending' "
-            "  AND COALESCE((m.metadata->>'transcription_attempts')::int, 0) < 3 "
-            "ORDER BY m.wa_timestamp ASC LIMIT 1",
-            account,
+            "  AND m.metadata->>'transcription_status' IN ('pending', 'failed') "
+            "  AND COALESCE((m.metadata->>'transcription_attempts')::int, 0) < $1 "
+            "ORDER BY m.wa_timestamp ASC",
+            MAX_TRANSCRIPTION_ATTEMPTS, account,
         )
-    return dict(row) if row else None
+    now = datetime.now(timezone.utc)
+    for row in rows:
+        meta = row["metadata"]
+        if isinstance(meta, str):
+            meta = json.loads(meta)
+        if transcription_due(meta, now):
+            result = dict(row)
+            result["attempts"] = int(meta.get("transcription_attempts") or 0)
+            result.pop("metadata", None)
+            return result
+    return None
 
 
 async def mark_transcription_processing(pool: asyncpg.Pool, msg_id: MessageId):
@@ -428,31 +472,49 @@ async def complete_transcription(pool: asyncpg.Pool, msg_id: MessageId, text: st
         await conn.execute(
             "UPDATE messages SET "
             "  content = $2::text, "
-            "  metadata = metadata || '{\"transcription_status\": \"done\"}'::jsonb "
+            "  metadata = (metadata - 'transcription_next_attempt_at' - 'transcription_error') "
+            "    || '{\"transcription_status\": \"done\"}'::jsonb "
             "WHERE id = $1", msg_id, text
         )
 
 
-async def fail_transcription(pool: asyncpg.Pool, msg_id: MessageId, error: str, increment_attempts: bool = True):
+async def fail_transcription(pool: asyncpg.Pool, msg_id: MessageId, error: str, increment_attempts: bool = True) -> int:
+    """Record a failed attempt. Returns the attempts count so far (0 when not counted)."""
     # $2 must be cast explicitly: as a jsonb_build_object value arg its type is
     # "any", which asyncpg cannot infer ("could not determine data type of
     # parameter $2") and the UPDATE throws.
     async with pool.acquire() as conn:
-        if increment_attempts:
-            await conn.execute(
-                "UPDATE messages SET metadata = metadata || jsonb_build_object("
-                "  'transcription_status', 'failed', "
-                "  'transcription_error', $2::text, "
-                "  'transcription_attempts', (COALESCE((metadata->>'transcription_attempts')::int, 0) + 1)"
-                ") WHERE id = $1", msg_id, error
-            )
-        else:
+        if not increment_attempts:
             await conn.execute(
                 "UPDATE messages SET metadata = metadata || jsonb_build_object("
                 "  'transcription_status', 'pending', "
                 "  'transcription_error', $2::text"
                 ") WHERE id = $1", msg_id, error
             )
+            return 0
+        async with conn.transaction():
+            attempts = await conn.fetchval(
+                "SELECT COALESCE((metadata->>'transcription_attempts')::int, 0) + 1 "
+                "FROM messages WHERE id = $1 FOR UPDATE", msg_id
+            )
+            next_at = None
+            if attempts is not None and attempts < MAX_TRANSCRIPTION_ATTEMPTS:
+                next_at = (
+                    datetime.now(timezone.utc)
+                    + timedelta(seconds=transcription_retry_delay_seconds(attempts))
+                ).isoformat()
+            await conn.execute(
+                "UPDATE messages SET metadata = ("
+                "  (metadata - 'transcription_next_attempt_at') || jsonb_build_object("
+                "    'transcription_status', 'failed', "
+                "    'transcription_error', $2::text, "
+                "    'transcription_attempts', $3::int"
+                "  )"
+                ") || CASE WHEN $4::text IS NULL THEN '{}'::jsonb "
+                "  ELSE jsonb_build_object('transcription_next_attempt_at', $4::text) END "
+                "WHERE id = $1", msg_id, error, attempts, next_at
+            )
+            return int(attempts or 0)
 
 
 # --- Sync state (unchanged) --------------------------------------------------
