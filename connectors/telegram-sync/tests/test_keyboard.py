@@ -129,51 +129,14 @@ def test_handle_keyboard_filters_the_account(monkeypatch):
 
 # ── SQL against a real Postgres ─────────────────────────────────────────────
 
-DSN = os.environ.get("TELEGRAM_SYNC_TEST_DATABASE_URL")
-needs_db = pytest.mark.skipif(not DSN, reason="TELEGRAM_SYNC_TEST_DATABASE_URL not set")
+from db_harness import fetch_row, needs_db, with_rows
 
-SCHEMA = """
-DROP TABLE IF EXISTS messages;
-CREATE TABLE messages (
-  id bigserial PRIMARY KEY,
-  wa_message_id text UNIQUE NOT NULL,
-  account_id text,
-  platform text,
-  message_type text,
-  content text,
-  is_edited boolean DEFAULT false,
-  metadata jsonb
-);
-"""
-
-
-async def _with_db(fn):
-    import asyncpg
-
-    pool = await asyncpg.create_pool(DSN, min_size=1, max_size=2)
-    try:
-        async with pool.acquire() as conn:
-            await conn.execute(SCHEMA)
-            await conn.executemany(
-                "INSERT INTO messages (wa_message_id, account_id, platform, message_type, content, metadata) "
-                "VALUES ($1, $2, 'telegram', $3, $4, $5::jsonb)",
-                [
-                    ("tg_-1001234567890_42", "telegram:personal", "TEXT", "Select a provider:",
-                     json.dumps({"telegram_message_id": 42, "sender_name": "Hermes"})),
-                    ("tg_-1001234567890_43", "telegram:personal", "TEXT", "sin teclado", None),
-                    ("professional:tg_-1001234567890_42", "telegram:professional", "TEXT", "de pro", None),
-                ],
-            )
-        return await fn(pool)
-    finally:
-        await pool.close()
-
-
-async def _row(pool, wa_id):
-    row = await pool.fetchrow(
-        "SELECT content, is_edited, metadata FROM messages WHERE wa_message_id = $1", wa_id
-    )
-    return row["content"], row["is_edited"], json.loads(row["metadata"]) if row["metadata"] else {}
+ROWS = [
+    ("tg_-1001234567890_42", "telegram:personal", "TEXT", "Select a provider:",
+     json.dumps({"telegram_message_id": 42, "sender_name": "Hermes"})),
+    ("tg_-1001234567890_43", "telegram:personal", "TEXT", "sin teclado", None),
+    ("professional:tg_-1001234567890_42", "telegram:professional", "TEXT", "de pro", None),
+]
 
 
 @needs_db
@@ -185,7 +148,7 @@ def test_apply_keyboard_change_shape_idempotency_and_removal(monkeypatch):
             pool, -1001234567890, 42, KEYBOARD, "2026-12-22T10:00:00.000Z"
         )
         assert first is not None
-        content, edited, meta = await _row(pool, "tg_-1001234567890_42")
+        content, edited, meta = await fetch_row(pool,"tg_-1001234567890_42")
         # Keyboard-only write: text, is_edited and the rest of metadata intact.
         assert (content, edited) == ("Select a provider:", False)
         assert meta["sender_name"] == "Hermes"
@@ -197,7 +160,7 @@ def test_apply_keyboard_change_shape_idempotency_and_removal(monkeypatch):
         assert await db.apply_keyboard_change(
             pool, -1001234567890, 42, KEYBOARD, "2026-12-22T10:01:00.000Z"
         ) is None
-        assert (await _row(pool, "tg_-1001234567890_42"))[2]["inline_keyboard_at"] == "2026-12-22T10:00:00.000Z"
+        assert (await fetch_row(pool,"tg_-1001234567890_42"))[2]["inline_keyboard_at"] == "2026-12-22T10:00:00.000Z"
 
         # Menu step: same text, new buttons. An older editDate never overwrites.
         next_rows = [[{"type": "callback", "text": "Siguiente", "dataB64": "bXA6Mg=="}]]
@@ -207,7 +170,7 @@ def test_apply_keyboard_change_shape_idempotency_and_removal(monkeypatch):
         assert await db.apply_keyboard_change(
             pool, -1001234567890, 42, next_rows, "2026-12-22T10:05:00.000Z"
         ) is not None
-        _, _, meta = await _row(pool, "tg_-1001234567890_42")
+        _, _, meta = await fetch_row(pool,"tg_-1001234567890_42")
         assert meta["inline_keyboard"] == next_rows
         assert meta["inline_keyboard_at"] == "2026-12-22T10:05:00.000Z"
 
@@ -215,23 +178,23 @@ def test_apply_keyboard_change_shape_idempotency_and_removal(monkeypatch):
         assert await db.apply_keyboard_change(
             pool, -1001234567890, 42, [], "2026-12-22T10:06:00.000Z"
         ) is not None
-        _, _, meta = await _row(pool, "tg_-1001234567890_42")
+        _, _, meta = await fetch_row(pool,"tg_-1001234567890_42")
         assert meta["inline_keyboard"] == []
 
         # [] on a row that never had a keyboard recorded: not written.
         assert await db.apply_keyboard_change(
             pool, -1001234567890, 43, [], "2026-12-22T10:00:00.000Z"
         ) is None
-        _, _, meta = await _row(pool, "tg_-1001234567890_43")
+        _, _, meta = await fetch_row(pool,"tg_-1001234567890_43")
         assert "inline_keyboard" not in meta
 
         # Unknown row and the other account are untouched.
         assert await db.apply_keyboard_change(
             pool, -1001234567890, 999, KEYBOARD, "2026-12-22T10:00:00.000Z"
         ) is None
-        assert "inline_keyboard" not in (await _row(pool, "professional:tg_-1001234567890_42"))[2]
+        assert "inline_keyboard" not in (await fetch_row(pool,"professional:tg_-1001234567890_42"))[2]
 
-    asyncio.run(_with_db(scenario))
+    asyncio.run(with_rows(scenario, ROWS))
 
 
 @needs_db
@@ -242,7 +205,7 @@ def test_apply_keyboard_change_professional_namespace(monkeypatch):
         assert await db.apply_keyboard_change(
             pool, -1001234567890, 42, KEYBOARD, "2026-12-22T10:00:00.000Z"
         ) is not None
-        assert (await _row(pool, "professional:tg_-1001234567890_42"))[2]["inline_keyboard"] == KEYBOARD
-        assert "inline_keyboard" not in (await _row(pool, "tg_-1001234567890_42"))[2]
+        assert (await fetch_row(pool,"professional:tg_-1001234567890_42"))[2]["inline_keyboard"] == KEYBOARD
+        assert "inline_keyboard" not in (await fetch_row(pool,"tg_-1001234567890_42"))[2]
 
-    asyncio.run(_with_db(scenario))
+    asyncio.run(with_rows(scenario, ROWS))
