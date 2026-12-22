@@ -42,6 +42,9 @@ logger = logging.getLogger(__name__)
 SUBJECT = "telegram.MessageReceived"
 # CONTRACT: nats.telegram-connector.message-edited.v1
 EDIT_SUBJECT = "telegram.MessageEdited"
+# CONTRACT: nats.telegram-connector.message-keyboard-changed.v1
+KEYBOARD_SUBJECT = "telegram.MessageKeyboardChanged"
+STREAM_SUBJECTS = [SUBJECT, EDIT_SUBJECT, KEYBOARD_SUBJECT]
 # CONTRACT: nats.telegram-sync.jetstream-stream.v1
 STREAM = "telegram"
 # 72 h / 256 MiB: a sync down for a weekend still catches up; older is the backfill's.
@@ -133,6 +136,25 @@ async def _handle_edit(event: dict, pool: asyncpg.Pool, account: str) -> None:
     )
 
 
+async def _handle_keyboard(event: dict, pool: asyncpg.Pool, account: str) -> None:
+    # Same account filter as messages and edits.
+    if (event.get("account") or "personal") != account:
+        return
+    kwargs = mapping.to_keyboard_kwargs(event)
+    if kwargs is None:
+        return
+    try:
+        row_id = await db.apply_keyboard_change(pool, **kwargs)
+    except Exception as e:
+        logger.error("keyboard change failed for tg msg %s/%s: %s",
+                     kwargs["chat_id"], kwargs["telegram_message_id"], e)
+        return
+    logger.info(
+        "Keyboard: chat=%s msg=%s recorded=%s",
+        kwargs["chat_id"], kwargs["telegram_message_id"], row_id is not None,
+    )
+
+
 async def run(pool: asyncpg.Pool, connector: ConnectorClient, account: str) -> None:
     """Connect to NATS and stream realtime events until cancelled. nats-py
     auto-reconnects; we only retry the INITIAL connect."""
@@ -153,8 +175,8 @@ async def run(pool: asyncpg.Pool, connector: ConnectorClient, account: str) -> N
             logger.error("NATS connect failed (%s) — retrying in 5s", e)
             await asyncio.sleep(5)
 
-    logger.info("NATS connected (%s); subscribing to %s and %s for account=%s",
-                nats_url, SUBJECT, EDIT_SUBJECT, account)
+    logger.info("NATS connected (%s); subscribing to %s for account=%s",
+                nats_url, ", ".join(STREAM_SUBJECTS), account)
 
     async def _cb(msg):
         try:
@@ -172,19 +194,42 @@ async def run(pool: asyncpg.Pool, connector: ConnectorClient, account: str) -> N
             return
         await _handle_edit(event, pool, account)
 
+    async def _keyboard_cb(msg):
+        try:
+            event = json.loads(msg.data)
+        except Exception as e:
+            logger.warning("bad NATS keyboard payload: %s", e)
+            return
+        await _handle_keyboard(event, pool, account)
+
     try:
         js = nc.jetstream()
         try:
             await js.add_stream(
-                name=STREAM, subjects=[SUBJECT, EDIT_SUBJECT],
+                name=STREAM, subjects=STREAM_SUBJECTS,
                 storage=StorageType.FILE, retention=RetentionPolicy.LIMITS,
                 discard=DiscardPolicy.OLD, max_age=STREAM_MAX_AGE_S,
                 max_bytes=STREAM_MAX_BYTES,
             )
         except Exception as e:
             # Exists with another config (the other account's sync wins the race,
-            # or an operator tuned it): use it as it is if it is there.
-            await js.stream_info(STREAM)
+            # an operator tuned it, or a stream created before DGX-2452): keep
+            # its config, but make sure every subject we consume is captured —
+            # a subject outside the stream is dropped without a trace.
+            info = await js.stream_info(STREAM)
+            existing = list(getattr(info.config, "subjects", None) or [])
+            missing = [subj for subj in STREAM_SUBJECTS if subj not in existing]
+            if missing:
+                cfg = info.config
+                cfg.subjects = existing + missing
+                try:
+                    await js.update_stream(config=cfg)
+                    logger.info("JetStream stream %s updated with subjects %s", STREAM, missing)
+                except Exception as ue:
+                    logger.warning(
+                        "JetStream stream %s could not add subjects %s (%s): those events will be dropped",
+                        STREAM, missing, ue,
+                    )
             logger.info("JetStream stream %s already present (%s)", STREAM, e)
         # Auto-ack after the callback returns; a raise is redelivered (max MAX_DELIVER).
         # One config per call: nats-py fills filter/deliver subject into the object.
@@ -193,11 +238,15 @@ async def run(pool: asyncpg.Pool, connector: ConnectorClient, account: str) -> N
         await js.subscribe(EDIT_SUBJECT, durable=f"telegram-sync-{account}-edit",
                            stream=STREAM, cb=_edit_cb,
                            config=ConsumerConfig(max_deliver=MAX_DELIVER))
+        await js.subscribe(KEYBOARD_SUBJECT, durable=f"telegram-sync-{account}-keyboard",
+                           stream=STREAM, cb=_keyboard_cb,
+                           config=ConsumerConfig(max_deliver=MAX_DELIVER))
         logger.info("JetStream durable consumers attached for account=%s", account)
     except Exception as e:
         logger.warning("JetStream unavailable (%s): core subscribe, at-most-once", e)
         await nc.subscribe(SUBJECT, cb=_cb)
         await nc.subscribe(EDIT_SUBJECT, cb=_edit_cb)
+        await nc.subscribe(KEYBOARD_SUBJECT, cb=_keyboard_cb)
 
     # Keep the task alive forever; nats-py handles reconnects under the hood.
     try:

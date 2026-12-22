@@ -138,6 +138,62 @@ def message_type_of(m: dict) -> str:
     return str(m.get("messageType") or "TEXT").lower()
 
 
+def inline_keyboard_of(m: dict) -> Optional[list]:
+    """Stored inline keyboard (DGX-2452) from a connector message/event, or None.
+
+    Accepts the additive `inlineKeyboard` (connector storage shape: type is
+    callback | url | unsupported) and the REST/history `inlineButtons` (type
+    is the raw mtcute kind, e.g. callback | url | webview). Returns a list of
+    rows of buttons ({type, text, dataB64?/url?/kind?}) in Telegram order;
+    [] is a valid "keyboard removed" snapshot; None when the field is absent
+    or malformed (never a silent clear)."""
+    raw = m.get("inlineKeyboard")
+    if raw is None:
+        raw = m.get("inlineButtons")
+    if not isinstance(raw, list):
+        return None
+    rows: list = []
+    for row in raw:
+        if not isinstance(row, list):
+            return None
+        buttons: list = []
+        for b in row:
+            if not isinstance(b, dict):
+                return None
+            text = b.get("text")
+            if not isinstance(text, str):
+                return None
+            kind = b.get("type")
+            if kind == "callback":
+                data_b64 = b.get("dataB64")
+                if b.get("requiresPassword"):
+                    buttons.append({"type": "unsupported", "kind": "callback_password", "text": text})
+                elif isinstance(data_b64, str) and data_b64:
+                    buttons.append({"type": "callback", "text": text, "dataB64": data_b64})
+                else:
+                    buttons.append({"type": "unsupported", "kind": "callback_no_data", "text": text})
+            elif kind == "url":
+                url = b.get("url")
+                if not isinstance(url, str) or not url:
+                    return None
+                buttons.append({"type": "url", "text": text, "url": url})
+            elif kind == "unsupported":
+                btn_kind = b.get("kind")
+                buttons.append({
+                    "type": "unsupported",
+                    "kind": btn_kind if isinstance(btn_kind, str) and btn_kind else "unknown",
+                    "text": text,
+                })
+            elif isinstance(kind, str) and kind:
+                # Raw mtcute kind (REST/history inlineButtons): not clickable here.
+                buttons.append({"type": "unsupported", "kind": kind, "text": text})
+            else:
+                return None
+        if buttons:
+            rows.append(buttons)
+    return rows
+
+
 def to_insert_kwargs(m: dict) -> Optional[dict]:
     """Build kwargs for db.insert_message from a connector message dict.
     Returns None if the object is missing the ids we key on."""
@@ -168,6 +224,7 @@ def to_insert_kwargs(m: dict) -> Optional[dict]:
         "topic_id": _int_or_none(m.get("topicId")),
         "needs_transcription": mt in TRANSCRIBE_TYPES,
         "poll": m.get("poll") or None,
+        "inline_keyboard": inline_keyboard_of(m) or None,
     }
 
 
@@ -193,6 +250,25 @@ def to_edit_kwargs(e: dict) -> Optional[dict]:
         "edited_at": iso_utc(parse_ts(e.get("editedAt"))),
         "source": source,
         "actor": actor,
+    }
+
+
+def to_keyboard_kwargs(e: dict) -> Optional[dict]:
+    """Build kwargs for db.apply_keyboard_change from a telegram.MessageKeyboardChanged
+    event (DGX-2452). None when the ids or the keyboard snapshot are malformed."""
+    chat_id = _int_or_none(e.get("conversationId"))
+    tg_msg_id = _int_or_none(e.get("telegramMessageId"))
+    raw = e.get("inlineKeyboard")
+    if chat_id is None or tg_msg_id is None or not isinstance(raw, list):
+        return None
+    keyboard = inline_keyboard_of({"inlineKeyboard": raw})
+    if keyboard is None:
+        return None
+    return {
+        "chat_id": chat_id,
+        "telegram_message_id": tg_msg_id,
+        "inline_keyboard": keyboard,
+        "edited_at": iso_utc(parse_ts(e.get("editDate"))),
     }
 
 

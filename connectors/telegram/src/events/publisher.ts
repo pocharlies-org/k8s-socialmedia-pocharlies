@@ -1,5 +1,6 @@
 import { connect, NatsConnection, StringCodec, ConnectionOptions } from 'nats';
 import pino from 'pino';
+import type { StoredKeyboard } from '../message-keyboard';
 
 export interface TelegramMessageReceivedEvent {
   eventType: 'TelegramMessageReceived';
@@ -32,6 +33,51 @@ export interface TelegramMessageReceivedEvent {
   chatTitle?: string;
   /** Poll definition for a POLL message; see TelegramMessage.poll. */
   poll?: { question: string; options: string[]; multiple: boolean };
+  /** Inline keyboard in storage shape (DGX-2452); absent when there is none. */
+  inlineKeyboard?: StoredKeyboard;
+}
+
+/**
+ * An inline keyboard changed on a bot message (DGX-2452): Telegram dispatched
+ * an edit that added, swapped or removed the buttons, possibly without
+ * changing the text (which MessageEdited skips by dedup). Full snapshot:
+ * `inlineKeyboard` [] means the keyboard was removed.
+ */
+// CONTRACT: nats.telegram-connector.message-keyboard-changed.v1
+export const TELEGRAM_MESSAGE_KEYBOARD_CHANGED_SUBJECT = 'telegram.MessageKeyboardChanged';
+
+export interface TelegramMessageKeyboardChangedEvent {
+  eventType: 'TelegramMessageKeyboardChanged';
+  /** CONNECTOR_ACCOUNT of the emitting connector, the same filter as MessageReceived. */
+  account: string;
+  conversationId: string;
+  telegramMessageId: string;
+  inlineKeyboard: StoredKeyboard;
+  /** ISO-8601; Telegram's edit date. */
+  editDate: string;
+  isOutbound: boolean;
+}
+
+/** A keyboard edit (TelegramKeyboardChange) stamped with the account. */
+export function toMessageKeyboardChangedEvent(
+  account: string,
+  change: {
+    conversationId: string;
+    telegramMessageId: string;
+    inlineKeyboard: StoredKeyboard;
+    editDate: Date;
+    isOutbound: boolean;
+  }
+): TelegramMessageKeyboardChangedEvent {
+  return {
+    eventType: 'TelegramMessageKeyboardChanged',
+    account,
+    conversationId: change.conversationId,
+    telegramMessageId: change.telegramMessageId,
+    inlineKeyboard: change.inlineKeyboard,
+    editDate: change.editDate.toISOString(),
+    isOutbound: change.isOutbound,
+  };
 }
 
 /**
@@ -214,6 +260,32 @@ export class TelegramEventPublisher {
       return true;
     } catch (error) {
       this.logger.error(`Failed to publish message edited: ${String(error)}`);
+      this.markDisconnected();
+      return false;
+    }
+  }
+
+  /**
+   * Publish a keyboard changed event (same no-op-while-down contract). Returns
+   * whether it was handed to NATS.
+   */
+  publishMessageKeyboardChanged(event: TelegramMessageKeyboardChangedEvent): boolean {
+    if (!this.nc || !this.connected) {
+      this.logger.warn(
+        `NATS not connected, skipping message keyboard changed event for ${event.conversationId}/${event.telegramMessageId}`
+      );
+      return false;
+    }
+
+    try {
+      this.nc.publish(
+        TELEGRAM_MESSAGE_KEYBOARD_CHANGED_SUBJECT,
+        this.sc.encode(JSON.stringify(event))
+      );
+      this.logger.debug(`Published event to ${TELEGRAM_MESSAGE_KEYBOARD_CHANGED_SUBJECT}`);
+      return true;
+    } catch (error) {
+      this.logger.error(`Failed to publish message keyboard changed: ${String(error)}`);
       this.markDisconnected();
       return false;
     }

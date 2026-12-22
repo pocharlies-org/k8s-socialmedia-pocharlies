@@ -1,11 +1,21 @@
 import express from 'express';
 import { dashboardUrl } from './dashboard-notifier';
-import { PostgresCredentialStore, credentialSessionKeyFromEnv, requireConnectorSecret } from '@mcp-socialmedia/shared';
-import { TelegramClientWrapper, TelegramMessage, TelegramMessageEdit } from './telegram-client';
+import {
+  PostgresCredentialStore,
+  credentialSessionKeyFromEnv,
+  requireConnectorSecret,
+} from '@mcp-socialmedia/shared';
+import {
+  TelegramClientWrapper,
+  TelegramKeyboardChange,
+  TelegramMessage,
+  TelegramMessageEdit,
+} from './telegram-client';
 import {
   TelegramEventPublisher,
   TelegramMessageReceivedEvent,
   toMessageEditedEvent,
+  toMessageKeyboardChangedEvent,
 } from './events/publisher';
 import { createRouter } from './api/controller';
 import { createPublicRouter } from './api/public-routes';
@@ -164,6 +174,7 @@ async function main() {
       chatType: message.chatType,
       chatTitle: message.chatTitle,
       poll: message.poll,
+      ...(message.inlineKeyboard ? { inlineKeyboard: message.inlineKeyboard } : {}),
     };
 
     await eventPublisher.publishMessageReceived(event);
@@ -172,6 +183,13 @@ async function main() {
   // Edits Telegram tells us about (a contact's, our phone's) → telegram-sync.
   client.on('messageEdited', (edit: TelegramMessageEdit) => {
     eventPublisher.publishMessageEdited(toMessageEditedEvent(CONNECTOR_ACCOUNT, edit));
+  });
+
+  // Keyboard changes on bot messages (DGX-2452) → telegram-sync.
+  client.on('messageKeyboardChanged', (change: TelegramKeyboardChange) => {
+    eventPublisher.publishMessageKeyboardChanged(
+      toMessageKeyboardChangedEvent(CONNECTOR_ACCOUNT, change)
+    );
   });
 
   // Connect to Telegram

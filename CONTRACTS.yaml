@@ -783,6 +783,28 @@ contracts:
       on VOICE/AUDIO rows (their content is the transcription). The pairing pool (telegram-pairing) never
       publishes it. The subject, the field names and the source values are contract: changing any is breaking
       — a new `.v2` entry beside this one.'
+  - id: nats.telegram-connector.message-keyboard-changed.v1
+    kind: routing-key
+    value: telegram.MessageKeyboardChanged
+    role: provider
+    files:
+      - connectors/telegram/src/events/publisher.ts
+    status: active
+    note:
+      'DGX-2452. Core-NATS subject published by the house Telegram connectors for every keyboard change of a
+      bot message: a Telegram-dispatched edit over a message that carries an inline keyboard now, or whose
+      sender is a bot or via_bot (covers adding, swapping and removing the buttons; removal arrives as
+      inlineKeyboard: []). Full snapshot, no state needed. Payload JSON {eventType: "TelegramMessageKeyboardChanged",
+      account (CONNECTOR_ACCOUNT), conversationId (marked chat id), telegramMessageId, inlineKeyboard (rows
+      in Telegram order; each button {type: callback|url|unsupported, text, dataB64? | url? | kind?}),
+      editDate (ISO-8601), isOutbound}. The same additive `inlineKeyboard` field rides on TelegramMessageReceived
+      (and on the connector REST message next to the unchanged inlineButtons field). Consumer: telegram-sync
+      (one instance per account, filtering on `account`), which updates only metadata.inline_keyboard and
+      metadata.inline_keyboard_at on the row [<account>:]tg_<chat>_<msg> (no change when the snapshot equals
+      the stored one, [] never clears a row with no keyboard recorded, an older editDate never overwrites a
+      newer one); content, is_edited and edit_history are untouched. Migration 059 makes a keyboard change
+      bump sync_seq and announce message_updated {kind: edit}. The subject, the field names and the button
+      shape are contract: changing any is breaking — a new `.v2` entry beside this one.'
   - id: nats.telegram-sync.jetstream-stream.v1
     kind: queue
     value: telegram
@@ -791,13 +813,15 @@ contracts:
       - connectors/telegram-sync/sync/nats_consumer.py
     status: active
     note: 'DGX-2202. JetStream stream `telegram` (file storage, limits retention, discard old, max_age 72 h,
-      max_bytes 256 MiB) over the core subjects telegram.MessageReceived and telegram.MessageEdited, declared
-      idempotently by telegram-sync on start (the publisher is unchanged: a stream also stores plain core
-      publishes, and core subscribers keep receiving them). Read through durable push consumers
-      telegram-sync-<account> (MessageReceived) and telegram-sync-<account>-edit (MessageEdited), auto-ack
-      after the handler, max_deliver 5: what the connector publishes while the sync is down is delivered when
-      it returns. The stream name and the durable names are contract: renaming either orphans the stored
-      backlog — a new `.v2` entry beside this one.'
+      max_bytes 256 MiB) over the core subjects telegram.MessageReceived, telegram.MessageEdited and — since
+      DGX-2452 — telegram.MessageKeyboardChanged, declared idempotently by telegram-sync on start (a stream
+      that already exists keeps its config and gets any missing subject added with update_stream; the
+      publisher is unchanged: a stream also stores plain core publishes, and core subscribers keep receiving
+      them). Read through durable push consumers telegram-sync-<account> (MessageReceived),
+      telegram-sync-<account>-edit (MessageEdited) and telegram-sync-<account>-keyboard
+      (MessageKeyboardChanged), auto-ack after the handler, max_deliver 5: what the connector publishes while
+      the sync is down is delivered when it returns. The stream name and the durable names are contract:
+      renaming either orphans the stored backlog — a new `.v2` entry beside this one.'
   - id: http.telegram-connector.send-idempotency.v1
     kind: http-route
     value: Idempotency-Key
@@ -1032,12 +1056,15 @@ contracts:
     status: active
     note:
       'HMAC-signed route of the house Telegram connectors (telegram-connector, telegram-connector-professional).
-      POST /api/v1/messages/callback (click an inline callback button), consumed by the MCP tool social_click_interaction.
-      Body {chatId, messageId, data | dataB64, timeoutMs?, fireAndForget?}; 200 {clicked: true, answer}.
+      POST /api/v1/messages/callback (click an inline callback button), consumed by the MCP tool social_click_interaction
+      and, since DGX-2452, by dgx-messages (POST /api/messages/messages/{id}/callback, dataB64 from the stored keyboard).
+      Body {chatId, messageId, data | dataB64, timeoutMs?, fireAndForget?}; 200 {clicked: true, answer: {alert,
+      hasUrl, nativeUi, message, url, cacheTime}}.
       403 disabled_sending {error, failureClass} before Telegram is touched when ENABLE_SENDING is set to
       anything but "true" or EMERGENCY_DISABLE_SENDING=true (unset ENABLE_SENDING = on), the gate of http.telegram-connector.messages-edit.v1.
-      Registered with the sending gate (the route predates the registry). The path, the body fields and
-      the 200 shape are contract: changing any is breaking — a new `.v2` entry beside this one.'
+      503 disconnected when Telegram is not connected; 504 provider_timeout when the bot did not answer the
+      callback in time (DGX-2452, additive). Registered with the sending gate (the route predates the registry).
+      The path, the body fields and the 200 shape are contract: changing any is breaking — a new `.v2` entry beside this one.'
   - id: http.telegram-connector.messages-delete.v1
     kind: http-route
     value: /messages/:chatId/:msgId
