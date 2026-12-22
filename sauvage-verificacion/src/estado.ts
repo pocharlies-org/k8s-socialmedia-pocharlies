@@ -77,19 +77,25 @@ export const EXCLUIDOS = new Set(['8425738595']);
 export interface VeredictoActual {
   userId: string;
   verdict: Veredicto;
+  /** Texto bruto guardado con el veredicto (INFRA-1831: causa del fallo tecnico). */
+  rawText?: string;
 }
 
 /** Miembros auditados hoy (el total del informe cuadra con el del barrido). */
 export async function auditadosDesde(db: EstadoDb, account: string): Promise<VeredictoActual[]> {
   const { rows } = await db.query(
-    `SELECT DISTINCT ON (user_id) user_id, verdict
+    `SELECT DISTINCT ON (user_id) user_id, verdict, raw_text
        FROM savage_verdicts
       WHERE account = $1 AND audited_at >= date_trunc('day', now())
       ORDER BY user_id, audited_at DESC`,
     [account]
   );
   return rows
-    .map(r => ({ userId: String(r.user_id), verdict: r.verdict as Veredicto }))
+    .map(r => ({
+      userId: String(r.user_id),
+      verdict: r.verdict as Veredicto,
+      rawText: r.raw_text === null || r.raw_text === undefined ? undefined : String(r.raw_text),
+    }))
     .filter(v => !EXCLUIDOS.has(v.userId));
 }
 

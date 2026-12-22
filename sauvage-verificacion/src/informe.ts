@@ -1,6 +1,12 @@
 import { ConnectorClient, type Participante } from './connector-client';
 import type { EstadoDb } from './estado';
-import { auditadosDesde, estadoModeracion, reingresosHoy, type EstadoModeracion } from './estado';
+import {
+  auditadosDesde,
+  estadoModeracion,
+  reingresosHoy,
+  type EstadoModeracion,
+  type VeredictoActual,
+} from './estado';
 
 /**
  * Informe diario a Dani (C5), por la cuenta personal.
@@ -9,10 +15,12 @@ import { auditadosDesde, estadoModeracion, reingresosHoy, type EstadoModeracion 
  *   incumplidores — sin_cara de hoy: expulsados por B tras su aviso (C3).
  *   reingresos    — readmisiones CONFIRMADAS hoy por la lista de
  *                   participantes (C4, savage_actions confirmado=true).
- *   pendientes    — no_auditar de hoy: sin veredicto usable (504, modelo, no
- *                   parseable); se reintentan en la proxima pasada.
- *   ambiguedades  — dudoso de hoy: sin foto visible para la cuenta o foto que
- *                   el modelo no pudo decidir.
+ *   pendientes    — fallos tecnicos de hoy, cada uno con su causa: no_auditar
+ *                   (403 privacidad, 504 plazo, error de descarga, modelo) y
+ *                   dudoso por 404 sin fotos visibles. No son juicios del
+ *                   modelo y no se presentan como ambiguedad (INFRA-1831).
+ *   ambiguedades  — dudoso real del modelo: la foto existe pero no permite
+ *                   decidir.
  *   candidatos    — INFRA-1756: incumplidores dentro del grupo con user_id y
  *                   motivo, pendientes de la confirmacion de Dani (la pasada
  *                   ya no expulsa por si sola).
@@ -38,6 +46,20 @@ export interface ApartadosInforme {
    * candidato `sin_cara` dentro del grupo sin `dm` ni `ban` sale en `sinAccion`.
    */
   moderacion?: EstadoModeracion;
+}
+
+/** Causa de fallo tecnico con la que la pasada marco un veredicto (INFRA-1831). */
+function esFalloDescarga(v: VeredictoActual): boolean {
+  return (
+    v.verdict === 'no_auditar' ||
+    (v.verdict === 'dudoso' && (v.rawText ?? '').startsWith('sin fotos visibles'))
+  );
+}
+
+function causaTecnica(v: VeredictoActual): string | null {
+  const texto = (v.rawText ?? '').replace(/\s+/g, ' ').trim();
+  if (!texto) return null;
+  return texto.length > 120 ? `${texto.slice(0, 117)}...` : texto;
 }
 
 export function construirInforme(d: ApartadosInforme): string {
@@ -128,8 +150,15 @@ export async function reunirInforme(
         : undefined,
     incumplidores: hoy.filter(v => v.verdict === 'sin_cara').map(v => nombre(v.userId)),
     reingresos: reingresos.map(nombre),
-    pendientes: hoy.filter(v => v.verdict === 'no_auditar').map(v => nombre(v.userId)),
-    ambiguedades: hoy.filter(v => v.verdict === 'dudoso').map(v => nombre(v.userId)),
+    pendientes: hoy
+      .filter(esFalloDescarga)
+      .map(v => {
+        const causa = causaTecnica(v);
+        return causa ? `${nombre(v.userId)} — ${causa}` : nombre(v.userId);
+      }),
+    ambiguedades: hoy
+      .filter(v => v.verdict === 'dudoso' && !esFalloDescarga(v))
+      .map(v => nombre(v.userId)),
     moderacion,
   };
 }

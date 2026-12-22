@@ -244,3 +244,36 @@ test('INFRA-1777: una lista leida que no cuadra con el total declarado sale marc
     /^Informe Sauvage .* total=344 auditados=0 · LECTURA INCOMPLETA \(leidos=190 de 344\)$/m
   );
 });
+
+// INFRA-1831: un fallo tecnico de descarga no es una ambiguedad del modelo;
+// va a pendientes con su causa, y solo el dudoso real del modelo queda en
+// ambiguedades.
+test('INFRA-1831: los fallos de descarga van a pendientes con su causa y no a ambiguedades', async () => {
+  const db: EstadoDb = {
+    query: async sql => {
+      if (sql.includes('savage_actions')) return { rows: [] };
+      if (sql.includes('date_trunc')) assert.match(sql, /raw_text/, 'auditadosDesde lee la causa guardada');
+      return {
+        rows: [
+          { user_id: '1055788859', verdict: 'dudoso', raw_text: 'sin fotos visibles para la cuenta (404)' },
+          { user_id: '2', verdict: 'no_auditar', raw_text: 'fotos de perfil no visibles por privacidad (403)' },
+          { user_id: '3', verdict: 'no_auditar', raw_text: 'descarga de fotos cortada por el plazo del conector (504)' },
+          { user_id: '4', verdict: 'no_auditar', raw_text: 'vision_http_500 :: {"error":"x"}' },
+          { user_id: '5', verdict: 'dudoso', raw_text: 'foto 1/2: {"veredicto": "dudoso"}' },
+        ],
+      };
+    },
+  };
+  const nombres = new Map([['1055788859', 'Cb @cb2018']]);
+  const d = await reunirInforme(db, 'professional', nombres, new Set(['1055788859', '2', '3', '4', '5']));
+  assert.deepEqual(d.pendientes, [
+    '1055788859 (Cb @cb2018) — sin fotos visibles para la cuenta (404)',
+    '2 — fotos de perfil no visibles por privacidad (403)',
+    '3 — descarga de fotos cortada por el plazo del conector (504)',
+    '4 — vision_http_500 :: {"error":"x"}',
+  ]);
+  assert.deepEqual(d.ambiguedades, ['5'], 'solo el dudoso real del modelo');
+  const texto = construirInforme(d);
+  assert.match(texto, /^pendientes \(4\):$/m);
+  assert.match(texto, /^ambiguedades \(1\):$/m);
+});
