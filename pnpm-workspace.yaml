@@ -67,6 +67,10 @@ overrides:
   # and @mtcute/node 0.29.7, which ask for ws ^8 — 8.23.0 is inside that range. Drop this
   # entry when both parents lock 8.23.0 or later.
   ws@8: ^8.23.0
+  # CVE-2026-133245 (HIGH) is fixed in 8.1.1. parse5 is transitive through
+  # link-preview-js -> cheerio 1.0.0-rc.11, which pins ^7.0.0 and has no 7.x fix;
+  # 8.1.1 is ESM-only and the packages importing it run as ESM (Node 22).
+  parse5: ^8.1.1
 
 # pnpm >=10 blocks postinstall scripts unless listed here. Only the ones that
 # genuinely need to run are enabled, so the runtime images stay free of a native
