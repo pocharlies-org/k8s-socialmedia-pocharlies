@@ -216,6 +216,14 @@ solo con el id. `@sauvageadminbot` (8425738595) está excluido (`EXCLUIDOS` en
 incumplidor ni candidato. El conector lo devuelve con `isBot: false`, así que
 la exclusión va por id (INFRA-1777).
 
+El informe separa los fallos técnicos del juicio del modelo (INFRA-1831): el
+apartado `pendientes` lista los veredictos `no_auditar` (privacidad 403, plazo
+504, error de descarga o del modelo) **y** los `dudoso` cuya causa es el 404
+`sin fotos visibles para la cuenta (404)`, cada uno con su causa tras ` — `.
+El apartado `ambiguedades` queda solo para el `dudoso` real del modelo (la
+foto existe y no permite decidir). Un fallo de descarga nunca se presenta como
+ambigüedad.
+
 La cabecera lleva `total=<miembros> auditados=<veredictos de hoy>`. `total` es
 el número de miembros que declara Telegram para el grupo (`total` del contrato
 `chats-participants.v2`, con el bot incluido), no el número de veredictos: el
