@@ -432,6 +432,9 @@ images:
   # descarga de fotos espera el FLOOD_WAIT de Telegram (429, retryAfter) y repite (PR #726). Digest con crane.
   # INFRA-1831 21-12: v1.3.277 -> v1.3.278 (run 50924722193, deploy/prod@7f4a469f, build GREEN): el 403 por
   # privacidad de /peers/:id/photos se registra como no_auditar, no como dudoso «sin fotos visibles» (PR #734). Digest con crane.
+  # INFRA-1831 22-12: v1.3.278 -> v1.3.280 (run 51128518895, deploy/prod@865ac018, build GREEN): el informe
+  # separa fallos tecnicos con causa (pendientes) de ambiguedades reales del modelo (PR #736); incluye el
+  # override parse5 ^8.1.1 que desatasca el gate de Trivy (PR #737). Digest con crane.
   - name: harbor.e-dani.com/homelab/whatsappmcp-sauvage-verificacion
-    newTag: v1.3.278
-    digest: sha256:7815380043cd5fe0217a06297c9b15c06918ad971f8304ce0260f6d4bd771e7a
+    newTag: v1.3.280
+    digest: sha256:f115654d8d4d25fc7cc4891d28b0af0b3eadbe21577de99fbb22d0b3e20daf36
