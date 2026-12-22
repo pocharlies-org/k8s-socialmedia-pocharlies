@@ -430,6 +430,8 @@ images:
   # informe no cuenta como candidato a quien tiene anulacion_manual (PR #723). Digest con crane.
   # SKIRM-890 20-12: v1.3.276 -> v1.3.277 (run 50653907547, deploy/prod@2815dfcd, build GREEN): la
   # descarga de fotos espera el FLOOD_WAIT de Telegram (429, retryAfter) y repite (PR #726). Digest con crane.
+  # INFRA-1831 21-12: v1.3.277 -> v1.3.278 (run 50924722193, deploy/prod@7f4a469f, build GREEN): el 403 por
+  # privacidad de /peers/:id/photos se registra como no_auditar, no como dudoso «sin fotos visibles» (PR #734). Digest con crane.
   - name: harbor.e-dani.com/homelab/whatsappmcp-sauvage-verificacion
-    newTag: v1.3.277
-    digest: sha256:51b4deb6a42b3831edc3839f8d95b7bbc8743d1196c33fa0252ea1ac43dff26d
+    newTag: v1.3.278
+    digest: sha256:7815380043cd5fe0217a06297c9b15c06918ad971f8304ce0260f6d4bd771e7a
