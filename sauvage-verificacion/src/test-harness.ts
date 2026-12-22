@@ -65,6 +65,7 @@ export function configBase(
     group: GRUPO,
     account: 'professional',
     connectorProUrl: 'http://connector.local:3002/api/v1',
+    connectorPersonalUrl: 'http://personal.local:3002/api/v1',
     connectorSecret: 's3creto',
     litellmUrl: 'http://litellm.local:4000/v1/chat/completions',
     litellmKey: 'k',

@@ -162,3 +162,48 @@ test('INFRA-1831: un 403 por privacidad no cuenta como «sin fotos visibles» (n
   assert.equal(fila?.params[2], 'no_auditar');
   assert.match(String(fila?.params[3]), /privacidad \(403\)/);
 });
+
+// INFRA-1831: Telegram devuelve 404 al bot cuando la foto no es visible para su
+// cuenta; la cuenta personal la da resolviendo por username. Si personal
+// tampoco la da (o no hay username), se conserva el 404 -> dudoso.
+test('INFRA-1831: el 404 del bot se rescata con el conector personal por username', async () => {
+  const db = dbFalsa();
+  const llamadas: string[] = [];
+  const fetchImpl = async (url: string) => {
+    llamadas.push(url);
+    if (url.includes('/participants')) {
+      return {
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            participants: [
+              { id: '1055788859', firstName: 'Cb', lastName: null, username: 'cb2018', isBot: false },
+              { id: '5174113415', firstName: 'SinUser', lastName: null, username: null, isBot: false },
+            ],
+            total: 2,
+          }),
+      };
+    }
+    if (url.includes('/photos')) {
+      if (url.startsWith('http://personal.local') && url.includes('/peers/cb2018/photos')) {
+        return { status: 200, text: async () => JSON.stringify({ photos: [{ data: 'Rk9UTw==', size: 4 }] }) };
+      }
+      return { status: 404, text: async () => '{"error":"No photos"}' };
+    }
+    return {
+      status: 200,
+      text: async () => JSON.stringify({ choices: [{ message: { content: '{"veredicto": "cara"}' } }] }),
+    };
+  };
+  const res = await ejecutarPasada(configBase(), db, fetchImpl as never);
+  assert.equal(res.auditados, 2);
+  assert.equal(res.noAuditados, 0);
+  const inserts = db.queries.filter(q => q.sql.includes('INSERT INTO savage_verdicts'));
+  const porId = new Map(inserts.map(q => [String(q.params[1]), q.params]));
+  assert.equal(porId.get('1055788859')?.[2], 'cara', 'la foto de personal deja a @cb2018 en cara');
+  assert.equal(porId.get('5174113415')?.[2], 'dudoso', 'sin username no hay respaldo y sigue dudoso');
+  assert.equal(porId.get('5174113415')?.[3], 'sin fotos visibles para la cuenta (404)');
+  const respaldos = llamadas.filter(u => u.startsWith('http://personal.local') && u.includes('/photos'));
+  assert.deepEqual(respaldos.length, 1, 'solo se pide respaldo al miembro con username');
+  assert.match(respaldos[0], /\/peers\/cb2018\/photos/);
+});

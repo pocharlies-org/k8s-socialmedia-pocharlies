@@ -51,7 +51,12 @@ ningún miembro ni expulsa a nadie; solo informa.
   de la descarga (corte del plazo del conector), un error del modelo o una
   salida no parseable = `no_auditar`, **nunca** `sin_cara`. La ruta incluye los
   avatares animados por su jpeg estático y, si el álbum no da foto descargable,
-  cae al avatar actual (lo que daba `peers-photo.v1`). Un 429
+  cae al avatar actual (lo que daba `peers-photo.v1`). INFRA-1831: si el bot
+  recibe 404/502 para un miembro con `@username`, la pasada reintenta la
+  descarga por el conector **personal** con ese username (mtcute lo resuelve
+  con `contacts.resolveUsername` aunque no tenga el peer en caché); si da foto,
+  se audita con ella y la causa del bot queda en el log `fotos respaldo
+  personal ID=`. Sin username no hay respaldo. Un 429
   (FLOOD_WAIT de Telegram) se espera lo que dice su `retryAfter` y se repite la
   descarga (SKIRM-890), con 15 min de espera en total por ejecución; el que no
   cabe queda `no_auditar` (`descarga de fallo (status=429)`). El
