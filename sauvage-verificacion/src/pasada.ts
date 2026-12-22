@@ -25,6 +25,8 @@ export interface ConfigPasada {
   group: string;
   account: string;
   connectorProUrl: string;
+  /** Conector de la cuenta personal: respaldo por username de fotos que el bot no ve. */
+  connectorPersonalUrl: string;
   connectorSecret: string;
   litellmUrl: string;
   litellmKey: string;
@@ -60,6 +62,9 @@ export function configDesdeEntorno(env: NodeJS.ProcessEnv): ConfigPasada {
     connectorProUrl:
       env.SAUVAGE_CONNECTOR_PRO_URL ??
       'http://telegram-connector-professional.whatsapp-mcp.svc.cluster.local:3002/api/v1',
+    connectorPersonalUrl:
+      env.SAUVAGE_CONNECTOR_PERSONAL_URL ??
+      'http://telegram-connector.whatsapp-mcp.svc.cluster.local:3002/api/v1',
     connectorSecret: secret,
     litellmUrl:
       env.LITELLM_CHAT_COMPLETIONS_URL ??
@@ -90,6 +95,11 @@ export async function ejecutarPasada(
 ): Promise<ResultadoPasada> {
   await cargarEstado(db);
   const pro = new ConnectorClient({ baseUrl: cfg.connectorProUrl, sharedSecret: cfg.connectorSecret, fetchImpl });
+  const personal = new ConnectorClient({
+    baseUrl: cfg.connectorPersonalUrl,
+    sharedSecret: cfg.connectorSecret,
+    fetchImpl,
+  });
 
   // INFRA-1777: los excluidos (el propio bot) ni se auditan ni cuentan en el total.
   const participantes = (await listarParticipantes(pro, cfg.group)).filter(p => !EXCLUIDOS.has(p.id));
@@ -108,7 +118,18 @@ export async function ejecutarPasada(
     }
     let verdict: Veredicto;
     let rawText: string;
-    const fotos = await descargarFotos(pro, p.id, { espera });
+    let fotos = await descargarFotos(pro, p.id, { espera });
+    // INFRA-1831: Telegram devuelve 404 al bot cuando la foto solo es visible
+    // para cuentas humanas (o 502 si el peer no está en caché). La cuenta
+    // personal resuelve por username sin caché (contacts.resolveUsername), así
+    // que se intenta como respaldo antes de dar el miembro por dudoso.
+    if (!fotos.ok && p.username && (fotos.clase === 'sin_foto' || fotos.clase === 'error')) {
+      const respaldo = await descargarFotos(personal, p.username, { espera });
+      if (respaldo.ok) {
+        console.log(`fotos respaldo personal ID=${p.id}`);
+        fotos = respaldo;
+      }
+    }
     if (!fotos.ok) {
       if (fotos.clase === 'sin_foto') {
         // Sin ninguna foto visible para la cuenta = dudoso (spec).
