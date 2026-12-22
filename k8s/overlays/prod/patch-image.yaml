@@ -275,9 +275,10 @@ spec:
         # DASHBOARD_ACCOUNT_STATE_URL activa. Digest del run publicado (no recalculado).
         # DGX-2192 12-12: v1.3.260 -> v1.3.261 (Release Production run 48930242962, GREEN): el cuerpo del aviso account-state conforme al contrato vivo del dashboard (PR #680). Digest por crane.
         # DGX-2364 19-12: v1.3.263 -> v1.3.274 (Release Production run 50547221744, GREEN, deploy/prod@32c150e9 = #719): el conector de Telegram manda los vídeos como InputMedia.video cuando el cuerpo trae video:true. Digest por crane.
+        # INFRA-1831 21-12: v1.3.274 -> v1.3.278 (Release Production run 50924722193, deploy/prod@7f4a469f, GREEN): GET /peers/:id/photos con avatar animado por su jpeg estático, fallback al avatar actual y 403 por privacidad (PR #734). Digest por crane.
         - name: telegram-connector
           # DGX-2202 12-12: -> v1.3.263 (Release Production run 49023124327, deploy/prod@203235c, GREEN): estado mtcute en SQLite sobre el PVC telegram-session-local-<cuenta> + updates.catchUp (#686). Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.274@sha256:f55deddc0cc76e78dcdce98c30c69c3c4925caaec2442c7039dd38506b4983d6
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.278@sha256:69d5854a02297ac9058da9d71ff2f6616dcba4729d5535aa3e8d4429f4ea9670
 ---
 # telegram-connector-professional was pinned ONLY by the `images:` block
 # (generated/connectors.yaml ships it `:latest`); explicit pin, same digest
@@ -315,9 +316,10 @@ spec:
         # el aviso de estado de cuenta (account-state, #677).
         # DGX-2192 12-12: avanza a v1.3.261 con la casa personal (mismo run 48930242962 y digest): cuerpo del aviso account-state conforme al contrato vivo (PR #680).
         # DGX-2364 19-12: v1.3.263 -> v1.3.274 (Release Production run 50547221744, GREEN, deploy/prod@32c150e9 = #719): el conector de Telegram manda los vídeos como InputMedia.video cuando el cuerpo trae video:true. Digest por crane.
+        # INFRA-1831 21-12: v1.3.274 -> v1.3.278 (Release Production run 50924722193, deploy/prod@7f4a469f, GREEN): GET /peers/:id/photos con avatar animado por su jpeg estático, fallback al avatar actual y 403 por privacidad (PR #734). Digest por crane.
         - name: telegram-connector
           # DGX-2202 12-12: -> v1.3.263 (Release Production run 49023124327, deploy/prod@203235c, GREEN): estado mtcute en SQLite sobre el PVC telegram-session-local-<cuenta> + updates.catchUp (#686). Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.274@sha256:f55deddc0cc76e78dcdce98c30c69c3c4925caaec2442c7039dd38506b4983d6
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.278@sha256:69d5854a02297ac9058da9d71ff2f6616dcba4729d5535aa3e8d4429f4ea9670
 ---
 # SC-1197 encendido — the pairing pools ran v1.3.57 (run 36135670213,
 # deploy/prod@115c066, the tip carrying #70..#85: the pairing entrypoints
