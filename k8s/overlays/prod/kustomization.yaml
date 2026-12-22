@@ -435,6 +435,8 @@ images:
   # INFRA-1831 22-12: v1.3.278 -> v1.3.280 (run 51128518895, deploy/prod@865ac018, build GREEN): el informe
   # separa fallos tecnicos con causa (pendientes) de ambiguedades reales del modelo (PR #736); incluye el
   # override parse5 ^8.1.1 que desatasca el gate de Trivy (PR #737). Digest con crane.
+  # INFRA-1831 22-12: v1.3.280 -> v1.3.281 (run 51154287486, build GREEN): respaldo por la cuenta personal
+  # (username) cuando el bot recibe 404/502 en /peers/:id/photos (PR #739). Digest con crane.
   - name: harbor.e-dani.com/homelab/whatsappmcp-sauvage-verificacion
-    newTag: v1.3.280
-    digest: sha256:f115654d8d4d25fc7cc4891d28b0af0b3eadbe21577de99fbb22d0b3e20daf36
+    newTag: v1.3.281
+    digest: sha256:8ceb3f5ddcf2ddb53ce237a80ca3ded0d0bd7e2dd3ac54f4560573f888714b2b
