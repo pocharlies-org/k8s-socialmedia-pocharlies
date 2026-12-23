@@ -183,10 +183,10 @@ export async function chatInforme(
 }
 
 /** Telegram rechaza mensajes de mas de 4096 caracteres; margen de 4000. */
-export const INFORME_TEXTO_MAX = 4000;
+const INFORME_TEXTO_MAX = 4000;
 
 /** Trocea por lineas en partes <= `max`; una linea mas larga se corta en bruto. */
-export function trocearTexto(texto: string, max = INFORME_TEXTO_MAX): string[] {
+function trocearTexto(texto: string, max = INFORME_TEXTO_MAX): string[] {
   if (texto.length <= max) return [texto];
   const partes: string[] = [];
   let actual = '';
