@@ -133,6 +133,7 @@ const cfg: ConfigModeracion = {
   group: '-1003365295248',
   account: 'professional',
   connectorProUrl: 'http://connector.invalid/api/v1',
+  connectorPersonalUrl: 'http://personal.invalid/api/v1',
   connectorSecret: 's',
   litellmUrl: 'http://litellm.invalid/v1/chat/completions',
   litellmKey: 'k',

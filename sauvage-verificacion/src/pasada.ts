@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ConnectorClient, descargarFotos, esperaFlood, listarParticipantes, type FetchFn, type FetchResponse } from './connector-client';
+import { ConnectorClient, buscadorFotos, listarParticipantes, type FetchFn, type FetchResponse } from './connector-client';
 import { cargarEstado, auditadosHoy, EXCLUIDOS, guardarVeredicto, registrarPasada, type EstadoDb } from './estado';
 import { veredictoHastaCara, type Veredicto } from './vision';
 
@@ -25,7 +25,7 @@ export interface ConfigPasada {
   group: string;
   account: string;
   connectorProUrl: string;
-  /** Conector de la cuenta personal: respaldo por username de fotos que el bot no ve. */
+  /** Conector de la cuenta personal: respaldo de las fotos que el bot no ve. */
   connectorPersonalUrl: string;
   connectorSecret: string;
   litellmUrl: string;
@@ -106,7 +106,7 @@ export async function ejecutarPasada(
   const total = participantes.length;
   const yaHoy = await auditadosHoy(db, cfg.account);
   mkdirSync(cfg.fotosDir, { recursive: true });
-  const espera = esperaFlood();
+  const buscarFotos = buscadorFotos(pro, personal, cfg.group);
 
   let auditados = 0;
   let noAuditados = 0;
@@ -118,35 +118,11 @@ export async function ejecutarPasada(
     }
     let verdict: Veredicto;
     let rawText: string;
-    let fotos = await descargarFotos(pro, p.id, { espera });
-    // INFRA-1831: Telegram devuelve 404 al bot cuando la foto solo es visible
-    // para cuentas humanas (o 502 si el peer no está en caché). La cuenta
-    // personal resuelve por username sin caché (contacts.resolveUsername), así
-    // que se intenta como respaldo antes de dar el miembro por dudoso.
-    if (!fotos.ok && p.username && (fotos.clase === 'sin_foto' || fotos.clase === 'error')) {
-      const respaldo = await descargarFotos(personal, p.username, { espera });
-      if (respaldo.ok) {
-        console.log(`fotos respaldo personal ID=${p.id}`);
-        fotos = respaldo;
-      }
-    }
+    const fotos = await buscarFotos(p.id, p.username);
     if (!fotos.ok) {
-      if (fotos.clase === 'sin_foto') {
-        // Sin ninguna foto visible para la cuenta = dudoso (spec).
-        verdict = 'dudoso';
-        rawText = 'sin fotos visibles para la cuenta (404)';
-      } else if (fotos.clase === 'privacidad') {
-        // INFRA-1831: Telegram no las da por privacidad; no es «sin fotos visibles».
-        verdict = 'no_auditar';
-        rawText = 'fotos de perfil no visibles por privacidad (403)';
-      } else if (fotos.clase === 'timeout') {
-        // Corte del plazo del conector (SKIRM-101): no auditar hoy, nunca incumplimiento.
-        verdict = 'no_auditar';
-        rawText = 'descarga de fotos cortada por el plazo del conector (504)';
-      } else {
-        verdict = 'no_auditar';
-        rawText = `descarga de fallo (status=${fotos.status})`;
-      }
+      // Sin foto para auditar nunca es un juicio: no_auditar con su causa (INFRA-1950).
+      verdict = 'no_auditar';
+      rawText = fotos.causa;
     } else {
       // INFRA-1655: todas las fotos en disco (evidencia) y vision en orden
       // hasta la primera `cara` — la cara puede estar en cualquier foto.

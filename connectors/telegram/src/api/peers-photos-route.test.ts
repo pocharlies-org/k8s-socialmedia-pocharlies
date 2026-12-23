@@ -218,3 +218,19 @@ test('un peer que Telegram rechaza (no es miss de caché) sigue fallando sin enu
   assert.equal(r.status, 502);
   assert.equal(fake.dialogsCalled, 0, 'nada que reindexar: no se enumeran 1000 dialogos en vano');
 });
+
+test('INFRA-1950: un peer que no esta en cache es 502, nunca el 404 de «sin foto»', async () => {
+  // La pasada distingue asi «la cuenta no ve foto» de «no pudo mirar», y lista
+  // los participantes antes de pedir por id al conector personal.
+  const fake = new FakeMtcute();
+  class MtPeerNotFoundError extends Error {}
+  fake.getPeer = async () => {
+    throw new MtPeerNotFoundError(`Peer ${PEER} is not found in local cache`);
+  };
+  const base = await serve(fake);
+
+  const r = await get(base, `/api/v1/peers/${PEER}/photos`);
+  assert.equal(r.status, 502);
+  assert.match(String(r.body.error), /not found in local cache/);
+  assert.equal(fake.dialogsCalled, 1, 'antes reconstruye la cache desde los dialogos');
+});

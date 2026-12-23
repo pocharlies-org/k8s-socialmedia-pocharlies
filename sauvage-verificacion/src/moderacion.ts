@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { ConnectorClient, descargarFotos, esperaFlood, listarParticipantes, type FetchFn } from './connector-client';
+import { ConnectorClient, buscadorFotos, listarParticipantes, type FetchFn } from './connector-client';
 import {
   accionesPorUsuario,
   anulacionManual,
@@ -62,6 +62,7 @@ export interface ConfigModeracion {
   group: string;
   account: string;
   connectorProUrl: string;
+  connectorPersonalUrl: string;
   connectorSecret: string;
   litellmUrl: string;
   litellmKey: string;
@@ -97,6 +98,9 @@ export function configModeracionDesdeEntorno(env: NodeJS.ProcessEnv): ConfigMode
     connectorProUrl:
       env.SAUVAGE_CONNECTOR_PRO_URL ??
       'http://telegram-connector-professional.whatsapp-mcp.svc.cluster.local:3002/api/v1',
+    connectorPersonalUrl:
+      env.SAUVAGE_CONNECTOR_PERSONAL_URL ??
+      'http://telegram-connector.whatsapp-mcp.svc.cluster.local:3002/api/v1',
     connectorSecret: secret,
     litellmUrl:
       env.LITELLM_CHAT_COMPLETIONS_URL ??
@@ -394,7 +398,12 @@ export function crearApiModeracion(
     fetchImpl,
   });
   const chat = encodeURIComponent(cfg.group);
-  const espera = esperaFlood();
+  const personal = new ConnectorClient({
+    baseUrl: cfg.connectorPersonalUrl,
+    sharedSecret: cfg.connectorSecret,
+    fetchImpl,
+  });
+  const buscarFotos = buscadorFotos(pro, personal, cfg.group);
   const ok = (r: { status: number; json: unknown }, que: string): unknown => {
     if (r.status !== 200) throw new Error(`${que} fallo status=${r.status} ${JSON.stringify(r.json ?? '')}`);
     return r.json;
@@ -407,13 +416,8 @@ export function crearApiModeracion(
     async reauditar(userId) {
       // INFRA-1655: la cara puede estar en cualquier foto del perfil; se
       // prueban en orden hasta la primera `cara` antes de dar por incumplido.
-      const fotos = await descargarFotos(pro, userId, { espera });
-      if (!fotos.ok) {
-        if (fotos.clase === 'sin_foto') return { verdict: 'dudoso', rawText: 'sin fotos visibles para la cuenta (404)' };
-        if (fotos.clase === 'privacidad') return { verdict: 'no_auditar', rawText: 'fotos de perfil no visibles por privacidad (403)' };
-        if (fotos.clase === 'timeout') return { verdict: 'no_auditar', rawText: 'descarga de fotos cortada por el plazo del conector (504)' };
-        return { verdict: 'no_auditar', rawText: `descarga de fallo (status=${fotos.status})` };
-      }
+      const fotos = await buscarFotos(userId);
+      if (!fotos.ok) return { verdict: 'no_auditar', rawText: fotos.causa };
       const v = await veredictoHastaCara(fotos.fotos, {
         url: cfg.litellmUrl,
         apiKey: cfg.litellmKey,

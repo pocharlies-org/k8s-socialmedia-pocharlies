@@ -16,8 +16,8 @@ import {
  *   reingresos    — readmisiones CONFIRMADAS hoy por la lista de
  *                   participantes (C4, savage_actions confirmado=true).
  *   pendientes    — fallos tecnicos de hoy, cada uno con su causa: no_auditar
- *                   (403 privacidad, 504 plazo, error de descarga, modelo) y
- *                   dudoso por 404 sin fotos visibles. No son juicios del
+ *                   (sin foto para el bot ni para personal, 403 privacidad,
+ *                   504 plazo, error de descarga, modelo). No son juicios del
  *                   modelo y no se presentan como ambiguedad (INFRA-1831).
  *   ambiguedades  — dudoso real del modelo: la foto existe pero no permite
  *                   decidir.
@@ -48,14 +48,7 @@ export interface ApartadosInforme {
   moderacion?: EstadoModeracion;
 }
 
-/** Causa de fallo tecnico con la que la pasada marco un veredicto (INFRA-1831). */
-function esFalloDescarga(v: VeredictoActual): boolean {
-  return (
-    v.verdict === 'no_auditar' ||
-    (v.verdict === 'dudoso' && (v.rawText ?? '').startsWith('sin fotos visibles'))
-  );
-}
-
+/** Causa que la pasada guardo con el veredicto (INFRA-1831). */
 function causaTecnica(v: VeredictoActual): string | null {
   const texto = (v.rawText ?? '').replace(/\s+/g, ' ').trim();
   if (!texto) return null;
@@ -151,13 +144,13 @@ export async function reunirInforme(
     incumplidores: hoy.filter(v => v.verdict === 'sin_cara').map(v => nombre(v.userId)),
     reingresos: reingresos.map(nombre),
     pendientes: hoy
-      .filter(esFalloDescarga)
+      .filter(v => v.verdict === 'no_auditar')
       .map(v => {
         const causa = causaTecnica(v);
         return causa ? `${nombre(v.userId)} — ${causa}` : nombre(v.userId);
       }),
     ambiguedades: hoy
-      .filter(v => v.verdict === 'dudoso' && !esFalloDescarga(v))
+      .filter(v => v.verdict === 'dudoso')
       .map(v => nombre(v.userId)),
     moderacion,
   };
