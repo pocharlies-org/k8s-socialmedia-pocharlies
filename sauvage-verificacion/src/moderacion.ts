@@ -441,9 +441,13 @@ export function crearApiModeracion(
       ok(await pro.post(`/chats/${chat}/unban`, { userId }), 'unban');
     },
     async add(userId) {
-      const json = ok(await pro.post(`/chats/${chat}/members`, { members: [userId] }), 'add') as {
-        missing?: unknown;
-      };
+      const res = await pro.post(`/chats/${chat}/members`, { members: [userId] });
+      // Telegram contesta USER_NOT_MUTUAL_CONTACT cuando el objetivo no es
+      // contacto mutuo y la cuenta no puede anadirle: es la misma situacion
+      // que `missing` (privacidad) -> enlace de invitacion por DM.
+      const error = String((res.json as { error?: unknown } | null)?.error ?? '');
+      if (res.status !== 200 && error.includes('USER_NOT_MUTUAL_CONTACT')) return { missing: true };
+      const json = ok(res, 'add') as { missing?: unknown };
       return { missing: Array.isArray(json?.missing) && json.missing.length > 0 };
     },
     async inviteLink() {

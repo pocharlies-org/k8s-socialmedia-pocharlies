@@ -814,3 +814,18 @@ test('reauditar (INFRA-1655): prueba las fotos del perfil en orden hasta la prim
   assert.match(v.rawText, /^foto 2\/2:/, 'la evidencia marca que foto dio la cara');
   assert.ok(llamadas.some(u => /\/peers\/7848737553\/photos\?limit=5$/.test(u)), 'baja las fotos por la ruta nueva');
 });
+
+
+// INFRA-1831: el add de Telegram responde 500 USER_NOT_MUTUAL_CONTACT cuando
+// el objetivo no es contacto mutuo; es la situacion de `missing` (enlace por DM),
+// no un fallo del miembro.
+test('INFRA-1831: USER_NOT_MUTUAL_CONTACT en el add se trata como missing (enlace de invitacion)', async () => {
+  const fetchImpl: FetchFn = async url => {
+    if (url.includes('/members')) {
+      return { status: 500, text: async () => JSON.stringify({ error: 'RpcError: USER_NOT_MUTUAL_CONTACT' }) };
+    }
+    throw new Error(`url no esperada: ${url}`);
+  };
+  const api = crearApiModeracion(cfg, fetchImpl);
+  assert.deepEqual(await api.add('1604472888'), { missing: true });
+});

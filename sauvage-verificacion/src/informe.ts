@@ -182,16 +182,50 @@ export async function chatInforme(
   return String(me.id);
 }
 
+/** Telegram rechaza mensajes de mas de 4096 caracteres; margen de 4000. */
+const INFORME_TEXTO_MAX = 4000;
+
+/** Trocea por lineas en partes <= `max`; una linea mas larga se corta en bruto. */
+function trocearTexto(texto: string, max = INFORME_TEXTO_MAX): string[] {
+  if (texto.length <= max) return [texto];
+  const partes: string[] = [];
+  let actual = '';
+  for (const linea of texto.split('\n')) {
+    const pieza = actual ? `${actual}\n${linea}` : linea;
+    if (pieza.length <= max) {
+      actual = pieza;
+      continue;
+    }
+    if (actual) {
+      partes.push(actual);
+      actual = '';
+    }
+    let resto = linea;
+    while (resto.length > max) {
+      partes.push(resto.slice(0, max));
+      resto = resto.slice(max);
+    }
+    actual = resto;
+  }
+  if (actual) partes.push(actual);
+  return partes;
+}
+
 export async function enviarInforme(
   personal: ConnectorClient,
   chatId: string,
   texto: string
 ): Promise<void> {
-  const res = await personal.post(`/messages/${encodeURIComponent(chatId)}`, { text: texto });
-  if (res.status !== 200) {
-    throw new Error(`informe no enviado status=${res.status} ${JSON.stringify(res.json ?? '')}`);
+  const partes = trocearTexto(texto);
+  for (let i = 0; i < partes.length; i++) {
+    const res = await personal.post(`/messages/${encodeURIComponent(chatId)}`, { text: partes[i] });
+    if (res.status !== 200) {
+      throw new Error(`informe no enviado status=${res.status} ${JSON.stringify(res.json ?? '')}`);
+    }
+    console.log(
+      `informe enviado chat=${chatId} parte=${i + 1}/${partes.length} total=${partes[i].length}`
+    );
   }
-  console.log(`informe enviado chat=${chatId} total=${texto.length}`);
 }
 
 /**

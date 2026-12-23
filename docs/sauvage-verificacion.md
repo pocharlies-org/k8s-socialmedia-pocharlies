@@ -207,7 +207,9 @@ clave `socialmedia` de LiteLLM tenga el alias alta (ver abajo).
 ## Destino del informe
 
 Por defecto el informe va al self-chat de la cuenta personal (el bot resuelve
-el id propio con `GET /api/v1/me`). `SAUVAGE_REPORT_CHAT_ID` en el manifiesto
+el id propio con `GET /api/v1/me`). Si pasa de 4000 caracteres se trocea por
+líneas en varios mensajes: Telegram rechaza los de más de 4096 (el informe del
+22-12 midió 5974 y los dos destinos devolvieron 500). `SAUVAGE_REPORT_CHAT_ID` en el manifiesto
 fija otro chat si el operador lo prefiere.
 `SAUVAGE_REPORT_DANI_CHAT_ID` (prod: `33285833`, el DM de Dani con el bot
 `professional`) añade un destino que va PRIMERO, por el conector
