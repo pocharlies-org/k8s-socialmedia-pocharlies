@@ -538,7 +538,7 @@ metadata:
   namespace: whatsapp-mcp
   annotations:
     external-dns.alpha.kubernetes.io/hostname: whatsapp.e-dani.com
-    external-dns.alpha.kubernetes.io/target: "57.129.17.172"
+    external-dns.alpha.kubernetes.io/target: "141.94.73.52,141.94.73.50,145.239.194.168,57.129.17.172"
     external-dns.alpha.kubernetes.io/cloudflare-proxied: "true"
 spec:
   entryPoints: [websecure]
