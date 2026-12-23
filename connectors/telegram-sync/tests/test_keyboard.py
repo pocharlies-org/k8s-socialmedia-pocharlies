@@ -139,6 +139,10 @@ ROWS = [
 ]
 
 
+async def _kb_row(pool, wa_id):
+    return await fetch_row(pool, wa_id, empty={})
+
+
 @needs_db
 def test_apply_keyboard_change_shape_idempotency_and_removal(monkeypatch):
     monkeypatch.setattr(db, "ACCOUNT", "personal")
@@ -148,7 +152,7 @@ def test_apply_keyboard_change_shape_idempotency_and_removal(monkeypatch):
             pool, -1001234567890, 42, KEYBOARD, "2026-12-22T10:00:00.000Z"
         )
         assert first is not None
-        content, edited, meta = await fetch_row(pool,"tg_-1001234567890_42")
+        content, edited, meta = await _kb_row(pool,"tg_-1001234567890_42")
         # Keyboard-only write: text, is_edited and the rest of metadata intact.
         assert (content, edited) == ("Select a provider:", False)
         assert meta["sender_name"] == "Hermes"
@@ -160,7 +164,7 @@ def test_apply_keyboard_change_shape_idempotency_and_removal(monkeypatch):
         assert await db.apply_keyboard_change(
             pool, -1001234567890, 42, KEYBOARD, "2026-12-22T10:01:00.000Z"
         ) is None
-        assert (await fetch_row(pool,"tg_-1001234567890_42"))[2]["inline_keyboard_at"] == "2026-12-22T10:00:00.000Z"
+        assert (await _kb_row(pool,"tg_-1001234567890_42"))[2]["inline_keyboard_at"] == "2026-12-22T10:00:00.000Z"
 
         # Menu step: same text, new buttons. An older editDate never overwrites.
         next_rows = [[{"type": "callback", "text": "Siguiente", "dataB64": "bXA6Mg=="}]]
@@ -170,7 +174,7 @@ def test_apply_keyboard_change_shape_idempotency_and_removal(monkeypatch):
         assert await db.apply_keyboard_change(
             pool, -1001234567890, 42, next_rows, "2026-12-22T10:05:00.000Z"
         ) is not None
-        _, _, meta = await fetch_row(pool,"tg_-1001234567890_42")
+        _, _, meta = await _kb_row(pool,"tg_-1001234567890_42")
         assert meta["inline_keyboard"] == next_rows
         assert meta["inline_keyboard_at"] == "2026-12-22T10:05:00.000Z"
 
@@ -178,21 +182,21 @@ def test_apply_keyboard_change_shape_idempotency_and_removal(monkeypatch):
         assert await db.apply_keyboard_change(
             pool, -1001234567890, 42, [], "2026-12-22T10:06:00.000Z"
         ) is not None
-        _, _, meta = await fetch_row(pool,"tg_-1001234567890_42")
+        _, _, meta = await _kb_row(pool,"tg_-1001234567890_42")
         assert meta["inline_keyboard"] == []
 
         # [] on a row that never had a keyboard recorded: not written.
         assert await db.apply_keyboard_change(
             pool, -1001234567890, 43, [], "2026-12-22T10:00:00.000Z"
         ) is None
-        _, _, meta = await fetch_row(pool,"tg_-1001234567890_43")
+        _, _, meta = await _kb_row(pool,"tg_-1001234567890_43")
         assert "inline_keyboard" not in meta
 
         # Unknown row and the other account are untouched.
         assert await db.apply_keyboard_change(
             pool, -1001234567890, 999, KEYBOARD, "2026-12-22T10:00:00.000Z"
         ) is None
-        assert "inline_keyboard" not in (await fetch_row(pool,"professional:tg_-1001234567890_42"))[2]
+        assert "inline_keyboard" not in (await _kb_row(pool,"professional:tg_-1001234567890_42"))[2]
 
     asyncio.run(with_rows(scenario, ROWS))
 
@@ -205,7 +209,7 @@ def test_apply_keyboard_change_professional_namespace(monkeypatch):
         assert await db.apply_keyboard_change(
             pool, -1001234567890, 42, KEYBOARD, "2026-12-22T10:00:00.000Z"
         ) is not None
-        assert (await fetch_row(pool,"professional:tg_-1001234567890_42"))[2]["inline_keyboard"] == KEYBOARD
-        assert "inline_keyboard" not in (await fetch_row(pool,"tg_-1001234567890_42"))[2]
+        assert (await _kb_row(pool,"professional:tg_-1001234567890_42"))[2]["inline_keyboard"] == KEYBOARD
+        assert "inline_keyboard" not in (await _kb_row(pool,"tg_-1001234567890_42"))[2]
 
     asyncio.run(with_rows(scenario, ROWS))
