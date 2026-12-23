@@ -461,7 +461,8 @@ spec:
             # mismos ids que empresa.freno.bots_ids de k8s-openclaw-qwen36-pocharlies). Una
             # cuenta que no esté en SOCIAL_COMPANY_ACCOUNTS es de persona: no les envía ni
             # les pulsa botones; leerlos sí.
-            - { name: SOCIAL_VETOED_TELEGRAM_BOT_IDS, value: "8900299624,9286730690" }
+            # El 1 es el canario: sirve para probar el veto sin tocar la alarma (no es de nadie).
+            - { name: SOCIAL_VETOED_TELEGRAM_BOT_IDS, value: "8900299624,9286730690,1" }
             - { name: SOCIAL_COMPANY_ACCOUNTS, value: "professional" }
             - { name: TELEGRAM_CONNECTOR_URL, value: "http://telegram-connector.whatsapp-mcp.svc.cluster.local:3002" }
             - { name: INSTAGRAM_CONNECTOR_URL, value: "http://instagram-connector.whatsapp-mcp.svc.cluster.local:3003" }
