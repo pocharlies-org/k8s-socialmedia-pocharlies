@@ -2458,7 +2458,11 @@ contracts:
       al desplegar. Consume dgx.app.alertas.v1 con nivel=normal (clase de máquina `notificaciones`)
       desde el dispatch de mcp-server y el CronJob notification-digest. DGX-2144: el dispatch añade
       destino=messages (dgx.app.alertas.destino-messages.v1) — el aviso de mensajes nuevos entra solo
-      por Messages+; el digest sigue difundiendo como hasta ahora (sin destino)."
+      por Messages+; el digest sigue difundiendo como hasta ahora (sin destino). INFRA-1921: una cuenta
+      de persona (toda la que no esté en SOCIAL_COMPANY_ACCOUNTS) no puede escribir ni pulsar en los bots
+      de Telegram de SOCIAL_VETOED_TELEGRAM_BOT_IDS; esas llamadas responden forbidden, igual que un toque
+      cuyo mensaje no está en el chat nombrado o un destino que no resuelve a número. Mismos nombres de
+      tool y esquemas: el digest no cambia."
   - id: http.whatsapp-connector.auth-qr.v2
     kind: http-route
     value: /api/v2/auth/qr
