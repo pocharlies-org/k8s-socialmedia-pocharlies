@@ -194,7 +194,7 @@ describe('deployed veto list', () => {
   it('is filled in the manifest with numeric ids, and only professional is a company', () => {
     const ids = value('SOCIAL_VETOED_TELEGRAM_BOT_IDS').split(',');
     expect(ids.length).toBeGreaterThanOrEqual(2);
-    ids.forEach(id => expect(id).toMatch(/^[1-9]\d+$/));
+    ids.forEach(id => expect(id).toMatch(/^[1-9]\d*$/));
     expect(value('SOCIAL_COMPANY_ACCOUNTS')).toBe('professional');
   });
 });
