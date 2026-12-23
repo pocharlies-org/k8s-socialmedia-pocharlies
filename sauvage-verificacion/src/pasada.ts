@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConnectorClient, buscadorFotos, listarParticipantes, type FetchFn, type FetchResponse } from './connector-client';
 import { cargarEstado, auditadosHoy, EXCLUIDOS, guardarVeredicto, registrarPasada, type EstadoDb } from './estado';
+import { configComun } from './config';
 import { veredictoHastaCara, type Veredicto } from './vision';
 
 /**
@@ -48,29 +49,15 @@ export function configDesdeEntorno(env: NodeJS.ProcessEnv): ConfigPasada {
   if (!promptVision.trim()) {
     throw new Error(`criterio de vision vacio o ilegible en ${promptFile}`);
   }
-  const secret = env.CONNECTOR_SHARED_SECRET ?? '';
-  if (!secret) throw new Error('CONNECTOR_SHARED_SECRET vacio');
-  const key = env.OPENAI_API_KEY ?? '';
-  if (!key) throw new Error('OPENAI_API_KEY vacio (clave socialmedia de LiteLLM)');
+  const comun = configComun(env);
+  if (!comun.connectorSecret) throw new Error('CONNECTOR_SHARED_SECRET vacio');
+  if (!comun.litellmKey) throw new Error('OPENAI_API_KEY vacio (clave socialmedia de LiteLLM)');
   if (!env.DATABASE_URL) throw new Error('DATABASE_URL vacio');
   // SKIRM-886: opencode 2 exporta el id de su sesion a cada comando de su
   // herramienta de shell (lo dice la descripcion de la herramienta).
   const sesion = env.OPENCODE_SESSION_ID ?? '';
   return {
-    group: env.SAUVAGE_GROUP_ID ?? '-1003365295248',
-    account: env.SAUVAGE_ACCOUNT ?? 'professional',
-    connectorProUrl:
-      env.SAUVAGE_CONNECTOR_PRO_URL ??
-      'http://telegram-connector-professional.whatsapp-mcp.svc.cluster.local:3002/api/v1',
-    connectorPersonalUrl:
-      env.SAUVAGE_CONNECTOR_PERSONAL_URL ??
-      'http://telegram-connector.whatsapp-mcp.svc.cluster.local:3002/api/v1',
-    connectorSecret: secret,
-    litellmUrl:
-      env.LITELLM_CHAT_COMPLETIONS_URL ??
-      'http://litellm.litellm.svc.cluster.local:4000/v1/chat/completions',
-    litellmKey: key,
-    visionModel: env.SAUVAGE_VISION_MODEL ?? 'local-flash-uncensored',
+    ...comun,
     promptVision,
     fotosDir: env.SAUVAGE_FOTOS_DIR ?? '/tmp/sauvage-fotos',
     sesionOpencode: /^ses_[A-Za-z0-9]+$/.test(sesion) ? sesion : null,
