@@ -71,11 +71,13 @@ spec:
   policyTypes:
     - Ingress
 ---
-# INFRA-1921: mcp-sse (3010) sin el rango de pods. Ese 10.42.0.0/16 está por el
-# source NAT de flannel de traefik-edge (hostNetwork, INFRA-560), que no sirve
-# mcp-sse: su único host es mcp-socialmedia.lan (traefik-lan, un pod normal). El
-# gateway entra por whatsapp-mcp-allow-agentgateway (repo del gateway); 100.64/10
-# cubre a los clientes del tailnet contra el hostPort 3010.
+# INFRA-1921: mcp-sse (3010) sin el rango de pods. El gateway entra por
+# whatsapp-mcp-allow-agentgateway (repo del gateway), mcp-socialmedia.lan por
+# traefik-lan y los clientes del tailnet (hostPort 3010) por 100.64/10.
+# traefik-edge también publica mcp-sse (mcp-socialmedia.e-dani.com, IngressRoute
+# canonical-api-hosts-public de k8s-infra): sin 10.42/16, las réplicas de edge de
+# otros nodos (source NAT de flannel, INFRA-560) dejan de llegar. Es a propósito:
+# esa ruta admite desde internet el bearer compartido y no se reabre.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

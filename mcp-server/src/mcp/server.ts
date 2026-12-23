@@ -643,6 +643,30 @@ export class MCPServer {
         );
       }
     }
+    if (definition.handler === 'clickInteraction') await this.requireMessageInTarget(args);
+  }
+
+  /**
+   * A private chat's message ids are account-wide: a vetoed bot's button must
+   * not be tappable by naming another chat. The connector answers 404 when the
+   * message is not in the chat.
+   */
+  private async requireMessageInTarget(args: Record<string, any>): Promise<void> {
+    const { chatId } = this.telegramTopicTarget(args.target);
+    const messageId = requiredPositiveInteger(args.messageId, 'messageId');
+    try {
+      await this.connectorCall(
+        this.tgUrl(args.accountId),
+        'GET',
+        `/api/v1/messages/single/${encodeURIComponent(chatId)}/${messageId}`
+      );
+    } catch (error) {
+      this.logger.warn({ error: safeError(error) }, 'Button message not found in its chat');
+      throw this.canonicalError(
+        'forbidden',
+        `Message ${messageId} could not be confirmed in chat '${args.target}', so its button is not pressed`
+      );
+    }
   }
 
   /**

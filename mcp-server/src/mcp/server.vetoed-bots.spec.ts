@@ -20,6 +20,11 @@ function createServer() {
   server.dbClient = { query: jest.fn(async () => ({ rows: [] })) };
   server.connectorCall = jest.fn(async (_url: string, method: string, route: string) => {
     if (method !== 'GET') return { success: true, messageId: '1' };
+    // Message 5 lives in chat 42; no other (chat, message) pair exists.
+    if (route.startsWith('/api/v1/messages/single/')) {
+      if (route.endsWith('/42/5')) return { message: {} };
+      throw new Error('Connector error 404: Message not found');
+    }
     if (/casa_bot/i.test(route)) return { id: BOT };
     if (/amiga/i.test(route)) return { id: '42' };
     throw new Error('Connector error 500: not found');
@@ -118,6 +123,22 @@ describe('vetoed Telegram bots', () => {
       send(target)
     );
     expect(result.structuredContent).toMatchObject({ ok: true });
+    expect(writes(server)).toHaveLength(1);
+  });
+
+  it('taps a button only when its message is in the named chat', async () => {
+    const server = createServer();
+    const tap = (messageId: number) =>
+      server.executeCanonicalTool(definition('social_click_interaction'), {
+        channel: 'telegram',
+        accountId: 'personal',
+        target: '42',
+        messageId,
+        data: 'disarm',
+      });
+    await expect(tap(9)).rejects.toThrow(/could not be confirmed in chat/);
+    expect(writes(server)).toEqual([]);
+    await tap(5);
     expect(writes(server)).toHaveLength(1);
   });
 
