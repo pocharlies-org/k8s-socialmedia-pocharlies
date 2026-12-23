@@ -53,7 +53,6 @@ spec:
         values:
           - whatsapp-connector
           - whatsapp-connector-professional
-          - mcp-sse
   ingress:
     - from:
         - namespaceSelector:
@@ -69,6 +68,33 @@ spec:
       ports:
         - protocol: TCP
           port: 3001
+  policyTypes:
+    - Ingress
+---
+# INFRA-1921: mcp-sse (3010) sin el rango de pods. El gateway entra por
+# whatsapp-mcp-allow-agentgateway (repo del gateway), mcp-socialmedia.lan por
+# traefik-lan y los clientes del tailnet (hostPort 3010) por 100.64/10.
+# traefik-edge también publica mcp-sse (mcp-socialmedia.e-dani.com, IngressRoute
+# canonical-api-hosts-public de k8s-infra): sin 10.42/16, las réplicas de edge de
+# otros nodos (source NAT de flannel, INFRA-560) dejan de llegar. Es a propósito:
+# esa ruta admite desde internet el bearer compartido y no se reabre.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: whatsapp-mcp-allow-traefik-mcp-sse
+  namespace: whatsapp-mcp
+spec:
+  podSelector:
+    matchLabels:
+      app: mcp-sse
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik-lan
+        - ipBlock:
+            cidr: 100.64.0.0/10
+      ports:
         - protocol: TCP
           port: 3010
   policyTypes:

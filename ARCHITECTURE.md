@@ -121,6 +121,11 @@ Total de casos Jest: **pendiente de medir**.
 
 ## 8. Decisiones y trampas
 
+- **Bots vetados a las cuentas de persona (INFRA-1921).** `executeCanonicalTool` rechaza toda herramienta de Telegram con efecto
+  `externalWrite`/`destructive` cuyo destino (`target`, `userId`, `members`) sea un bot de `SOCIAL_VETOED_TELEGRAM_BOT_IDS`, salvo que la
+  cuenta esté en `SOCIAL_COMPANY_ACCOUNTS` (`k8s/base/manifest.yaml`, Deployment `mcp-sse`; vacías en el código). Un destino no numérico lo
+  resuelve el conector que lo enviaría y, si no resuelve, se rechaza. Leer no se toca. Un bot nuevo que accione la casa se añade aquí y en
+  `empresa.freno.bots_ids` de Hermes. Una herramienta de escritura nueva que nombre su destino con otro argumento tiene que pasar por el mismo veto.
 - **Idempotencia de envío de Telegram (DGX-1235 B2).** `connectors/telegram/src/send-idempotency.ts`, gemelo del de WhatsApp para texto, sobre
   `telegram_send_attempts` (migración 040), opt-in por `Idempotency-Key` en las dos rutas de envío de texto. A propósito distinto de WhatsApp:
   con clave y sin almacén (tabla inalcanzable o sin `DATABASE_URL`) responde 503 y **no envía**. El `random_id` del mensaje se deriva de
