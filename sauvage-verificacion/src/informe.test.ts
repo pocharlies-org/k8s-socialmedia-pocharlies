@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ConnectorClient } from './connector-client';
-import { construirInforme, enviarADestinos, nombresDe, reunirInforme, type ApartadosInforme } from './informe';
+import { construirInforme, enviarADestinos, enviarInforme, nombresDe, reunirInforme, type ApartadosInforme } from './informe';
 import type { EstadoDb } from './estado';
 
 // C5: el texto del informe contiene los cuatro apartados con esos nombres.
@@ -276,4 +276,27 @@ test('INFRA-1831: los fallos de descarga van a pendientes con su causa y no a am
   const texto = construirInforme(d);
   assert.match(texto, /^pendientes \(4\):$/m);
   assert.match(texto, /^ambiguedades \(1\):$/m);
+});
+
+
+// INFRA-1831: Telegram rechaza un mensaje de mas de 4096 caracteres (el
+// informe del 22-12 midio 5974 y los dos destinos dieron 500); se trocea.
+test('INFRA-1831: un informe largo se envia en varios mensajes de <= 4000 caracteres', async () => {
+  const lineas = Array.from({ length: 220 }, (_, i) => `  - ${i} miembro de prueba con nombre y apellido largo @usuario`);
+  const texto = ['Informe Sauvage', ...lineas].join('\n');
+  assert.ok(texto.length > 4096, `el texto de prueba debe superar 4096 (mide ${texto.length})`);
+  const enviados: string[] = [];
+  const cliente = new ConnectorClient({
+    baseUrl: 'http://x/api/v1',
+    sharedSecret: 's',
+    fetchImpl: async (url, init) => {
+      enviados.push(String(init?.body));
+      return { status: 200, text: async () => '{}' } as never;
+    },
+  });
+  await enviarInforme(cliente, '33285833', texto);
+  const partes = enviados.map(b => (JSON.parse(b) as { text: string }).text);
+  assert.ok(partes.length >= 2, 'se manda en mas de un mensaje');
+  assert.ok(partes.every(p => p.length <= 4000), 'ninguna parte supera el tope');
+  assert.equal(partes.join('\n'), texto, 'el texto se conserva entero y en orden');
 });
