@@ -441,6 +441,8 @@ images:
   # override parse5 ^8.1.1 que desatasca el gate de Trivy (PR #737). Digest con crane.
   # INFRA-1831 22-12: v1.3.280 -> v1.3.281 (run 51154287486, build GREEN): respaldo por la cuenta personal
   # (username) cuando el bot recibe 404/502 en /peers/:id/photos (PR #739). Digest con crane.
+  # INFRA-1831 23-12: v1.3.281 -> v1.3.284 (run 51226927083, build GREEN): troceo del informe (>4000
+  # caracteres) y USER_NOT_MUTUAL_CONTACT como missing en moderacion (PR #744). Digest con crane.
   - name: harbor.e-dani.com/homelab/whatsappmcp-sauvage-verificacion
-    newTag: v1.3.281
-    digest: sha256:8ceb3f5ddcf2ddb53ce237a80ca3ded0d0bd7e2dd3ac54f4560573f888714b2b
+    newTag: v1.3.284
+    digest: sha256:b015ba7ea0712a4b6bd6b3a650247a087dd2ba496b293652f0c1705f671ded56
