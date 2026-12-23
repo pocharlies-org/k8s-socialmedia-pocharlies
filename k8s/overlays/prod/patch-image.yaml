@@ -277,8 +277,8 @@ spec:
         # DGX-2364 19-12: v1.3.263 -> v1.3.274 (Release Production run 50547221744, GREEN, deploy/prod@32c150e9 = #719): el conector de Telegram manda los vídeos como InputMedia.video cuando el cuerpo trae video:true. Digest por crane.
         # INFRA-1831 21-12: v1.3.274 -> v1.3.278 (Release Production run 50924722193, deploy/prod@7f4a469f, GREEN): GET /peers/:id/photos con avatar animado por su jpeg estático, fallback al avatar actual y 403 por privacidad (PR #734). Digest por crane.
         - name: telegram-connector
-          # DGX-2202 12-12: -> v1.3.263 (Release Production run 49023124327, deploy/prod@203235c, GREEN): estado mtcute en SQLite sobre el PVC telegram-session-local-<cuenta> + updates.catchUp (#686). Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.278@sha256:69d5854a02297ac9058da9d71ff2f6616dcba4729d5535aa3e8d4429f4ea9670
+          # DGX-2452 23-12: v1.3.278 -> v1.3.283 (Release Production run 51212275602, deploy/prod@c550ba39, build GREEN): ediciones que traen o cambian el teclado en línea de un bot publican telegram.MessageKeyboardChanged; el callback clasifica timeout (504 provider_timeout) y 503 disconnected (PR #743). Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.283@sha256:ce66c91b91cd038b2150764c7a89dfb986f5537c30114094d279faf7d4c70093
 ---
 # telegram-connector-professional was pinned ONLY by the `images:` block
 # (generated/connectors.yaml ships it `:latest`); explicit pin, same digest
@@ -318,8 +318,8 @@ spec:
         # DGX-2364 19-12: v1.3.263 -> v1.3.274 (Release Production run 50547221744, GREEN, deploy/prod@32c150e9 = #719): el conector de Telegram manda los vídeos como InputMedia.video cuando el cuerpo trae video:true. Digest por crane.
         # INFRA-1831 21-12: v1.3.274 -> v1.3.278 (Release Production run 50924722193, deploy/prod@7f4a469f, GREEN): GET /peers/:id/photos con avatar animado por su jpeg estático, fallback al avatar actual y 403 por privacidad (PR #734). Digest por crane.
         - name: telegram-connector
-          # DGX-2202 12-12: -> v1.3.263 (Release Production run 49023124327, deploy/prod@203235c, GREEN): estado mtcute en SQLite sobre el PVC telegram-session-local-<cuenta> + updates.catchUp (#686). Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.278@sha256:69d5854a02297ac9058da9d71ff2f6616dcba4729d5535aa3e8d4429f4ea9670
+          # DGX-2452 23-12: v1.3.278 -> v1.3.283 (Release Production run 51212275602, deploy/prod@c550ba39, build GREEN): ediciones que traen o cambian el teclado en línea de un bot publican telegram.MessageKeyboardChanged; el callback clasifica timeout (504 provider_timeout) y 503 disconnected (PR #743). Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.283@sha256:ce66c91b91cd038b2150764c7a89dfb986f5537c30114094d279faf7d4c70093
 ---
 # SC-1197 encendido — the pairing pools ran v1.3.57 (run 36135670213,
 # deploy/prod@115c066, the tip carrying #70..#85: the pairing entrypoints
@@ -381,8 +381,8 @@ spec:
           # el audio se transcribe en stt-turbo (whisper large-v3-turbo, GPU) en vez del `small` local.
           # DGX-2080 06-12: v1.3.230 -> v1.3.241 (run 47647681013, deploy/prod@54ab844 = #619). El pinner
           # efectivo es el bloque `images:` de kustomization.yaml; esta línea solo se mantiene igual.
-          # DGX-2202 12-12: -> v1.3.263 (Release Production run 49023124327, deploy/prod@203235c, GREEN): consume telegram.MessageReceived/MessageEdited del stream JetStream `telegram` con durables por cuenta; el pinner efectivo es el bloque images de kustomization.yaml (#686). Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync:v1.3.263@sha256:1b446a85eb068a1e6df4832fe4ee72ef32959fc60851a73c4a3b388e8a124b36
+          # DGX-2452 23-12: v1.3.263 -> v1.3.283 (Release Production run 51212275602, deploy/prod@c550ba39, build GREEN): escribe metadata.inline_keyboard de los mensajes de bots y consume telegram.MessageKeyboardChanged; el pinner efectivo es el bloque images de kustomization.yaml (PR #743). Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync:v1.3.283@sha256:b8acda31abf246996fc35492b90daf2017b0ccd0e44b1602f135903f8dad0751
 ---
 apiVersion: apps/v1
 kind: Deployment

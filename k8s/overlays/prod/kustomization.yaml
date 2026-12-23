@@ -88,12 +88,12 @@ images:
   # no coge audio personal (502 "Peer not found") ni lo marca failed. Mueve telegram-sync y
   # telegram-sync-professional (mismo nombre de imagen); este bloque es el pinner efectivo, la línea de
   # telegram-sync en patch-image.yaml va al mismo pin. Digest comprobado en Harbor (crane digest).
-  # DGX-2202 12-12: v1.3.241 -> v1.3.263 (Release Production run 49023124327, deploy/prod@203235c, GREEN, #686):
-  # telegram-sync declara el stream JetStream `telegram` y consume con durables telegram-sync-<cuenta>(-edit);
-  # mueve telegram-sync y telegram-sync-professional. Digest comprobado en Harbor (crane digest).
+  # DGX-2452 23-12: v1.3.263 -> v1.3.283 (Release Production run 51212275602, deploy/prod@c550ba39, build GREEN):
+  # telegram-sync escribe metadata.inline_keyboard de los mensajes de bots y consume telegram.MessageKeyboardChanged
+  # (PR #743). Mueve telegram-sync y telegram-sync-professional. Digest comprobado en Harbor (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync
-    newTag: v1.3.263
-    digest: sha256:1b446a85eb068a1e6df4832fe4ee72ef32959fc60851a73c4a3b388e8a124b36
+    newTag: v1.3.283
+    digest: sha256:b8acda31abf246996fc35492b90daf2017b0ccd0e44b1602f135903f8dad0751
   # SC-1214 C4 re-pin: v1.3.55 (run 36075936408, deploy/prod@7d6c030 — after
   # ee71b15, the SC-1143/P1 merge) carries the IG pairing flow + credential
   # resolution (resolveCredential) + the oauth callback route, still dark:
@@ -363,9 +363,13 @@ images:
   # aviso entregado a Messages+ destino=messages). Mueve también a los demás consumidores del
   # mismo nombre (mcp-sse, social-api, brain-windows, voice-*, notification-digest, migrate);
   # el delta es un log en notification-dispatch y no cambia decisiones. Digest en Harbor (crane digest).
+  # DGX-2452 23-12: v1.3.275 -> v1.3.283 (Release Production run 51212275602, deploy/prod@c550ba39, build GREEN):
+  # el PreSync whatsapp-mcp-migrate aplica la migración 059 (metadata.inline_keyboard sube sync_seq y emite
+  # message_updated en ediciones solo de teclado, PR #743). Mueve también mcp-sse, social-api, brain-windows,
+  # voice-*, notification-digest y migrate. Digest comprobado en Harbor (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.275
-    digest: sha256:2e7133d1f44a956607a5983689d6e407e9962661c7fac84175faa1b26a38b3e6
+    newTag: v1.3.283
+    digest: sha256:495691a3c353704ffe9590ac525801d0ddae5207dcb40c8a2ec62bb1cffa5970
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).
