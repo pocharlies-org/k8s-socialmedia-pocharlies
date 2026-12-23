@@ -53,7 +53,6 @@ spec:
         values:
           - whatsapp-connector
           - whatsapp-connector-professional
-          - mcp-sse
   ingress:
     - from:
         - namespaceSelector:
@@ -69,6 +68,31 @@ spec:
       ports:
         - protocol: TCP
           port: 3001
+  policyTypes:
+    - Ingress
+---
+# INFRA-1921: mcp-sse (3010) sin el rango de pods. Ese 10.42.0.0/16 está por el
+# source NAT de flannel de traefik-edge (hostNetwork, INFRA-560), que no sirve
+# mcp-sse: su único host es mcp-socialmedia.lan (traefik-lan, un pod normal). El
+# gateway entra por whatsapp-mcp-allow-agentgateway (repo del gateway); 100.64/10
+# cubre a los clientes del tailnet contra el hostPort 3010.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: whatsapp-mcp-allow-traefik-mcp-sse
+  namespace: whatsapp-mcp
+spec:
+  podSelector:
+    matchLabels:
+      app: mcp-sse
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik-lan
+        - ipBlock:
+            cidr: 100.64.0.0/10
+      ports:
         - protocol: TCP
           port: 3010
   policyTypes:

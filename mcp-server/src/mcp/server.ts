@@ -62,6 +62,13 @@ function isObject(value: unknown): value is Record<string, any> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+function csvEnv(value: string | undefined): string[] {
+  return (value || '')
+    .split(',')
+    .map(item => item.trim())
+    .filter(Boolean);
+}
+
 function asObject(value: unknown): Record<string, any> {
   return isObject(value) ? value : {};
 }
@@ -506,6 +513,7 @@ export class MCPServer {
     ) {
       return this.errorResponse('unsupported_capability', 'External writes are disabled');
     }
+    await this.rejectVetoedDestination(definition, args);
 
     const execute = async () => {
       try {
@@ -605,6 +613,68 @@ export class MCPServer {
       }
     }
     return response;
+  }
+
+  /**
+   * INFRA-1921 — no agent drives the house's bots through a person's account.
+   * SOCIAL_VETOED_TELEGRAM_BOT_IDS (numeric ids, empty by default) lists the
+   * bots; every account not named in SOCIAL_COMPANY_ACCOUNTS is a person's.
+   * Reads are untouched: only externalWrite/destructive Telegram tools pass here.
+   */
+  private async rejectVetoedDestination(
+    definition: SocialToolDefinition,
+    args: Record<string, any>
+  ): Promise<void> {
+    if (definition.effect !== 'externalWrite' && definition.effect !== 'destructive') return;
+    if (args.channel !== 'telegram') return;
+    const vetoed = new Set(csvEnv(process.env.SOCIAL_VETOED_TELEGRAM_BOT_IDS));
+    if (!vetoed.size) return;
+    if (csvEnv(process.env.SOCIAL_COMPANY_ACCOUNTS).includes(args.accountId)) return;
+
+    const members = Array.isArray(args.members) ? args.members : [];
+    for (const value of [args.target, args.userId, ...members]) {
+      const destination = String(value ?? '').trim();
+      if (!destination) continue;
+      const ids = await this.telegramPeerIds(destination, args.accountId);
+      if (ids.some(id => vetoed.has(id))) {
+        throw this.canonicalError(
+          'forbidden',
+          `'${destination}' is a vetoed bot: a person's account ('${args.accountId}') cannot send to it or press its buttons. Reading it is allowed.`
+        );
+      }
+    }
+  }
+
+  /**
+   * Numeric ids a Telegram destination stands for. A number is compared as is
+   * (leading zeros removed) without calling the connector; anything else is
+   * resolved by the connector that would send it, and refused if it cannot be.
+   */
+  private async telegramPeerIds(destination: string, account: string): Promise<string[]> {
+    const { chatId } = this.telegramTopicTarget(destination);
+    if (/^-?\d+$/.test(chatId)) return [BigInt(chatId).toString()];
+
+    // Some handlers send the raw value and others the normalised one.
+    const ids: string[] = [];
+    for (const candidate of new Set([destination, chatId])) {
+      try {
+        const info = await this.connectorCall(
+          this.tgUrl(account),
+          'GET',
+          `/api/v1/chats/${encodeURIComponent(candidate)}/info`
+        );
+        if (info?.id) ids.push(String(info.id));
+      } catch (error) {
+        this.logger.warn({ error: safeError(error) }, 'Telegram destination did not resolve');
+      }
+    }
+    if (!ids.length) {
+      throw this.canonicalError(
+        'forbidden',
+        `'${destination}' could not be resolved to a numeric Telegram id, so it cannot be checked against the vetoed bots; use the numeric id`
+      );
+    }
+    return ids;
   }
 
   private validateCanonicalArguments(
@@ -5569,7 +5639,7 @@ export class MCPServer {
     const data = await this.classifiedConnectorCall(
       this.tgUrl(args.account),
       'DELETE',
-      `/api/v1/messages/${args.chatId}/${args.messageId}`
+      `/api/v1/messages/${encodeURIComponent(args.chatId)}/${encodeURIComponent(args.messageId)}`
     );
     const id = await this.resolveTelegramChatId(args.chatId, account);
     if (id && data?.deleted === true) {
@@ -5691,7 +5761,7 @@ export class MCPServer {
     const data = await this.connectorCall(
       this.tgUrl(args.account),
       'POST',
-      `/api/v1/messages/read/${args.chatId}`
+      `/api/v1/messages/read/${encodeURIComponent(args.chatId)}`
     );
     return this.jsonResponse(data);
   }

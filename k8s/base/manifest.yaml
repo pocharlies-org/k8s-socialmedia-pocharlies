@@ -457,6 +457,12 @@ spec:
             # Registro de cuentas: catalogo, enrutado a conectores, health y
             # politica de envio en frio salen de aqui (account-registry.ts).
             - { name: SOCIAL_ACCOUNTS_FILE, value: "/accounts/social-accounts.json" }
+            # INFRA-1921: bots de Telegram que accionan la casa o la ventana de dgx3 (los
+            # mismos ids que empresa.freno.bots_ids de k8s-openclaw-qwen36-pocharlies). Una
+            # cuenta que no esté en SOCIAL_COMPANY_ACCOUNTS es de persona: no les envía ni
+            # les pulsa botones; leerlos sí.
+            - { name: SOCIAL_VETOED_TELEGRAM_BOT_IDS, value: "8900299624,9286730690" }
+            - { name: SOCIAL_COMPANY_ACCOUNTS, value: "professional" }
             - { name: TELEGRAM_CONNECTOR_URL, value: "http://telegram-connector.whatsapp-mcp.svc.cluster.local:3002" }
             - { name: INSTAGRAM_CONNECTOR_URL, value: "http://instagram-connector.whatsapp-mcp.svc.cluster.local:3003" }
             - { name: LLM_BASE_URL, value: "http://litellm.litellm.svc.cluster.local:4000/v1" }
