@@ -1353,7 +1353,9 @@ export function createRouter(
     void (async () => {
       try {
         if (!client.isClientConnected()) {
-          res.status(503).json({ error: 'Not connected to Telegram' });
+          res
+            .status(503)
+            .json({ error: 'Not connected to Telegram', failureClass: 'disconnected' });
           return;
         }
         const { chatId, messageId, data, dataB64, timeoutMs, fireAndForget } = req.body as {
@@ -1395,7 +1397,16 @@ export function createRouter(
         res.json({ clicked: true, answer });
       } catch (e) {
         logger.error(`Error clicking callback button: ${String(e)}`);
-        res.status(500).json({ error: String(e) });
+        const rpcText = String((e as { text?: unknown } | null)?.text ?? '');
+        const timedOut =
+          e instanceof Error
+            ? /timeout/i.test(e.name) ||
+              /timeout/i.test(rpcText) ||
+              /BOT_RESPONSE_TIMEOUT/.test(rpcText)
+            : false;
+        res
+          .status(timedOut ? 504 : 500)
+          .json({ error: String(e), ...(timedOut ? { failureClass: 'provider_timeout' } : {}) });
       }
     })();
   });

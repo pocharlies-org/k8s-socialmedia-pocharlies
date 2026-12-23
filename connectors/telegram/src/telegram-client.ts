@@ -51,6 +51,14 @@ import {
   isOwnMessage,
   isPeerNotFound,
 } from './message-edit';
+import {
+  KeyboardEditableMessage,
+  RawInlineButton,
+  StoredKeyboard,
+  inlineKeyboardForStorage,
+  isBotAuthored,
+  rawInlineButtonsOf,
+} from './message-keyboard';
 
 const AVATAR_DEADLINE_MS = 20_000;
 
@@ -99,7 +107,8 @@ export function isTelegramPhotoPrivacyError(error: unknown): boolean {
 }
 
 function isPhotoPrivacyError(error: unknown): boolean {
-  if (tl.RpcError.is(error)) return /PRIVACY|FORBIDDEN/i.test(String((error as { text?: unknown }).text ?? ''));
+  if (tl.RpcError.is(error))
+    return /PRIVACY|FORBIDDEN/i.test(String((error as { text?: unknown }).text ?? ''));
   return false;
 }
 
@@ -280,6 +289,13 @@ export interface TelegramMessage {
    */
   inlineButtons?: InlineKeyboardButton[][];
   /**
+   * Storage/event shape of the same keyboard (DGX-2452): closed-set button
+   * types (callback | url | unsupported), rows in Telegram order, only the
+   * exact bytes (dataB64). Absent when the message carries no inline keyboard;
+   * left untouched otherwise so `inlineButtons` keeps its shape for the MCP.
+   */
+  inlineKeyboard?: StoredKeyboard;
+  /**
    * Poll definition, when messageType is 'POLL'. Telegram stores a poll in
    * `message.media`, not in `message.text`, so without this the question and
    * its options would be lost on ingest (the row arrived empty and dgx-messages
@@ -315,6 +331,17 @@ export interface InlineKeyboardButton {
   dataB64?: string;
   /** Target for url / web_app buttons. */
   url?: string;
+  /** Callback that requires the account password (2FA SRP): not clickable here. */
+  requiresPassword?: boolean;
+}
+
+/** An inline keyboard change Telegram dispatched for a bot message (DGX-2452). */
+export interface TelegramKeyboardChange {
+  conversationId: string;
+  telegramMessageId: string;
+  inlineKeyboard: StoredKeyboard;
+  editDate: Date;
+  isOutbound: boolean;
 }
 
 /**
@@ -409,40 +436,7 @@ function mapChatType(peer: Peer | undefined | null): TelegramMessage['chatType']
  * the exact bytes.
  */
 function inlineButtonsOf(markup: unknown): InlineKeyboardButton[][] | undefined {
-  const rows = markup as { type?: string; buttons?: unknown[][] } | null;
-  if (!rows || rows.type !== 'inline' || !Array.isArray(rows.buttons)) return undefined;
-
-  const out: InlineKeyboardButton[][] = [];
-  for (const row of rows.buttons) {
-    if (!Array.isArray(row)) continue;
-    const buttons: InlineKeyboardButton[] = [];
-    for (const raw of row) {
-      const btn = raw as {
-        _?: string;
-        text?: string;
-        data?: Uint8Array;
-        url?: string;
-        web_app?: { url?: string };
-      };
-      if (!btn || typeof btn.text !== 'string') continue;
-      const button: InlineKeyboardButton = {
-        text: btn.text,
-        type: (btn._ || '').replace(/^keyboardButton/, '').toLowerCase() || 'unknown',
-      };
-      if (btn.data && btn.data.length > 0) {
-        const bytes = Buffer.from(btn.data);
-        button.dataB64 = bytes.toString('base64');
-        const asText = bytes.toString('utf8');
-        // Only offer the readable form when it survives a re-encode.
-        if (Buffer.from(asText, 'utf8').equals(bytes)) button.data = asText;
-      }
-      const url = btn.url || btn.web_app?.url;
-      if (typeof url === 'string') button.url = url;
-      buttons.push(button);
-    }
-    if (buttons.length > 0) out.push(buttons);
-  }
-  return out.length > 0 ? out : undefined;
+  return rawInlineButtonsOf(markup) as InlineKeyboardButton[][] | undefined;
 }
 
 /** Last path segment of a URL or local path — fallback file name for documents. */
@@ -616,6 +610,8 @@ export class TelegramClientWrapper extends EventEmitter {
       try {
         const edit = this.inboundEdit(message);
         if (edit) this.emit('messageEdited', edit);
+        const keyboard = this.inboundKeyboardEdit(message);
+        if (keyboard) this.emit('messageKeyboardChanged', keyboard);
       } catch (e) {
         this.logger.error(`Error processing edited message: ${e}`);
       }
@@ -791,6 +787,10 @@ export class TelegramClientWrapper extends EventEmitter {
         chatType: mapChatType(chat),
         chatTitle: chatTitleOf(chat),
         inlineButtons: inlineButtonsOf(message.markup),
+        ...(() => {
+          const stored = inlineKeyboardForStorage(inlineButtonsOf(message.markup));
+          return stored.length > 0 ? { inlineKeyboard: stored } : {};
+        })(),
       };
     } catch (e) {
       this.logger.error(`Error parsing message: ${e}`);
@@ -1510,7 +1510,9 @@ export class TelegramClientWrapper extends EventEmitter {
         unreadReactionsCount: topic.unreadReactionsCount,
         lastRead: topic.lastRead,
         lastMessage,
-        iconEmoji: topic.iconCustomEmoji ? emojiById.get(topic.iconCustomEmoji.toString()) ?? null : null,
+        iconEmoji: topic.iconCustomEmoji
+          ? (emojiById.get(topic.iconCustomEmoji.toString()) ?? null)
+          : null,
       };
     });
   }
@@ -1603,7 +1605,7 @@ export class TelegramClientWrapper extends EventEmitter {
       updates?: { _: string; message?: { id?: { toString(): string } } }[];
       update?: { _: string; message?: { id?: { toString(): string } } };
     };
-    const list = res?._ === 'updateShort' && res.update ? [res.update] : res?.updates ?? [];
+    const list = res?._ === 'updateShort' && res.update ? [res.update] : (res?.updates ?? []);
     const id = list.find(
       u => (u._ === 'updateNewMessage' || u._ === 'updateNewChannelMessage') && u.message?.id
     )?.message?.id;
@@ -1649,7 +1651,9 @@ export class TelegramClientWrapper extends EventEmitter {
    * string) accepted by `editForumTopic`'s `iconEmojiId` — the picker is never
    * offered an emoji the account cannot use.
    */
-  async getAvailableCustomEmojis(): Promise<{ emojis: { id: string; emoji: string; pack: string }[] }> {
+  async getAvailableCustomEmojis(): Promise<{
+    emojis: { id: string; emoji: string; pack: string }[];
+  }> {
     if (!this.connected) throw new Error('Not connected');
     const inputs: { label: string; input: { system: 'default_topic_icons' } | string }[] = [
       { label: 'Telegram (por defecto)', input: { system: 'default_topic_icons' } },
@@ -2190,6 +2194,30 @@ export class TelegramClientWrapper extends EventEmitter {
     return edit ? { ...edit, source: 'telegram' } : null;
   }
 
+  /**
+   * Keyboard changes of bot messages (DGX-2452). Telegram dispatches them as
+   * edits; a menu step often keeps the same text and only swaps its buttons,
+   * so this is independent of inboundTextEdit's text deduper. Published for
+   * any edit of a message that carries a keyboard now or is authored by a bot
+   * (or via a bot), which covers removing the keyboard too (empty rows).
+   */
+  private inboundKeyboardEdit(message: Message): TelegramKeyboardChange | null {
+    const view = message as unknown as KeyboardEditableMessage;
+    const editDate = view.editDate;
+    if (!editDate) return null;
+    const inlineKeyboard = inlineKeyboardForStorage(rawInlineButtonsOf(message.markup));
+    if (inlineKeyboard.length === 0 && !isBotAuthored(view)) return null;
+    const isOutbound =
+      !!view.isOutgoing || (!!this.selfId && String(view.chat.id) === this.selfId && !view.forward);
+    return {
+      conversationId: String(view.chat.id),
+      telegramMessageId: String(view.id),
+      inlineKeyboard,
+      editDate,
+      isOutbound,
+    };
+  }
+
   private editApi(): TelegramEditApi {
     return {
       selfId: this.selfId,
@@ -2613,7 +2641,12 @@ export class TelegramClientWrapper extends EventEmitter {
     if (topicId === 1) {
       await this.client.readHistory(target, { maxId });
     } else {
-      await this.client.call({ _: 'messages.readDiscussion', peer, msgId: topicId, readMaxId: maxId });
+      await this.client.call({
+        _: 'messages.readDiscussion',
+        peer,
+        msgId: topicId,
+        readMaxId: maxId,
+      });
     }
     if (topic.unreadMentionsCount > 0) {
       await this.client.call({ _: 'messages.readMentions', peer, topMsgId: topicId });

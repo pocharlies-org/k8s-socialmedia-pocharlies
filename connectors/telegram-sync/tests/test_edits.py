@@ -76,52 +76,14 @@ def test_handle_edit_filters_the_account(monkeypatch):
 
 # ── SQL against a real Postgres ─────────────────────────────────────────────
 
-DSN = os.environ.get("TELEGRAM_SYNC_TEST_DATABASE_URL")
-needs_db = pytest.mark.skipif(not DSN, reason="TELEGRAM_SYNC_TEST_DATABASE_URL not set")
+from db_harness import fetch_row, needs_db, with_rows
 
-# The columns of prod `messages` the edit touches (plus the keys it filters on).
-SCHEMA = """
-DROP TABLE IF EXISTS messages;
-CREATE TABLE messages (
-  id bigserial PRIMARY KEY,
-  wa_message_id text UNIQUE NOT NULL,
-  account_id text,
-  platform text,
-  message_type text,
-  content text,
-  is_edited boolean DEFAULT false,
-  metadata jsonb
-);
-"""
-
-
-async def _with_db(fn):
-    import asyncpg
-
-    pool = await asyncpg.create_pool(DSN, min_size=1, max_size=2)
-    try:
-        async with pool.acquire() as conn:
-            await conn.execute(SCHEMA)
-            await conn.executemany(
-                "INSERT INTO messages (wa_message_id, account_id, platform, message_type, content, metadata) "
-                "VALUES ($1, $2, 'telegram', $3, $4, $5::jsonb)",
-                [
-                    ("tg_-1001234567890_42", "telegram:personal", "TEXT", "texto viejo",
-                     json.dumps({"telegram_message_id": 42, "sender_name": "Dani"})),
-                    ("tg_-1001234567890_43", "telegram:personal", "VOICE", "transcripción", None),
-                    ("professional:tg_-1001234567890_42", "telegram:professional", "TEXT", "de pro", None),
-                ],
-            )
-        return await fn(pool)
-    finally:
-        await pool.close()
-
-
-async def _row(pool, wa_id):
-    row = await pool.fetchrow(
-        "SELECT content, is_edited, metadata FROM messages WHERE wa_message_id = $1", wa_id
-    )
-    return row["content"], row["is_edited"], json.loads(row["metadata"]) if row["metadata"] else None
+ROWS = [
+    ("tg_-1001234567890_42", "telegram:personal", "TEXT", "texto viejo",
+     json.dumps({"telegram_message_id": 42, "sender_name": "Dani"})),
+    ("tg_-1001234567890_43", "telegram:personal", "VOICE", "transcripción", None),
+    ("professional:tg_-1001234567890_42", "telegram:professional", "TEXT", "de pro", None),
+]
 
 
 @needs_db
@@ -137,7 +99,7 @@ def test_mark_message_edited_shape_and_idempotency(monkeypatch):
         assert await db.mark_message_edited(
             pool, -1001234567890, 42, "texto nuevo", "2026-09-29T10:00:01.000Z", "telegram"
         ) is None
-        content, edited, meta = await _row(pool, "tg_-1001234567890_42")
+        content, edited, meta = await fetch_row(pool,"tg_-1001234567890_42")
         assert (content, edited) == ("texto nuevo", True)
         assert meta["sender_name"] == "Dani", "existing metadata is kept"
         assert meta["edited_at"] == "2026-09-29T10:00:00.000Z"
@@ -150,7 +112,7 @@ def test_mark_message_edited_shape_and_idempotency(monkeypatch):
         await db.mark_message_edited(
             pool, -1001234567890, 42, "tercera", "2026-09-29T11:00:00.000Z", "telegram"
         )
-        content, _, meta = await _row(pool, "tg_-1001234567890_42")
+        content, _, meta = await fetch_row(pool,"tg_-1001234567890_42")
         assert content == "tercera"
         assert meta["edited_at"] == "2026-09-29T11:00:00.000Z"
         assert meta["edit_history"][1] == {
@@ -161,20 +123,20 @@ def test_mark_message_edited_shape_and_idempotency(monkeypatch):
         assert await db.mark_message_edited(
             pool, -1001234567890, 42, "vieja", "2026-09-29T10:30:00.000Z", "telegram"
         ) is None
-        assert (await _row(pool, "tg_-1001234567890_42"))[0] == "tercera"
+        assert (await fetch_row(pool,"tg_-1001234567890_42"))[0] == "tercera"
 
         # Voice rows keep their transcription; unknown rows are a no-op.
         assert await db.mark_message_edited(
             pool, -1001234567890, 43, "caption", "2026-09-29T10:00:00.000Z", "telegram"
         ) is None
-        assert (await _row(pool, "tg_-1001234567890_43"))[:2] == ("transcripción", False)
+        assert (await fetch_row(pool,"tg_-1001234567890_43"))[:2] == ("transcripción", False)
         assert await db.mark_message_edited(
             pool, -1001234567890, 999, "x", "2026-09-29T10:00:00.000Z", "telegram"
         ) is None
         # The personal sync never touches the professional row of the same message.
-        assert (await _row(pool, "professional:tg_-1001234567890_42"))[:2] == ("de pro", False)
+        assert (await fetch_row(pool,"professional:tg_-1001234567890_42"))[:2] == ("de pro", False)
 
-    asyncio.run(_with_db(scenario))
+    asyncio.run(with_rows(scenario, ROWS))
 
 
 @needs_db
@@ -185,7 +147,7 @@ def test_mark_message_edited_professional_namespace(monkeypatch):
         assert await db.mark_message_edited(
             pool, -1001234567890, 42, "editado pro", "2026-09-29T10:00:00.000Z", "connector"
         ) is not None
-        assert (await _row(pool, "professional:tg_-1001234567890_42"))[:2] == ("editado pro", True)
-        assert (await _row(pool, "tg_-1001234567890_42"))[:2] == ("texto viejo", False)
+        assert (await fetch_row(pool,"professional:tg_-1001234567890_42"))[:2] == ("editado pro", True)
+        assert (await fetch_row(pool,"tg_-1001234567890_42"))[:2] == ("texto viejo", False)
 
-    asyncio.run(_with_db(scenario))
+    asyncio.run(with_rows(scenario, ROWS))

@@ -26,9 +26,11 @@ process.env.NATS_RECONNECT_MAX_MS = '100';
 
 import {
   TELEGRAM_MESSAGE_EDITED_SUBJECT,
+  TELEGRAM_MESSAGE_KEYBOARD_CHANGED_SUBJECT,
   TelegramEventPublisher,
   TelegramMessageReceivedEvent,
   toMessageEditedEvent,
+  toMessageKeyboardChangedEvent,
 } from './publisher';
 
 type PublisherInternals = {
@@ -191,7 +193,10 @@ test('connect() against a dead NATS never throws and schedules retries (process 
   assert.equal(publisher.isConnected(), false);
 
   // Readiness is honest: logs show the refusal, never a fake "Connected".
-  assert.ok(logs.some(l => l.includes('NATS unavailable')), 'refusal must be logged');
+  assert.ok(
+    logs.some(l => l.includes('NATS unavailable')),
+    'refusal must be logged'
+  );
   assert.ok(!logs.some(l => l.includes('Connected to NATS')), 'must not claim a connection');
 });
 
@@ -303,5 +308,42 @@ test('publishMessageEdited: telegram.MessageEdited con el payload que aplica tel
   assert.equal(TELEGRAM_MESSAGE_EDITED_SUBJECT, 'telegram.MessageEdited');
   const wire = Buffer.concat(stub.received).toString('utf8');
   assert.ok(wire.includes('PUB telegram.MessageEdited'), 'PUB frame on telegram.MessageEdited');
+  assert.ok(wire.includes(JSON.stringify(event)), 'payload is the event JSON');
+});
+
+test('publishMessageKeyboardChanged: telegram.MessageKeyboardChanged con la foto del teclado; sin NATS → false', async () => {
+  const logger = pino({ level: 'silent' });
+  const event = toMessageKeyboardChangedEvent('professional', {
+    conversationId: '-1001234567890',
+    telegramMessageId: '42',
+    inlineKeyboard: [[{ type: 'callback', text: 'Siguiente', dataB64: 'bXA6Mg==' }]],
+    editDate: new Date('2026-12-22T10:00:00Z'),
+    isOutbound: false,
+  });
+  assert.deepEqual(event, {
+    eventType: 'TelegramMessageKeyboardChanged',
+    account: 'professional',
+    conversationId: '-1001234567890',
+    telegramMessageId: '42',
+    inlineKeyboard: [[{ type: 'callback', text: 'Siguiente', dataB64: 'bXA6Mg==' }]],
+    editDate: '2026-12-22T10:00:00.000Z',
+    isOutbound: false,
+  });
+
+  const down = new TelegramEventPublisher('nats://127.0.0.1:1', undefined, logger);
+  openPublishers.push(down);
+  assert.equal(down.publishMessageKeyboardChanged(event), false, 'NATS down → not published');
+
+  const stub = new NatsStub();
+  await stub.listen(0);
+  openStubs.push(stub);
+  const up = new TelegramEventPublisher(`nats://127.0.0.1:${stub.port}`, undefined, logger);
+  openPublishers.push(up);
+  await up.connect();
+  assert.equal(up.publishMessageKeyboardChanged(event), true);
+  await new Promise<void>(resolve => setTimeout(resolve, 200));
+  assert.equal(TELEGRAM_MESSAGE_KEYBOARD_CHANGED_SUBJECT, 'telegram.MessageKeyboardChanged');
+  const wire = Buffer.concat(stub.received).toString('utf8');
+  assert.ok(wire.includes('PUB telegram.MessageKeyboardChanged'), 'PUB frame on our subject');
   assert.ok(wire.includes(JSON.stringify(event)), 'payload is the event JSON');
 });
