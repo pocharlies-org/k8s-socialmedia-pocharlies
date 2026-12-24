@@ -446,6 +446,8 @@ images:
   # (username) cuando el bot recibe 404/502 en /peers/:id/photos (PR #739). Digest con crane.
   # INFRA-1831 23-12: v1.3.281 -> v1.3.284 (run 51226927083, build GREEN): troceo del informe (>4000
   # caracteres) y USER_NOT_MUTUAL_CONTACT como missing en moderacion (PR #744). Digest con crane.
+  # INFRA-1950 24-12: v1.3.284 -> v1.3.286 (run 51472085025, deploy/prod@2db4ab90, build GREEN): respaldo
+  # personal tambien por id y causa real cuando ninguna cuenta da foto (PR #751). Digest con crane.
   - name: harbor.e-dani.com/homelab/whatsappmcp-sauvage-verificacion
-    newTag: v1.3.284
-    digest: sha256:b015ba7ea0712a4b6bd6b3a650247a087dd2ba496b293652f0c1705f671ded56
+    newTag: v1.3.286
+    digest: sha256:2a7bc1ed2d1db545d96e8e6f75280dd173ba3c2bb082c3a53ccb13b45e5d277e
