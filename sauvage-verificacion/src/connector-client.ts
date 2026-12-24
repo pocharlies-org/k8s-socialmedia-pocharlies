@@ -170,7 +170,7 @@ export async function barrerParticipantes(
 export type ResultadoFotos =
   /** base64 de cada foto, en el orden del conector: la actual primero. */
   | { ok: true; fotos: string[] }
-  /** 404 = sin foto visible para la cuenta → dudoso. */
+  /** 404 = sin foto visible para la cuenta. */
   | { ok: false; clase: 'sin_foto' }
   /** 403 = Telegram no da las fotos por privacidad (INFRA-1831) → no_auditar. */
   | { ok: false; clase: 'privacidad' }
@@ -237,4 +237,59 @@ export async function descargarFotos(
   if (res.status === 403) return { ok: false, clase: 'privacidad' };
   if (res.status === 504) return { ok: false, clase: 'timeout' };
   return { ok: false, clase: 'error', status: res.status };
+}
+
+export type FotosMiembro =
+  | { ok: true; fotos: string[] }
+  /** Ninguna cuenta dio foto: `causa` dice que contesto cada una (raw_text). */
+  | { ok: false; causa: string };
+
+type SinFotos = Extract<ResultadoFotos, { ok: false }>;
+
+function describirFallo(f: SinFotos): string {
+  if (f.clase === 'sin_foto') return 'sin foto visible (404)';
+  if (f.clase === 'privacidad') return 'fotos de perfil no visibles por privacidad (403)';
+  if (f.clase === 'timeout') return 'descarga de fotos cortada por el plazo del conector (504)';
+  return `descarga de fallo (status=${f.status})`;
+}
+
+/**
+ * INFRA-1831/INFRA-1950: fotos de un miembro por el bot y, si contesta 404 o
+ * falla, por la cuenta personal: primero por username y despues por id. Por id
+ * el personal solo resuelve peers que ya tiene en cache (si no, 502), asi que
+ * antes del primer intento por id lista una vez los participantes del grupo.
+ */
+export function buscadorFotos(
+  pro: ConnectorClient,
+  personal: ConnectorClient,
+  group: string,
+  espera: EsperaFlood = esperaFlood()
+): (userId: string, username?: string | null) => Promise<FotosMiembro> {
+  let cache: Promise<void> | undefined;
+  const calentarCache = (): Promise<void> =>
+    (cache ??= listarParticipantes(personal, group).then(
+      () => undefined,
+      e => console.log(`respaldo personal: sin lista de participantes (${String(e)})`)
+    ));
+  return async (userId, username) => {
+    const bot = await descargarFotos(pro, userId, { espera });
+    if (bot.ok) return bot;
+    // Privacidad y plazo ya son la causa real: no se prueba otra cuenta.
+    if (bot.clase === 'privacidad' || bot.clase === 'timeout') return { ok: false, causa: describirFallo(bot) };
+    let visto: SinFotos | undefined;
+    for (const ref of [username, userId]) {
+      if (!ref) continue;
+      if (ref === userId) await calentarCache();
+      const r = await descargarFotos(personal, ref, { espera });
+      const via = ref === userId ? 'id' : 'username';
+      if (r.ok) {
+        console.log(`fotos respaldo personal ID=${userId} via=${via}`);
+        return r;
+      }
+      console.log(`respaldo personal sin fotos ID=${userId} via=${via}: ${describirFallo(r)}`);
+      // Una respuesta de Telegram (404/403/504) informa mas que un fallo de la consulta.
+      if (!visto || visto.clase === 'error') visto = r;
+    }
+    return { ok: false, causa: `bot: ${describirFallo(bot)}; personal: ${describirFallo(visto!)}` };
+  };
 }

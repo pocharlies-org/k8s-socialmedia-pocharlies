@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { ConnectorClient, descargarFotos, esperaFlood, listarParticipantes, type FetchFn } from './connector-client';
+import { ConnectorClient, buscadorFotos, listarParticipantes, type FetchFn } from './connector-client';
 import {
   accionesPorUsuario,
   anulacionManual,
@@ -11,6 +11,7 @@ import {
   type Accion,
   type EstadoDb,
 } from './estado';
+import { configComun } from './config';
 import { veredictoHastaCara, type Veredicto } from './vision';
 
 /**
@@ -62,6 +63,7 @@ export interface ConfigModeracion {
   group: string;
   account: string;
   connectorProUrl: string;
+  connectorPersonalUrl: string;
   connectorSecret: string;
   litellmUrl: string;
   litellmKey: string;
@@ -74,8 +76,8 @@ export interface ConfigModeracion {
 
 export function configModeracionDesdeEntorno(env: NodeJS.ProcessEnv): ConfigModeracion {
   const moderation = env.SAUVAGE_MODERATION === 'on';
-  const secret = env.CONNECTOR_SHARED_SECRET ?? '';
-  if (!secret) throw new Error('CONNECTOR_SHARED_SECRET vacio');
+  const comun = configComun(env);
+  if (!comun.connectorSecret) throw new Error('CONNECTOR_SHARED_SECRET vacio');
   const guiaFile = env.SAUVAGE_GUIA_FILE ?? '/sauvage-prompt/guia-dm.md';
   let guiaTexto = '';
   try {
@@ -87,22 +89,11 @@ export function configModeracionDesdeEntorno(env: NodeJS.ProcessEnv): ConfigMode
     // Fail-closed: sin guia no se avisa, y sin aviso no se expulsa (C3).
     throw new Error(`guia de aviso vacia o ilegible en ${guiaFile}: moderacion no arranca`);
   }
-  const key = env.OPENAI_API_KEY ?? '';
-  if (moderation && !key) throw new Error('OPENAI_API_KEY vacio (re-auditoria de expulsados)');
+  if (moderation && !comun.litellmKey) throw new Error('OPENAI_API_KEY vacio (re-auditoria de expulsados)');
   if (!env.DATABASE_URL) throw new Error('DATABASE_URL vacio');
   return {
     moderation,
-    group: env.SAUVAGE_GROUP_ID ?? '-1003365295248',
-    account: env.SAUVAGE_ACCOUNT ?? 'professional',
-    connectorProUrl:
-      env.SAUVAGE_CONNECTOR_PRO_URL ??
-      'http://telegram-connector-professional.whatsapp-mcp.svc.cluster.local:3002/api/v1',
-    connectorSecret: secret,
-    litellmUrl:
-      env.LITELLM_CHAT_COMPLETIONS_URL ??
-      'http://litellm.litellm.svc.cluster.local:4000/v1/chat/completions',
-    litellmKey: key,
-    visionModel: env.SAUVAGE_VISION_MODEL ?? 'local-flash-uncensored',
+    ...comun,
     promptVision: (() => {
       const f = env.SAUVAGE_PROMPT_FILE ?? '/sauvage-prompt/prompt-vision.md';
       try {
@@ -394,7 +385,12 @@ export function crearApiModeracion(
     fetchImpl,
   });
   const chat = encodeURIComponent(cfg.group);
-  const espera = esperaFlood();
+  const personal = new ConnectorClient({
+    baseUrl: cfg.connectorPersonalUrl,
+    sharedSecret: cfg.connectorSecret,
+    fetchImpl,
+  });
+  const buscarFotos = buscadorFotos(pro, personal, cfg.group);
   const ok = (r: { status: number; json: unknown }, que: string): unknown => {
     if (r.status !== 200) throw new Error(`${que} fallo status=${r.status} ${JSON.stringify(r.json ?? '')}`);
     return r.json;
@@ -407,13 +403,8 @@ export function crearApiModeracion(
     async reauditar(userId) {
       // INFRA-1655: la cara puede estar en cualquier foto del perfil; se
       // prueban en orden hasta la primera `cara` antes de dar por incumplido.
-      const fotos = await descargarFotos(pro, userId, { espera });
-      if (!fotos.ok) {
-        if (fotos.clase === 'sin_foto') return { verdict: 'dudoso', rawText: 'sin fotos visibles para la cuenta (404)' };
-        if (fotos.clase === 'privacidad') return { verdict: 'no_auditar', rawText: 'fotos de perfil no visibles por privacidad (403)' };
-        if (fotos.clase === 'timeout') return { verdict: 'no_auditar', rawText: 'descarga de fotos cortada por el plazo del conector (504)' };
-        return { verdict: 'no_auditar', rawText: `descarga de fallo (status=${fotos.status})` };
-      }
+      const fotos = await buscarFotos(userId);
+      if (!fotos.ok) return { verdict: 'no_auditar', rawText: fotos.causa };
       const v = await veredictoHastaCara(fotos.fotos, {
         url: cfg.litellmUrl,
         apiKey: cfg.litellmKey,

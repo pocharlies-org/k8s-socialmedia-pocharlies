@@ -93,7 +93,7 @@ test('INFRA-1777: una pagina corta no termina el barrido si falta llegar al tota
   assert.equal(pide.length, 2, 'para al llegar al total, sin pedir una pagina vacia');
 });
 
-test('fotos (INFRA-1655): 200 con fotos = lista en orden; 404 = sin_foto (dudoso); 504 = timeout; el resto error', async () => {
+test('fotos (INFRA-1655): 200 con fotos = lista en orden; 404 = sin_foto; 504 = timeout; el resto error', async () => {
   const llamadas: Llamada[] = [];
   const fotos = async (status: number, body: string, limite?: number) =>
     descargarFotos(

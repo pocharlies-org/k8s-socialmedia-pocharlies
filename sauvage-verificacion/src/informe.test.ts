@@ -255,7 +255,7 @@ test('INFRA-1831: los fallos de descarga van a pendientes con su causa y no a am
       if (sql.includes('date_trunc')) assert.match(sql, /raw_text/, 'auditadosDesde lee la causa guardada');
       return {
         rows: [
-          { user_id: '1055788859', verdict: 'dudoso', raw_text: 'sin fotos visibles para la cuenta (404)' },
+          { user_id: '1055788859', verdict: 'no_auditar', raw_text: 'bot: sin foto visible (404); personal: sin foto visible (404)' },
           { user_id: '2', verdict: 'no_auditar', raw_text: 'fotos de perfil no visibles por privacidad (403)' },
           { user_id: '3', verdict: 'no_auditar', raw_text: 'descarga de fotos cortada por el plazo del conector (504)' },
           { user_id: '4', verdict: 'no_auditar', raw_text: 'vision_http_500 :: {"error":"x"}' },
@@ -267,7 +267,7 @@ test('INFRA-1831: los fallos de descarga van a pendientes con su causa y no a am
   const nombres = new Map([['1055788859', 'Cb @cb2018']]);
   const d = await reunirInforme(db, 'professional', nombres, new Set(['1055788859', '2', '3', '4', '5']));
   assert.deepEqual(d.pendientes, [
-    '1055788859 (Cb @cb2018) — sin fotos visibles para la cuenta (404)',
+    '1055788859 (Cb @cb2018) — bot: sin foto visible (404); personal: sin foto visible (404)',
     '2 — fotos de perfil no visibles por privacidad (403)',
     '3 — descarga de fotos cortada por el plazo del conector (504)',
     '4 — vision_http_500 :: {"error":"x"}',

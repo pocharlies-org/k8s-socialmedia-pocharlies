@@ -46,17 +46,20 @@ ningún miembro ni expulsa a nadie; solo informa.
   el grep de logs (`pasada-sesion ses=`) sigue valiendo solo el mismo día.
 - Veredictos: `cara | sin_cara | dudoso | no_auditar`. El miembro cumple si
   CUALQUIER foto visible muestra la cara (INFRA-1655); si ninguna la da vale el
-  veredicto de la principal. Sin ninguna foto visible para la cuenta (404) =
-  `dudoso`; un 403 de privacidad (Telegram no da las fotos, INFRA-1831), un 504
-  de la descarga (corte del plazo del conector), un error del modelo o una
-  salida no parseable = `no_auditar`, **nunca** `sin_cara`. La ruta incluye los
-  avatares animados por su jpeg estático y, si el álbum no da foto descargable,
-  cae al avatar actual (lo que daba `peers-photo.v1`). INFRA-1831: si el bot
-  recibe 404/502 para un miembro con `@username`, la pasada reintenta la
-  descarga por el conector **personal** con ese username (mtcute lo resuelve
-  con `contacts.resolveUsername` aunque no tenga el peer en caché); si da foto,
-  se audita con ella y la causa del bot queda en el log `fotos respaldo
-  personal ID=`. Sin username no hay respaldo. Un 429
+  veredicto de la principal. INFRA-1950: si el
+  bot recibe 404 (sin ninguna foto visible para su cuenta) o un fallo de
+  descarga, la pasada y la re-auditoría reintentan por el conector
+  **personal**: primero por `@username` (mtcute lo resuelve con
+  `contacts.resolveUsername`) y después por id, listando antes una vez los
+  participantes del grupo para que ese conector tenga los peers en caché (sin
+  eso responde 502). Si ninguna cuenta da foto = `no_auditar` con lo que
+  contestó cada una (`bot: …; personal: …`), nunca `dudoso`. Un 403 de
+  privacidad del bot (INFRA-1831), un 504 de la descarga (corte del plazo del
+  conector), un error del modelo o una salida no parseable = `no_auditar`,
+  **nunca** `sin_cara`. La ruta incluye los avatares animados por su jpeg
+  estático y, si el álbum no da foto descargable, cae al avatar actual (lo que
+  daba `peers-photo.v1`). El log dice `fotos respaldo personal ID= via=` o
+  `respaldo personal sin fotos ID= via=: <causa>`. Un 429
   (FLOOD_WAIT de Telegram) se espera lo que dice su `retryAfter` y se repite la
   descarga (SKIRM-890), con 15 min de espera en total por ejecución; el que no
   cabe queda `no_auditar` (`descarga de fallo (status=429)`). El
@@ -225,8 +228,8 @@ la exclusión va por id (INFRA-1777).
 
 El informe separa los fallos técnicos del juicio del modelo (INFRA-1831): el
 apartado `pendientes` lista los veredictos `no_auditar` (privacidad 403, plazo
-504, error de descarga o del modelo) **y** los `dudoso` cuya causa es el 404
-`sin fotos visibles para la cuenta (404)`, cada uno con su causa tras ` — `.
+504, sin foto para ninguna cuenta, error de descarga o del modelo), cada uno
+con su causa tras ` — `.
 El apartado `ambiguedades` queda solo para el `dudoso` real del modelo (la
 foto existe y no permite decidir). Un fallo de descarga nunca se presenta como
 ambigüedad.
