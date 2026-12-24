@@ -36,6 +36,7 @@ const EXPECTED_TOOL_NAMES = [
   'social_get_reactions',
   'social_invite_to_group',
   'social_list_accounts',
+  'social_list_banned_members',
   'social_list_blocked',
   'social_list_channel_posts',
   'social_list_channels',
@@ -119,6 +120,7 @@ const EXPECTED_EFFECTS: Record<(typeof EXPECTED_TOOL_NAMES)[number], SocialEffec
   social_get_reactions: 'read',
   social_invite_to_group: 'externalWrite',
   social_list_accounts: 'read',
+  social_list_banned_members: 'read',
   social_list_blocked: 'read',
   social_list_channel_posts: 'read',
   social_list_channels: 'read',
@@ -340,6 +342,12 @@ const EXPECTED_ANNOTATIONS: Record<
     destructiveHint: false,
     idempotentHint: true,
     openWorldHint: false,
+  },
+  social_list_banned_members: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: true,
   },
   social_list_blocked: {
     readOnlyHint: true,
@@ -758,11 +766,11 @@ describe('Socialmedia v2 tool contract', () => {
   const manifestPath = resolve(__dirname, '../../../contracts/socialmedia-tools.json');
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as ContractManifest;
 
-  it('contains exactly the 80 canonical tools in deterministic order', () => {
+  it('contains exactly the 81 canonical tools in deterministic order', () => {
     const names = SOCIAL_TOOL_REGISTRY.map(tool => tool.name);
 
     expect(names).toEqual(EXPECTED_TOOL_NAMES);
-    expect(new Set(names).size).toBe(80);
+    expect(new Set(names).size).toBe(81);
     expect(manifest.tools.map(tool => tool.name)).toEqual(EXPECTED_TOOL_NAMES);
   });
 

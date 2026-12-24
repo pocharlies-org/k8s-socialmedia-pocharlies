@@ -1398,6 +1398,22 @@ contracts:
       (channels.getParticipants count), not the page length. v1 callers that pass no `offset` keep
       the exact 200 {participants} they always got — the added field is additive. Same route as v1,
       marked with both ids.'
+  - id: http.telegram-connector.chats-banned.v1
+    kind: http-route
+    value: /chats/:id/banned
+    role: provider
+    files:
+      - connectors/telegram/src/api/controller.ts
+    status: active
+    note:
+      'HMAC-signed GET of the house Telegram connectors (INFRA-1949), read and ungated, consumed by the MCP
+      tool social_list_banned_members. GET /api/v1/chats/:id/banned?limit&offset (limit default and max
+      200): one page of the users removed from a supergroup or channel (channelParticipantsKicked). 200
+      {participants: [{id, firstName, lastName, username, isBot, deleted}], count}, count being Telegram''s
+      total; a removed channel is listed with its title as firstName. Current state only: no author, date
+      or reason. 400 for an invalid chat id or a chat that is not a supergroup/channel. The path, the query
+      params, the body fields and the 200 shape are contract: changing any is breaking — a new `.v2` entry
+      beside this one.'
   - id: http.telegram-connector.chats-bot-commands.v1
     kind: http-route
     value: /chats/:id/bot-commands
@@ -2462,7 +2478,10 @@ contracts:
       de persona (toda la que no esté en SOCIAL_COMPANY_ACCOUNTS) no puede escribir ni pulsar en los bots
       de Telegram de SOCIAL_VETOED_TELEGRAM_BOT_IDS; esas llamadas responden forbidden, igual que un toque
       cuyo mensaje no está en el chat nombrado o un destino que no resuelve a número. Mismos nombres de
-      tool y esquemas: el digest no cambia."
+      tool y esquemas: el digest no cambia. INFRA-1949: aditivo — social_list_banned_members (read,
+      solo Telegram, consume http.telegram-connector.chats-banned.v1), catálogo 80→81, digest
+      sha256:ba7d5fc32840a360d496b267cb2613df25da5e3a9abda61a5f76d27202ae6209; re-venta en AgentGateway
+      al desplegar."
   - id: http.whatsapp-connector.auth-qr.v2
     kind: http-route
     value: /api/v2/auth/qr

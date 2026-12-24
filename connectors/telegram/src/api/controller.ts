@@ -6,6 +6,7 @@ import {
   isTelegramPhotoPrivacyError,
   telegramRetryAfter,
   telegramDownloadRetryAfter,
+  NotSupergroupError,
 } from '../telegram-client';
 import { MessageMutationError, classifyEditError, sendingDisabledReason } from '../message-edit';
 import {
@@ -66,6 +67,27 @@ function downloadRoute(
         });
       } catch (error) {
         respondDownloadError(res, error);
+      }
+    })();
+  };
+}
+
+/**
+ * A paged member listing: `limit`/`offset` from the query; 400 for a chat that
+ * has no such list, 500 for the rest.
+ */
+function memberPageRoute(
+  read: (chatId: string, limit: number, offset: number) => Promise<object>,
+  defaultLimit: number
+): (req: Request, res: Response) => void {
+  return (req, res) => {
+    void (async () => {
+      try {
+        const limit = parseInt(req.query.limit as string) || defaultLimit;
+        const offset = parseInt(req.query.offset as string) || 0;
+        res.json(await read(req.params.id, limit, offset));
+      } catch (e) {
+        res.status(e instanceof NotSupergroupError ? 400 : 500).json({ error: String(e) });
       }
     })();
   };
@@ -314,18 +336,22 @@ export function createRouter(
    */
   // CONTRACT: http.telegram-connector.chats-participants.v1
   // CONTRACT: http.telegram-connector.chats-participants.v2
-  router.get('/chats/:id/participants', (req: Request, res: Response): void => {
-    void (async () => {
-      try {
-        const limit = parseInt(req.query.limit as string) || 100;
-        const offset = parseInt(req.query.offset as string) || 0;
-        const { participants, total } = await client.getParticipants(req.params.id, limit, offset);
-        res.json({ participants, total });
-      } catch (e) {
-        res.status(500).json({ error: String(e) });
-      }
-    })();
-  });
+  router.get(
+    '/chats/:id/participants',
+    memberPageRoute((id, limit, offset) => client.getParticipants(id, limit, offset), 100)
+  );
+
+  /**
+   * GET /chats/:id/banned - ONE page of the users removed from a supergroup or
+   * channel (INFRA-1949). Read, ungated like participants. `count` is
+   * Telegram's total; page with `offset` until it is reached.
+   */
+  // CONTRACT: http.telegram-connector.chats-banned.v1
+  router.get(
+    '/chats/:id/banned',
+    chatParam,
+    memberPageRoute((id, limit, offset) => client.getBannedMembers(id, limit, offset), 200)
+  );
 
   /**
    * POST /groups - Create a group, supergroup/forum, or channel.

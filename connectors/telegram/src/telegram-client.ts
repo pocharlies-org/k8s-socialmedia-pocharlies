@@ -12,6 +12,7 @@ import {
   MtArgumentError,
   MtUnsupportedError,
   MtTimeoutError,
+  getMarkedPeerId,
   tl,
 } from '@mtcute/node';
 import { Long } from '@mtcute/node';
@@ -92,6 +93,14 @@ export class TelegramDownloadTimeoutError extends Error {
 
 export function isTelegramDownloadTimeout(error: unknown): boolean {
   return error instanceof Error && error.name === 'TelegramDownloadTimeoutError';
+}
+
+/** INFRA-1949: only supergroups and channels keep a removed-users list. */
+export class NotSupergroupError extends Error {
+  constructor() {
+    super('Banned members exist only in supergroups and channels');
+    this.name = 'NotSupergroupError';
+  }
 }
 
 /** Telegram refused a user's profile photos by privacy (403 USER_PRIVACY_RESTRICTED). */
@@ -1433,6 +1442,57 @@ export class TelegramClientWrapper extends EventEmitter {
     });
     const total = (members as unknown as { total?: unknown }).total;
     return { participants, total: typeof total === 'number' ? total : participants.length };
+  }
+
+  /**
+   * INFRA-1949: ONE page (max 200) of the users removed from a supergroup or
+   * channel ("Removed users": channelParticipantsKicked). Current state only —
+   * Telegram gives no author, date or reason. `count` is Telegram's total.
+   * A banned channel (not a user) is listed with its title as `firstName`, so
+   * the pages add up to `count`. Basic groups are refused: mtcute ignores the
+   * filter there and would hand back the members as if they were banned.
+   */
+  async getBannedMembers(
+    chatId: string,
+    limit: number = 200,
+    offset: number = 0
+  ): Promise<{ participants: any[]; count: number }> {
+    if (!this.connected) throw new Error('Not connected');
+    const chat = toMtcutePeer(chatId);
+    const peer = await this.client.resolvePeer(chat);
+    if (peer._ !== 'inputPeerChannel' && peer._ !== 'inputPeerChannelFromMessage') {
+      throw new NotSupergroupError();
+    }
+    const members = await this.client.getChatMembers(chat, {
+      limit: Math.min(Math.max(limit, 1), 200),
+      offset: Math.max(offset, 0),
+      type: 'banned',
+    });
+    const participants = members.map(m => {
+      const banned = (m.raw as tl.RawChannelParticipantBanned).peer;
+      if (banned._ !== 'peerUser') {
+        const channel = m._peers.get(banned) as { title?: string; username?: string };
+        return {
+          id: getMarkedPeerId(banned).toString(),
+          firstName: channel.title ?? '',
+          lastName: null,
+          username: channel.username ?? null,
+          isBot: false,
+          deleted: false,
+        };
+      }
+      const u = m.user;
+      return {
+        id: u.id.toString(),
+        firstName: u.firstName,
+        lastName: u.lastName || null,
+        username: u.username || null,
+        isBot: u.isBot,
+        deleted: u.isDeleted,
+      };
+    });
+    const total = (members as unknown as { total?: unknown }).total;
+    return { participants, count: typeof total === 'number' ? total : participants.length };
   }
 
   /**
