@@ -2478,7 +2478,10 @@ contracts:
       de persona (toda la que no esté en SOCIAL_COMPANY_ACCOUNTS) no puede escribir ni pulsar en los bots
       de Telegram de SOCIAL_VETOED_TELEGRAM_BOT_IDS; esas llamadas responden forbidden, igual que un toque
       cuyo mensaje no está en el chat nombrado o un destino que no resuelve a número. Mismos nombres de
-      tool y esquemas: el digest no cambia."
+      tool y esquemas: el digest no cambia. INFRA-1949: aditivo — social_list_banned_members (read,
+      solo Telegram, consume http.telegram-connector.chats-banned.v1), catálogo 80→81, digest
+      sha256:ba7d5fc32840a360d496b267cb2613df25da5e3a9abda61a5f76d27202ae6209; re-venta en AgentGateway
+      al desplegar."
   - id: http.whatsapp-connector.auth-qr.v2
     kind: http-route
     value: /api/v2/auth/qr
