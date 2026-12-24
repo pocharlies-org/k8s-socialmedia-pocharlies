@@ -279,7 +279,8 @@ spec:
         - name: telegram-connector
           # DGX-2452 23-12: v1.3.278 -> v1.3.283 (Release Production run 51212275602, deploy/prod@c550ba39, build GREEN): ediciones que traen o cambian el teclado en línea de un bot publican telegram.MessageKeyboardChanged; el callback clasifica timeout (504 provider_timeout) y 503 disconnected (PR #743). Digest por crane.
           # INFRA-1920 24-12: v1.3.283 -> v1.3.287 (Release Production run 51532903381, deploy/prod@40e6eb5a, GREEN): un envío del conector emite su mensaje al momento (#754); arrastra #749 y #751. Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.287@sha256:8183d1bc79b9430d6d6cc527261630ce12a6bb9cadaae8d3ca0cff6033570cd2
+          # INFRA-1949 24-12: v1.3.287 -> v1.3.288 (Release Production run 51539741636, deploy/prod@5534b745, GREEN): lista de baneados de un grupo de Telegram (#755). Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.288@sha256:9a95cb56c96af30c7dfa82bf30eb5d5cf9a4a126a7dd5aee1829851036398298
 ---
 # telegram-connector-professional was pinned ONLY by the `images:` block
 # (generated/connectors.yaml ships it `:latest`); explicit pin, same digest
@@ -321,7 +322,8 @@ spec:
         - name: telegram-connector
           # DGX-2452 23-12: v1.3.278 -> v1.3.283 (Release Production run 51212275602, deploy/prod@c550ba39, build GREEN): ediciones que traen o cambian el teclado en línea de un bot publican telegram.MessageKeyboardChanged; el callback clasifica timeout (504 provider_timeout) y 503 disconnected (PR #743). Digest por crane.
           # INFRA-1920 24-12: v1.3.283 -> v1.3.287 (Release Production run 51532903381, deploy/prod@40e6eb5a, GREEN): un envío del conector emite su mensaje al momento (#754); arrastra #749 y #751. Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.287@sha256:8183d1bc79b9430d6d6cc527261630ce12a6bb9cadaae8d3ca0cff6033570cd2
+          # INFRA-1949 24-12: v1.3.287 -> v1.3.288 (Release Production run 51539741636, deploy/prod@5534b745, GREEN): lista de baneados de un grupo de Telegram (#755). Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.288@sha256:9a95cb56c96af30c7dfa82bf30eb5d5cf9a4a126a7dd5aee1829851036398298
 ---
 # SC-1197 encendido — the pairing pools ran v1.3.57 (run 36135670213,
 # deploy/prod@115c066, the tip carrying #70..#85: the pairing entrypoints

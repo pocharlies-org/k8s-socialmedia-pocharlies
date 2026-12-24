@@ -370,9 +370,10 @@ images:
   # INFRA-1921 23-12: v1.3.283 -> v1.3.285 (Release Production run 51356756785, deploy/prod@83f836a8, build GREEN):
   # veto de los bots de la casa a las cuentas de persona (#747) y domutils 4.1.x (#749). Mueve también mcp-sse,
   # social-api, brain-windows, voice-*, notification-digest y migrate. Digest comprobado en Harbor (crane digest).
+  # INFRA-1949 24-12: v1.3.285 -> v1.3.288 (Release Production run 51539741636, deploy/prod@5534b745, GREEN): lista de baneados de un grupo de Telegram (#755). Digest por crane.
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.285
-    digest: sha256:a1479cd025731f67970166826c6c7b0d6a0fd7ff1bce16c05fa779cfde2be190
+    newTag: v1.3.288
+    digest: sha256:dc132afb9dc80fb80caf9a75509ecdf69b96908e623ced8ea6d9937a8ff276b6
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).
