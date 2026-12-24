@@ -831,11 +831,27 @@ export class TelegramClientWrapper extends EventEmitter {
       this.logger.info(
         `Message sent to ${chatId}${topicId ? ` (topic ${topicId})` : ''}${replyTo ? ` (reply to ${replyTo})` : ''}`
       );
+      await this.echoOwnSend(sent, replyTo);
       return sent && (sent as any).id ? String((sent as any).id) : null;
     } catch (e) {
       this.logger.error(`Failed to send message: ${e}`);
       throw e;
     }
+  }
+
+  /**
+   * INFRA-1920: Telegram dispatches no update for what this session sends, so
+   * the send emits its own 'message' (→ NATS → telegram-sync) instead of
+   * leaving the row to the 30-minute backfill. mtcute's `shouldDispatch` does
+   * not cover it: for private chats sendText gets updateShortSentMessage and
+   * returns without dispatching. That answer carries no reply header, hence
+   * `replyTo`. Never throws (parseMessage catches): the message is already out.
+   */
+  private async echoOwnSend(sent: Message, replyTo?: number): Promise<void> {
+    const parsed = await this.parseMessage(sent);
+    if (!parsed) return;
+    if (replyTo) parsed.replyToMessageId ??= String(replyTo);
+    this.emit('message', parsed);
   }
 
   /**
