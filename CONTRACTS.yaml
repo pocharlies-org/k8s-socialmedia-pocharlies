@@ -3208,9 +3208,12 @@ contracts:
     role: consumer
     files:
       - connectors/whatsapp-web/src/voice-events.ts
+      - connectors/whatsapp-synapse-bridge/src/wake.ts
     status: active
     note:
-      "SKIRM-882 (19-12-2026): retirado correo-bridge; el consumidor que queda en este repo es voice-events.ts (eventos.whatsapp.voice.pending). El detalle siguiente es del productor correo retirado. SC-5382. correo-bridge POSTs the secretary wake to the Synapse gateway (producer `correo`):
+      "INFRA-1947: whatsapp-synapse-bridge posts the desk wake as producer `whatsapp-orca` (X-Synapse-Producer +
+      X-Hub-Signature-256, own key: 1Password item synapse-eventos-whatsapp-orca), routing key eventos.orca.wake only.
+      SKIRM-882 (19-12-2026): retirado correo-bridge; el consumidor que queda en este repo es voice-events.ts (eventos.whatsapp.voice.pending). El detalle siguiente es del productor correo retirado. SC-5382. correo-bridge POSTs the secretary wake to the Synapse gateway (producer `correo`):
       headers X-Synapse-Producer: correo and X-Hub-Signature-256: sha256=<hex HMAC(secret, raw body)>,
       secret = 1Password item synapse-eventos-correo (field webhook_secret), the same one the gateway reads
       as eventos.correo.webhook.secret. Flat signed body {routing_key, tenant, profile, route, request_id,
@@ -3240,6 +3243,21 @@ contracts:
       DLQ, which the unattended re-drive of SC-5380 returns. request_id is Hermes' dedup id: for WhatsApp
       it stays whatsapp-skirmshop:<chat>:<ref of the last message of the burst> (DGX-1550), so a re-drive
       never opens a second turn. Registry: synapse libs/synapse-contracts/registry.yaml."
+  - id: eventos.orca.wake
+    kind: routing-key
+    value: eventos.orca.wake
+    role: publisher
+    files:
+      - connectors/whatsapp-synapse-bridge/src/wake.ts
+    status: active
+    note:
+      "INFRA-1947. The WhatsApp of a client of the shop wakes the Orca mail desk (SC-7652; correo-bridge did it
+      until SKIRM-882). Replaces its eventos.hermes.wake publication: since SC-7421 an Orca desk is woken only by
+      this key. Body {routing_key, message_id, rol, key, origen, texto} of schema.company.despertar-bot.v1:
+      rol=soporte-skirmshop, origen=whatsapp, key empty (constants); message_id = uuid5(URL namespace,
+      whatsapp-skirmshop:<waMessageId of the first message of the burst>). texto is the WHATSAPP ENTRANTE card
+      (id/caso/chat/de/ts, then the sender's text, every line quoted with `> `). Consumer: synapse-adapter-orca.
+      Registry: synapse libs/synapse-contracts/registry.yaml."
   - id: eventos.whatsapp.voice.pending
     kind: routing-key
     value: eventos.whatsapp.voice.pending

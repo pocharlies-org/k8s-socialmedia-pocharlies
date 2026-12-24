@@ -1,10 +1,17 @@
 import { createServer, IncomingMessage, ServerResponse } from 'http';
 import { JSONCodec, Codec } from 'nats';
 import pino from 'pino';
-import { MessageReceivedEvent, DedupCache, MeCache, NatsSubscriber, stopOnSignals } from '@mcp-socialmedia/shared';
+import {
+  MessageReceivedEvent,
+  DedupCache,
+  MeCache,
+  NatsSubscriber,
+  stopOnSignals,
+} from '@mcp-socialmedia/shared';
 import { loadConfig, BridgeConfig, ConfigError } from './config';
 import { shouldForward } from './filter';
 import { GatewayClient } from './gateway-client';
+import { Waker } from './wake';
 
 const logger = pino({ transport: { target: 'pino-pretty', options: { colorize: true } } });
 
@@ -36,7 +43,8 @@ class Bridge {
     private readonly config: BridgeConfig,
     private readonly meCache: MeCache,
     private readonly dedup: DedupCache,
-    private readonly gateway: GatewayClient
+    private readonly gateway: GatewayClient,
+    private readonly waker: Waker | null
   ) {
     this.nats = new NatsSubscriber({
       natsUrl: config.natsUrl,
@@ -56,8 +64,9 @@ class Bridge {
     return this.nats.start();
   }
 
-  stop(): Promise<void> {
-    return this.nats.stop();
+  async stop(): Promise<void> {
+    await this.nats.stop();
+    await this.waker?.flush();
   }
 
   private async receive(data: Uint8Array): Promise<void> {
@@ -100,6 +109,9 @@ class Bridge {
     const outbound: MessageReceivedEvent =
       decision.fromMe === true ? { ...event, fromMe: true } : event;
 
+    // Before the forward, which may retry for minutes: the desk is who acts.
+    if (decision.fromMe !== true) this.waker?.wake(event);
+
     const result = await this.gateway.forward(outbound, { waMessageId, account });
     if (result.ok) {
       metrics.forwarded++;
@@ -118,7 +130,8 @@ class Bridge {
 function statusPayload(
   bridge: Bridge,
   meCache: MeCache,
-  dedup: DedupCache
+  dedup: DedupCache,
+  waker: Waker | null
 ): Record<string, unknown> {
   return {
     status: bridge.isConnected() && meCache.isReady() ? 'ok' : 'degraded',
@@ -134,6 +147,7 @@ function statusPayload(
       gatewayDroppedAuth: metrics.gatewayDroppedAuth,
       gatewayDroppedBadRequest: metrics.gatewayDroppedBadRequest,
       gatewayExhausted: metrics.gatewayExhausted,
+      ...(waker ? { wakes: waker.counters } : {}),
       droppedByReason: Object.fromEntries(metrics.droppedByReason),
     },
   };
@@ -143,7 +157,8 @@ function startHealthServer(
   port: number,
   bridge: Bridge,
   meCache: MeCache,
-  dedup: DedupCache
+  dedup: DedupCache,
+  waker: Waker | null
 ): ReturnType<typeof createServer> {
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const url = req.url || '/';
@@ -158,7 +173,7 @@ function startHealthServer(
     }
     if (url === '/status') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(statusPayload(bridge, meCache, dedup)));
+      res.end(JSON.stringify(statusPayload(bridge, meCache, dedup, waker)));
       return;
     }
     res.writeHead(404, { 'Content-Type': 'application/json' });
@@ -194,9 +209,19 @@ async function main(): Promise<void> {
     secret: config.whatsappWebhookSecret,
     logger,
   });
-  const bridge = new Bridge(config, meCache, dedup, gateway);
+  const waker = config.eventosUrl
+    ? new Waker(
+        new GatewayClient({ url: config.eventosUrl, secret: config.eventosSecret, logger }),
+        config.eventosSecret,
+        logger
+      )
+    : null;
+  if (waker && !config.eventosSecret) {
+    logger.error('SYNAPSE_EVENTOS_SECRET is unset: the desk will NOT be woken');
+  }
+  const bridge = new Bridge(config, meCache, dedup, gateway, waker);
 
-  const server = startHealthServer(config.port, bridge, meCache, dedup);
+  const server = startHealthServer(config.port, bridge, meCache, dedup, waker);
 
   // Warm the own-JID cache eagerly (best effort; filter stays fail-closed until ok).
   void meCache.getOwnJid();
