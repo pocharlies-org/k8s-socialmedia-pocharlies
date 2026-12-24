@@ -356,7 +356,7 @@ test('C6: the isOutbound echo carries the same ref the send returned', withDb, a
   const { base, fake, wrapper } = await connector();
   const r = await send(base, { text: 'eco' }, uniq('eco'));
   assert.equal(r.status, 200);
-  // What mtcute dispatches back for our own message: same id, isOutgoing.
+  // Our own message as parsed for the event (echoOwnSend): same id, isOutgoing.
   const echo = {
     id: Number(r.body.messageId),
     chat: { id: Number(CHAT), type: 'user', firstName: 'Cliente' },
