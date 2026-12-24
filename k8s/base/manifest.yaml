@@ -333,7 +333,7 @@ spec:
       annotations:
         # Sin reloader: cambiar la key de LiteLLM exige rodar el pod (envFrom).
         litellm.e-dani.com/key-alias: "socialmedia"
-        contracts.e-dani.com/socialmedia-digest: "sha256:9bfbd65cc7e13d4e9da39e821c8521e4deafe072875856bda2302f2526a00b3d"
+        contracts.e-dani.com/socialmedia-digest: "sha256:ba7d5fc32840a360d496b267cb2613df25da5e3a9abda61a5f76d27202ae6209"
     spec:
       enableServiceLinks: false
       nodeSelector: { topology: lan, kubernetes.io/arch: amd64 }
@@ -415,7 +415,7 @@ spec:
       annotations:
         # Sin reloader: cambiar la key de LiteLLM exige rodar el pod (envFrom).
         litellm.e-dani.com/key-alias: "socialmedia"
-        contracts.e-dani.com/socialmedia-digest: "sha256:9bfbd65cc7e13d4e9da39e821c8521e4deafe072875856bda2302f2526a00b3d"
+        contracts.e-dani.com/socialmedia-digest: "sha256:ba7d5fc32840a360d496b267cb2613df25da5e3a9abda61a5f76d27202ae6209"
     spec:
       enableServiceLinks: false
       nodeSelector:

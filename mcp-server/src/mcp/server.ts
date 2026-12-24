@@ -861,6 +861,21 @@ export class MCPServer {
         return this.canonicalGetConversation(args);
       case 'listParticipants':
         return this.canonicalListParticipants(args);
+      case 'listBannedMembers': {
+        this.requireChannel(args, 'telegram');
+        this.providerOnlyRead(args, 'Telegram banned members');
+        const query = new URLSearchParams({
+          limit: String(args.limit || 200),
+          offset: String(args.offset || 0),
+        });
+        return this.jsonResponse(
+          await this.connectorCall(
+            this.tgUrl(this.account(args)),
+            'GET',
+            `/api/v1/chats/${encodeURIComponent(this.target(args))}/banned?${query}`
+          )
+        );
+      }
       case 'listMessages':
         return this.canonicalListMessages(args);
       case 'searchMessages':

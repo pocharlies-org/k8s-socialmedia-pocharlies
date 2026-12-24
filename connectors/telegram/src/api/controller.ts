@@ -6,6 +6,7 @@ import {
   isTelegramPhotoPrivacyError,
   telegramRetryAfter,
   telegramDownloadRetryAfter,
+  NotSupergroupError,
 } from '../telegram-client';
 import { MessageMutationError, classifyEditError, sendingDisabledReason } from '../message-edit';
 import {
@@ -323,6 +324,24 @@ export function createRouter(
         res.json({ participants, total });
       } catch (e) {
         res.status(500).json({ error: String(e) });
+      }
+    })();
+  });
+
+  /**
+   * GET /chats/:id/banned - ONE page of the users removed from a supergroup or
+   * channel (INFRA-1949). Read, ungated like participants. `count` is
+   * Telegram's total; page with `offset` until it is reached.
+   */
+  // CONTRACT: http.telegram-connector.chats-banned.v1
+  router.get('/chats/:id/banned', chatParam, (req: Request, res: Response): void => {
+    void (async () => {
+      try {
+        const limit = parseInt(req.query.limit as string) || 200;
+        const offset = parseInt(req.query.offset as string) || 0;
+        res.json(await client.getBannedMembers(req.params.id, limit, offset));
+      } catch (e) {
+        res.status(e instanceof NotSupergroupError ? 400 : 500).json({ error: String(e) });
       }
     })();
   });

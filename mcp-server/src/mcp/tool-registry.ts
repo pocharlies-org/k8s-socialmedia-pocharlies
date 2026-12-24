@@ -388,6 +388,30 @@ export const SOCIAL_TOOL_REGISTRY: readonly SocialToolDefinition[] = [
     idempotent: true,
   }),
   tool({
+    name: 'social_list_banned_members',
+    title: 'List banned members',
+    description:
+      'List the users removed (banned) from a Telegram supergroup or channel, what Telegram ' +
+      'shows as "Removed users". Telegram only. Current state: whoever was unbanned or ' +
+      'readmitted is not listed, and Telegram gives no author, date or reason of a ban. ' +
+      'count is the total; page with offset until it is reached. The account needs the ban ' +
+      'permission in the chat.',
+    effect: 'read',
+    authScope: 'social.read',
+    capability: 'participants.banned',
+    handler: 'listBannedMembers',
+    inputSchema: objectSchema(
+      {
+        ...commonProperties,
+        limit: { type: 'integer', minimum: 1, maximum: 200, default: 200 },
+        offset: { type: 'integer', minimum: 0, default: 0 },
+        readSource,
+      },
+      ['channel', 'accountId', 'target']
+    ),
+    idempotent: true,
+  }),
+  tool({
     name: 'social_list_messages',
     title: 'List messages',
     description: 'List messages in a conversation with explicit provider/index provenance.',
