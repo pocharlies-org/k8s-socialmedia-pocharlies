@@ -25,7 +25,7 @@ const PRODUCER = 'whatsapp-orca';
 /** A message older than this never wakes (backlog after an outage, history sync). */
 const STALE_MS = 30 * 60_000;
 /** DGX-1550: the messages of one client inside this window share one card. */
-export const BURST_MS = 5 * 60_000;
+const BURST_MS = 5 * 60_000;
 const MAX_IN_WINDOW = 50;
 const MAX_TEXTS = 8;
 const MAX_TEXT = 500;
@@ -54,7 +54,7 @@ function quote(text: string): string[] {
 }
 
 /** The card of a burst (oldest first); `id:`/`ts:` are the last message's. */
-export function card(burst: MessageReceivedEvent[], key: string, chat: string): string {
+function card(burst: MessageReceivedEvent[], key: string, chat: string): string {
   const last = burst[burst.length - 1];
   const name = (last.pushName || '').replace(CONTROL, ' ').slice(0, MAX_NAME);
   const phone = (last.senderPnE164 || '').replace(/[^\d+]/g, '').slice(0, 20);
