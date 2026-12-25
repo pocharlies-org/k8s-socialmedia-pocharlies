@@ -397,9 +397,10 @@ images:
   # INFRA-1501 P3 21-11: v1.3.132 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2 (apps/whatsapp
   # multi-stage, USER numérico DL3066); el tronco del release incluye todo lo fusionado tras ec9e645.
   # Plano de comprimido (+0,03%). Digest comprobado en Harbor (crane digest).
+  # DGX-2519 25-12: v1.3.201 -> v1.3.289 (run 51822709687): la app sin el asistente de Hermes (#760). Digest de Harbor (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-app
-    newTag: v1.3.201
-    digest: sha256:b33e6a25bde09712771eff9e8834357e64a50d8ecd667b7ab723b7accf24680e
+    newTag: v1.3.289
+    digest: sha256:c855885a53214750384c28dfd88157fa88ed7c5f4871e3775687839cb2547e38
   # INFRA-745 (INFRA-125 A): bot diario de verificacion facial del grupo Sauvage (CronJob
   # sauvage-verificacion-diaria). El base lo deja en :latest (no existe en Harbor); este bloque es
   # el sitio de su pin — patch-image.yaml solo parchea kind: Deployment y no haria match con el
