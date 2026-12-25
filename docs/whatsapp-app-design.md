@@ -5,7 +5,7 @@ Source: apps/whatsapp. Deployment remains in the existing Socialmedia Compose st
 ## Approved scope
 
 A responsive installable web app for configured WhatsApp accounts: conversation browsing,
-media viewing/downloads, text and recorded audio, and a private AI conversation panel.
+media viewing/downloads, and text and recorded audio.
 Accounts and all external endpoints come from configuration. Instagram is out of scope.
 The existing Baileys sessions remain authoritative; no additional WhatsApp pairing.
 

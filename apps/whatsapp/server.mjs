@@ -449,7 +449,7 @@ export async function createApp({ env = process.env, db, fetchImpl = fetch, regi
     return { conversation, message: rows[0] };
   }
   async function remote(url, options, timeout = 30000, acceptedStatuses = []) {
-    try { const result = await fetchImpl(url, { ...options, redirect: 'error', signal: options?.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout) });
+    try { const result = await fetchImpl(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(timeout) });
       if (!result.ok && !acceptedStatuses.includes(result.status)) {
         // QA #10: el conector habla en su cuerpo (error/failureClass). Se
         // conserva el 502 (la accion no quedo confirmada: semantica de las

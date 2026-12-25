@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /*
  * Contrato de navegador aislado: los paneles del rail (biblioteca, comunidades,
- * perfil, ajustes, panel IA) son mutuamente excluyentes con ratón y con teclado,
+ * perfil, ajustes) son mutuamente excluyentes con ratón y con teclado,
  * y Escape cierra el unico dialogo abierto devolviendo el foco a su toggle.
  * Arranca la app real (public/app.js) con todas las rutas /api servidas por fixture.
  */

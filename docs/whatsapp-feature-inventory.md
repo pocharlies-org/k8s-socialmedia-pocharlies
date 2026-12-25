@@ -60,9 +60,6 @@ la inspeccion. Ninguna prueba de esta revision envia mensajes a WhatsApp.
   la consulta SQL con direction, que preserva la direccion real.
 - No exponer metadata completa al navegador: contiene datos internos. Cualquier
   enriquecimiento debe usar campos permitidos y aislamiento por cuenta/chat.
-- La IA actual consulta contexto y prepara borradores; sus respuestas no se
-  envian automaticamente a WhatsApp.
-
 ## Puntos de codigo
 
 - apps/whatsapp/lib/chat-names.mjs: listado y nombres por cuenta, grupos y remitentes.
