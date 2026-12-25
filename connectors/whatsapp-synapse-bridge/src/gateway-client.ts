@@ -4,7 +4,8 @@ import { MessageReceivedEvent } from '@mcp-socialmedia/shared';
 import { withTimeout } from '@mcp-socialmedia/shared';
 
 /**
- * Posts a surviving MessageReceivedEvent to the synapse gateway webhook.
+ * Posts to the synapse gateway: a surviving MessageReceivedEvent to its webhook
+ * (`forward`), or bytes the caller already signed (`post`).
  *
  * BYTE-IDENTITY INVARIANT: the event is serialized to a Buffer EXACTLY ONCE.
  * The HMAC is computed over those bytes and the SAME bytes are sent as the
@@ -12,7 +13,7 @@ import { withTimeout } from '@mcp-socialmedia/shared';
  * reorder keys / change whitespace and would make the gateway HMAC verification
  * fail (401). Never re-stringify between signing and sending.
  *
- * Signature: base64( HMAC_SHA256(secret, bytes) ), header
+ * Webhook signature: base64( HMAC_SHA256(secret, bytes) ), header
  *   X-Synapse-Whatsapp-Hmac-Sha256: <sig>
  *
  * Retry policy (NEVER drop on a transient failure):
@@ -93,7 +94,15 @@ export class GatewayClient {
     // Serialize ONCE. These exact bytes are both signed and sent.
     const bytes = Buffer.from(JSON.stringify(event), 'utf8');
     const signature = signGatewayPayload(bytes, this.secret);
+    return this.post(bytes, { 'X-Synapse-Whatsapp-Hmac-Sha256': signature }, logCtx);
+  }
 
+  /** POSTs already-signed bytes with the retry policy above. */
+  async post(
+    bytes: Buffer,
+    signatureHeaders: Record<string, string>,
+    logCtx: Record<string, unknown>
+  ): Promise<GatewayResult> {
     let authAttempts = 0;
 
     for (let attempt = 1; attempt <= this.maxAttempts; attempt++) {
@@ -104,7 +113,7 @@ export class GatewayClient {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
-              'X-Synapse-Whatsapp-Hmac-Sha256': signature,
+              ...signatureHeaders,
             },
             body: bytes,
           }),

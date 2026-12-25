@@ -22,7 +22,7 @@ spec:
     metadata: { labels: { app: whatsapp-synapse-bridge } }
     spec:
       enableServiceLinks: false
-      nodeSelector: { node-pool: ovh-heavy, kubernetes.io/arch: amd64 }  # SC-5633: atlantic (topology=ovh tambien casa con los control-plane ks5), fuera del x86 (solo LLMs y casa); sin necesidad de IP de casa: habla con NATS in-cluster, el connector por DNS y Synapse por HTTPS
+      nodeSelector: { node-pool: ovh-heavy, kubernetes.io/arch: amd64 }  # SC-5633: atlantic (topology=ovh tambien casa con los control-plane ks5), fuera del x86 (solo LLMs y casa); sin necesidad de IP de casa: habla con NATS in-cluster, el connector por DNS y Synapse por HTTPS (webhook) y por HTTP in-cluster (/eventos)
       containers:
         - name: whatsapp-synapse-bridge
           image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-synapse-bridge:latest
@@ -42,6 +42,13 @@ spec:
             # ESO dataFrom.extract — populate it before this pod can forward.
             - name: WHATSAPP_WEBHOOK_SECRET
               valueFrom: { secretKeyRef: { name: whatsapp-mcp-secrets, key: WHATSAPP_WEBHOOK_SECRET } }
+            # INFRA-1947: cada WhatsApp 1:1 de un cliente despierta a la mesa soporte-skirmshop
+            # (eventos.orca.wake por POST /eventos; solo in-cluster, el borde responde 404).
+            - { name: SYNAPSE_EVENTOS_URL, value: "http://synapse-gateway.synapse.svc.cluster.local:18790/eventos" }
+            # Clave propia del productor `whatsapp-orca`: solo la monta este pod. optional:
+            # sin ella no hay despertar (se registra), pero el webhook de arriba sigue.
+            - name: SYNAPSE_EVENTOS_SECRET
+              valueFrom: { secretKeyRef: { name: whatsapp-synapse-bridge-eventos, key: webhook_secret, optional: true } }
           # CONNECTOR_SHARED_SECRET (connector HMAC for GET /api/v1/me) comes via
           # envFrom from the same shared secret used by every connector.
           envFrom: [{ secretRef: { name: whatsapp-mcp-secrets } }]
@@ -65,3 +72,23 @@ metadata: { name: whatsapp-synapse-bridge, namespace: whatsapp-mcp }
 spec:
   selector: { app: whatsapp-synapse-bridge }
   ports: [{ name: http, port: 3006, targetPort: 3006 }]
+---
+# INFRA-1947: clave HMAC con la que el puente firma su POST /eventos. El gateway verifica el
+# mismo item (ExternalSecret synapse-gateway-webhooks, ns synapse).
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: whatsapp-synapse-bridge-eventos
+  namespace: whatsapp-mcp
+spec:
+  refreshPolicy: OnChange
+  secretStoreRef: { name: onepassword-connect, kind: ClusterSecretStore }
+  target:
+    name: whatsapp-synapse-bridge-eventos
+    creationPolicy: Owner
+    deletionPolicy: Retain
+  data:
+    - secretKey: webhook_secret
+      remoteRef:
+        key: synapse-eventos-whatsapp-orca
+        property: webhook_secret
