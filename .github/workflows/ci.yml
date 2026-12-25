@@ -116,7 +116,6 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm --filter @mcp-socialmedia/shared build
       - run: npm ci
-      - run: npm run build
       - run: npm test
       - name: Verify portable deletion and published migration compatibility
         working-directory: .

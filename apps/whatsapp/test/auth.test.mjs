@@ -179,7 +179,7 @@ test('OIDC sessions expire and logout clears the server session', async t => {
   const expired = await fixtureResult.request('/api/accounts', { headers: { cookie } });
   assert.equal(expired.status, 401);
   const approval = { account: 'personal', chat: 'personal-chat', id: '11111111-1111-1111-1111-111111111111', action: 'approve' };
-  const expiredApproval = await fixtureResult.request('/api/ai/proposal', { method: 'POST', headers: { cookie, origin: 'https://wa.example', 'content-type': 'application/json' }, body: JSON.stringify(approval) });
+  const expiredApproval = await fixtureResult.request('/api/send', { method: 'POST', headers: { cookie, origin: 'https://wa.example', 'content-type': 'application/json' }, body: JSON.stringify(approval) });
   assert.equal(expiredApproval.status, 401);
   const fresh = await fixture(t);
   const loggedIn = await login(fresh);
@@ -194,7 +194,7 @@ test('OIDC sessions expire and logout clears the server session', async t => {
   // QA #12: sin URL de logout del IdP el SSO retoma la sesión sola.
   assert.match((await logout.json()).logoutUrl, /protocol\/openid-connect\/logout\?redirect_uri=https%3A%2F%2Fwa\.example%2F$/);
   assert.equal((await fresh.request('/api/accounts', { headers: { cookie: `__Host-wa_session=${loggedIn.session}` } })).status, 401);
-  const loggedOutApproval = await fresh.request('/api/ai/proposal', { method: 'POST', headers: { cookie: `__Host-wa_session=${loggedIn.session}`, origin: 'https://wa.example', 'content-type': 'application/json' }, body: JSON.stringify(approval) });
+  const loggedOutApproval = await fresh.request('/api/send', { method: 'POST', headers: { cookie: `__Host-wa_session=${loggedIn.session}`, origin: 'https://wa.example', 'content-type': 'application/json' }, body: JSON.stringify(approval) });
   assert.equal(loggedOutApproval.status, 401);
 });
 

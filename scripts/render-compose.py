@@ -289,11 +289,7 @@ def render(accounts, stack_dir, source_dir, output_dir, settings=None):
                                'APP_AUTH_MODE': configurable('APP_AUTH_MODE', 'basic'),
                                'NODE_EXTRA_CA_CERTS': '/certs/ca.crt',
                                'LITELLM_BASE_URL': '${LITELLM_BASE_URL:-${LLM_BASE_URL:-http://litellm:4000/v1}}',
-                               'LITELLM_API_KEY': '${LITELLM_API_KEY:-${OPENAI_API_KEY}}',
-                               'HERMES_API_URL': variable('HERMES_API_URL'),
-                               'HERMES_API_KEY': variable('HERMES_API_KEY'),
-                               'HERMES_DEFAULT_MODEL': '${HERMES_DEFAULT_MODEL:-${LLM_CHAT_MODEL}}',
-                               'HERMES_PROVIDER': configurable('HERMES_PROVIDER', 'socialmedia-litellm')},
+                               'LITELLM_API_KEY': '${LITELLM_API_KEY:-${OPENAI_API_KEY}}'},
                   healthcheck=health(3080))
         auth_mode = settings.get('APP_AUTH_MODE', 'basic')
         if auth_mode not in ('basic', 'oidc'):
@@ -310,10 +306,6 @@ def render(accounts, stack_dir, source_dir, output_dir, settings=None):
         ui['environment']['APP_AI_DEFAULT_MODEL'] = '${APP_AI_DEFAULT_MODEL:-${LLM_CHAT_MODEL}}'
         ui['environment']['APP_AI_MODELS'] = variable('APP_AI_MODELS')
         ui['environment']['MEDIA_ALLOWED_ORIGINS'] = variable('MEDIA_ALLOWED_ORIGINS')
-        ui['environment']['HERMES_CHAT_TOOL_SECRET'] = configurable('HERMES_CHAT_TOOL_SECRET')
-        ui['environment']['HERMES_CHAT_ALLOW_PROPOSALS'] = configurable('HERMES_CHAT_ALLOW_PROPOSALS', 'false')
-        ui['environment']['HERMES_CHAT_ALLOW_DIRECT_SEND'] = configurable('HERMES_CHAT_ALLOW_DIRECT_SEND', 'false')
-        ui['environment']['HERMES_CHAT_TOOL_INTERNAL_URL'] = 'http://mcp-sse:3010'
         for key, default in (
             ('APP_AVATAR_CACHE_TTL_MS', '30000'),
             ('APP_AVATAR_NEGATIVE_CACHE_TTL_MS', '5000'),
@@ -325,21 +317,6 @@ def render(accounts, stack_dir, source_dir, output_dir, settings=None):
         for a in wa:
             ui['environment'][a['secretEnv']] = variable(a['secretEnv'], True)
         services['whatsapp-app'] = ui
-        if settings.get('WHATSAPP_HERMES_ENABLED', 'false').lower() == 'true':
-            agent = base()
-            agent.update(build={'context': str(source_dir / 'apps/whatsapp/hermes')},
-                         networks={'default': {}, 'llm': {}},
-                         volumes=[f'{stack_dir}/data/whatsapp-hermes:/data'],
-                         environment={'HERMES_HOME': '/data',
-                                      'HERMES_API_KEY': variable('HERMES_API_KEY', True),
-                                      'HERMES_DEFAULT_MODEL': '${HERMES_DEFAULT_MODEL:-${LLM_CHAT_MODEL}}',
-                                      'LITELLM_BASE_URL': '${LITELLM_BASE_URL:-${LLM_BASE_URL:-http://litellm:4000/v1}}',
-                                      'LITELLM_API_KEY': '${LITELLM_API_KEY:-${OPENAI_API_KEY}}',
-                                      'MCP_URL': '${WHATSAPP_APP_MCP_URL:-http://mcp-sse:3010/mcp}',
-                                      'MCP_TOKEN': variable('MCP_SSE_AUTH_TOKEN', True)},
-                         healthcheck={'test': ['CMD', 'python', '-c', "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8642/health',timeout=4)"],
-                                      'interval': '30s', 'timeout': '5s', 'retries': 3, 'start_period': '60s'})
-            services['whatsapp-hermes'] = agent
     links = ''.join(f'<li><a href="{html.escape(a["qrUrl"], quote=True)}">{html.escape(a["label"])}</a></li>' for a in wa)
     # Escape quotes and backslashes for an nginx single-quoted return value.
     page = ('<!doctype html><title>WhatsApp accounts</title><h1>WhatsApp accounts</h1><ul>' + links + '</ul>').replace('\\', '\\\\').replace("'", "\\'").replace('$', '&#36;')

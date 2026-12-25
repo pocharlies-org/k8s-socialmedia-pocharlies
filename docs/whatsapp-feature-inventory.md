@@ -7,7 +7,7 @@ las funciones pendientes. No contiene conversaciones ni datos de contactos.
 ## Diseno actual
 
 Objetivo: reproducir la disposicion y proporciones observadas, con marca
-SocialMedia, selector de cuentas y asistente privado. Referencia escritorio
+SocialMedia, selector de cuentas. Referencia escritorio
 1440 x 675: barra lateral 64 px, cabeceras 64 px, filas 76 px, avatares 48 px,
 texto de mensaje 14.2 px / 19 px. Colores oscuros: fondo #161717, barra #1d1f1f,
 entrantes #242626, salientes #144d37. Roboto variable se sirve localmente

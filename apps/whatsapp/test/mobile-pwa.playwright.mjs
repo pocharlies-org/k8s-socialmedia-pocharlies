@@ -55,9 +55,7 @@ try {
           : url.pathname === '/api/chats/media' ? {account, chat: url.searchParams.get('chat'), items: url.searchParams.get('cursor')
             ? [{id: 'attachment-older', url: `/api/media/attachment-older?account=${account}&chat=${account}-chat`, name: 'older.png'}]
             : [{id: 'attachment-current', url: `/api/media/attachment-current?account=${account}&chat=${account}-chat`, name: 'current.png'}], nextCursor: url.searchParams.get('cursor') ? null : 'older'}
-          : url.pathname === '/api/models' ? {models: [{id: 'fixture'}], defaultModel: 'fixture'}
-            : url.pathname === '/api/ai/session' ? {sessionId: 'fixture', messages: []}
-              : {proposals: []};
+          : {models: [{id: 'fixture'}], defaultModel: 'fixture'};
     return route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify(data)});
   };
   await page.route('**/api/**', fixtureRoute);
@@ -220,13 +218,6 @@ try {
   await page.evaluate(() => window.setKeyboardViewport(null));
   await page.setViewportSize({width: fullWidth, height: fullHeight});
   await geometry('return to normal viewport');
-  await page.getByRole('button', {name: 'Abrir Social Media Agent'}).tap();
-  assert(await page.locator('#ai-panel').isVisible());
-  await geometry('agent panel');
-  const agentFont = await page.locator('.ai-composer textarea').evaluate(element => parseFloat(getComputedStyle(element).fontSize));
-  assert(agentFont >= 16, `Agent text too small for iOS focus: ${agentFont}px`);
-  await usableControl('#ai-close', 'agent close');
-  await page.getByRole('button', {name: 'Cerrar Social Media Agent'}).tap();
   for (const name of ['Buscar mensajes', 'Información del chat']) {
     await page.getByRole('button', {name, exact: true}).tap();
     await panelBounds('.feature-modal-panel .feature-dialog', name);
@@ -387,34 +378,6 @@ try {
     assert.equal(await installed.locator('#messages').evaluate(element => element.scrollTop), scrollBeforeRecovery, 'canvas recovery preserves the conversation reading position');
   }
   if (process.env.UI_SCREENSHOT_PATH) await installed.screenshot({path: `${process.env.UI_SCREENSHOT_PATH}-installed-dismiss.png`});
-  await installed.getByRole('button', {name: 'Abrir Social Media Agent'}).tap();
-  const agentInput = installed.locator('.ai-composer textarea');
-  await agentInput.fill('Borrador del asistente');
-  async function installedAgent(bottom, gap) {
-    await installed.waitForFunction(({bottom, gap}) => {
-      const panel = document.querySelector('#ai-panel').getBoundingClientRect();
-      const input = document.querySelector('.ai-composer textarea').getBoundingClientRect();
-      return Math.abs(panel.bottom - bottom) <= 1 && Math.abs(input.bottom - (bottom - gap)) <= 1;
-    }, {bottom, gap});
-    for (const selector of ['.ai-composer textarea', '#ai-send']) {
-      const usable = await installed.locator(selector).evaluate(element => {
-        const r = element.getBoundingClientRect();
-        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-        return r.bottom <= document.body.getBoundingClientRect().bottom && (element === hit || element.contains(hit));
-      });
-      assert(usable, `installed assistant ${selector} fits the drawable canvas and hit testing`);
-    }
-  }
-  await installedAgent(canvasHeight, 34);
-  await agentInput.focus();
-  await installed.evaluate(height => window.setInstalledViewport({layout: height, height: height - 300, top: 20}), canvasHeight);
-  await installedAgent(canvasHeight - 280, 10);
-  await installed.evaluate(height => window.setInstalledViewport({layout: height, height, top: 24}), canvasHeight);
-  await installed.evaluate(() => new Promise(resolve => setTimeout(resolve, 1300)));
-  await installedAgent(canvasHeight, 34);
-  assert.equal(await agentInput.inputValue(), 'Borrador del asistente');
-  await agentInput.evaluate(element => element.blur());
-  await installed.getByRole('button', {name: 'Cerrar Social Media Agent'}).tap();
   await installed.getByRole('button', {name: 'Volver a los chats'}).tap();
   await installed.locator('#feature-archived-entry').tap();
   const back = await installed.locator('.feature-archive-back').boundingBox();
