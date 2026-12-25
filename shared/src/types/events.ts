@@ -74,6 +74,15 @@ export type WhatsAppEvent = MessageReceivedEvent | MessageUpdatedEvent | ChatUpd
  * Telegram-specific event types
  */
 
+export interface TelegramAttachment {
+  type: string;
+  fileId: string;
+  fileName?: string;
+  mimeType?: string;
+  size?: number;
+  durationSeconds?: number;
+}
+
 export interface TelegramMessageReceivedEvent {
   eventType: EventType.TELEGRAM_MESSAGE_RECEIVED;
   // Emitting account/connector instance ('personal' | 'professional' | 'leila'), from
@@ -87,13 +96,7 @@ export interface TelegramMessageReceivedEvent {
   senderFirstName?: string;
   content: string;
   messageType: string;
-  attachments?: Array<{
-    type: string;
-    fileId: string;
-    fileName?: string;
-    mimeType?: string;
-    size?: number;
-  }>;
+  attachments?: TelegramAttachment[];
   isForwarded: boolean;
   replyToMessageId?: string;
   isOutbound: boolean;

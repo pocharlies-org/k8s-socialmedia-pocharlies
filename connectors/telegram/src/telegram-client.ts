@@ -18,6 +18,7 @@ import { EventEmitter } from 'events';
 import pino from 'pino';
 import { notifyDashboard as dashboardNotify } from './dashboard-notifier';
 import { isSessionInvalidatedError } from './credential-session';
+import type { TelegramAttachment } from '@mcp-socialmedia/shared';
 
 /**
  * SC-1145: in-memory storage driver with a save() hook.
@@ -92,13 +93,7 @@ export interface TelegramMessage {
     | 'VIDEO_NOTE'
     | 'LOCATION'
     | 'CONTACT';
-  attachments?: Array<{
-    type: string;
-    fileId: string;
-    fileName?: string;
-    mimeType?: string;
-    size?: number;
-  }>;
+  attachments?: TelegramAttachment[];
   isForwarded: boolean;
   replyToMessageId?: string;
   topicId?: string;
@@ -397,6 +392,7 @@ export class TelegramClientWrapper extends EventEmitter {
               type: 'voice',
               fileId: media.fileId,
               mimeType: media.mimeType || undefined,
+              durationSeconds: Number.isFinite(media.duration) ? Math.round(media.duration) : undefined,
             });
             break;
           case 'audio':
@@ -405,6 +401,7 @@ export class TelegramClientWrapper extends EventEmitter {
               type: 'audio',
               fileId: media.fileId,
               mimeType: media.mimeType || undefined,
+              durationSeconds: Number.isFinite(media.duration) ? Math.round(media.duration) : undefined,
             });
             break;
           case 'document':

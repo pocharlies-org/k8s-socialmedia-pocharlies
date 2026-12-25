@@ -1,35 +1,15 @@
 import { connect, NatsConnection, StringCodec, ConnectionOptions } from 'nats';
 import pino from 'pino';
+import type { TelegramMessageReceivedEvent as SharedTelegramMessageReceivedEvent } from '@mcp-socialmedia/shared';
 
-export interface TelegramMessageReceivedEvent {
+// The connector always stamps its account and carries topicId; the shared
+// contract keeps both looser for older consumers.
+export interface TelegramMessageReceivedEvent
+  extends Omit<SharedTelegramMessageReceivedEvent, 'eventType' | 'account' | 'chatType' | 'topicId'> {
   eventType: 'TelegramMessageReceived';
-  // Which Telegram account (connector instance) emitted this event, from
-  // CONNECTOR_ACCOUNT ('personal' | 'professional'). Both connectors publish to
-  // the SAME subject `telegram.MessageReceived`, so consumers that must attribute
-  // an account (e.g. the session-less telegram-sync) filter on this field.
-  // Backward-compatible: existing consumers ignore it.
   account: string;
-  conversationId: string;
-  telegramMessageId: string;
-  telegramTimestamp: string;
-  senderTelegramId: string;
-  senderUsername?: string;
-  senderFirstName?: string;
-  content: string;
-  messageType: string;
-  attachments?: Array<{
-    type: string;
-    fileId: string;
-    fileName?: string;
-    mimeType?: string;
-    size?: number;
-  }>;
-  isForwarded: boolean;
-  replyToMessageId?: string;
   topicId?: string;
-  isOutbound: boolean;
   chatType: string;
-  chatTitle?: string;
 }
 
 export interface TelegramChatUpdatedEvent {
