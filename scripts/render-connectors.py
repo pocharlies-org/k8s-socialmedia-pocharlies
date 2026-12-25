@@ -105,7 +105,9 @@ SYNAPSE_EVENTOS_URL_ENV = _env(
 # reaction-snapshot) there, HMAC-signed with CONNECTOR_SHARED_SECRET (envFrom
 # whatsapp-mcp-secrets, sourced from 1Password Connect). DGX-291 repointed the
 # consumers: the dashboard serves no /api/messages anymore and is not a proxy.
-DASHBOARD_URL_ENV = _env("DASHBOARD_URL", "http://dgx-messages.messages.svc.cluster.local")
+# MSG-16: port 8001, not 80. dgx-messages' NetworkPolicy drops the connectors on the general
+# port (every `/_connector/typing` failed with `fetch failed`); the private listener serves typing.
+DASHBOARD_URL_ENV = _env("DASHBOARD_URL", "http://dgx-messages.messages.svc.cluster.local:8001")
 # DGX-2187: the reaction-snapshot callback goes to dgx-messages' private listener
 # (service dgx-messages, port 8001 — dgx-messages#201), which serves ONLY
 # POST /api/messages/_connector/reaction-snapshot. Only the telegram connectors
