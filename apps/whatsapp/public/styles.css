@@ -606,8 +606,7 @@ body[data-theme="light"] .avatar { background: #d8e0e3; color: #34464f; }
 }
 
 /* Source reference: https://static.whatsapp.net/rsrc.php/yx/r/voSdkk88H7C.svg; served locally. */
-.conversation::before,
-.ai-thread::before {
+.conversation::before {
   position: absolute;
   z-index: 0;
   background: var(--wallpaper-mark);
@@ -1290,16 +1289,9 @@ body[data-theme="light"] .date-chip {
 
 .composer-icon:hover { background: var(--surface-raised); color: var(--text); }
 
-.composer-suggest { color: var(--accent); }
 
-.composer-suggest:hover { color: var(--accent-strong); }
 
-.composer-suggest.is-busy { animation: composer-suggest-pulse 1.2s ease-in-out infinite; }
 
-@keyframes composer-suggest-pulse {
-  0%, 100% { opacity: .4; }
-  50% { opacity: 1; }
-}
 
 .message-input { min-width: 0; flex: 1; }
 
@@ -1373,78 +1365,14 @@ body[data-theme="light"] .date-chip {
 
 .recording-area audio { max-width: 100%; }
 
-.ai-panel {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 20;
-  display: flex;
-  width: min(380px, 100%);
-  flex-direction: column;
-  overflow: hidden;
-  border-left: 1px solid var(--line);
-  background: var(--wallpaper);
-  box-shadow: -18px 0 40px rgba(0, 0, 0, .22);
-}
 
-.ai-panel-header {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  flex: 0 0 64px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 64px;
-  padding: 10px 8px 10px 16px;
-  border-bottom: 1px solid var(--line);
-  background: var(--bg);
-}
 
-.ai-panel-contact {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 12px;
-}
 
-.ai-panel-avatar {
-  display: grid;
-  flex: 0 0 40px;
-  width: 40px;
-  height: 40px;
-  place-items: center;
-  border-radius: 50%;
-  background: #3c4543;
-  color: #e9f0ed;
-}
 
-.ai-panel-avatar svg { width: 21px; height: 21px; }
 
-body[data-theme="light"] .ai-panel-avatar { background: #d8e0e3; color: #34464f; }
 
-.ai-panel-copy { display: grid; min-width: 0; }
 
-#ai-panel-title {
-  overflow: hidden;
-  margin: 0;
-  color: var(--text);
-  font-size: 16px;
-  font-weight: 400;
-  line-height: 22px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
-#ai-panel-subtitle {
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 14px;
-  line-height: 20px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
 .muted { color: var(--muted); font-size: 13px; }
 
@@ -1485,9 +1413,7 @@ body[data-theme="light"] .ai-panel-avatar { background: #d8e0e3; color: #34464f;
 
   .composer { gap: 2px; padding: 12px; }
 
-  .ai-panel { left: var(--rail-width); width: calc(100% - var(--rail-width)); }
 
-  body.chat-open .ai-panel { left: 0; width: 100%; }
 
   .rail-popover { left: calc(100% + 8px); }
 }

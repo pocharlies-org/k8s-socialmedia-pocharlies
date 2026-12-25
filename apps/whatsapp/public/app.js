@@ -52,25 +52,6 @@ function applyPhotoEdit(entry, editedFile) {
 }
 let accountRailTools = null;
 const accountRailReady = import('./account-rail.mjs').then(module => { accountRailTools = module; return module; });
-let draftTools = null;
-const draftReady = import('./draft-suggest.mjs').then(module => { draftTools = module; return module; });
-let assistant = null;
-const assistantReady = draftReady.catch(() => null).then(() => import('./assistant-ui.generated.js')).then(({mountAssistant}) => {
-  const agentCopy = draftTools || {DRAFT_INSTRUCTION: '', DRAFT_LABEL: ''};
-  assistant = mountAssistant($('ai-root'), {
-    request: api,
-    draftPrompt: agentCopy.DRAFT_INSTRUCTION,
-    draftLabel: agentCopy.DRAFT_LABEL,
-    useDraft(text, ctx) {
-      if (!current(ctx)) return;
-      applyDraft(text, ctx);
-      toggleAI(false);
-    }
-  });
-  assistant.select(context());
-  assistant.setOpen(!$('ai-panel').hidden);
-  return assistant;
-}).catch(err => { $('ai-root').textContent = `No se pudo cargar el asistente: ${err.message}`; });
 let featureUI = null;
 let communitiesUI = null;
 let profileUI = null;
@@ -90,7 +71,7 @@ const liveReady = import('./live-updates.mjs').then(({createLiveUpdates}) => {
     await Promise.all([loadChats({background: true}), hidden ? null : loadMessages(), hidden ? null : pinnedUI?.refresh()]);
   }});
 });
-const state = {account: '', chat: '', chats: [], messages: [], historyMode: false, historyCursor: null, historyInitialized: false, loadingOlder: false, chatFilter: 'all', chatSearch: '', chatRequestToken: 0, messageRequestToken: 0, selectedChat: null, sending: false, version: 0, busy: false, suggesting: false, signature: '', drafts: new Map(), outgoing: new Map(), pollSelections: new Map(), pollSubmitted: new Map(), pollDirty: new Set(), pollAttempts: new Map(), pollBusy: new Set(), recorder: null, stream: null, blob: null, recordingUrl: '', recordingToken: 0, recordingSendToken: null};
+const state = {account: '', chat: '', chats: [], messages: [], historyMode: false, historyCursor: null, historyInitialized: false, loadingOlder: false, chatFilter: 'all', chatSearch: '', chatRequestToken: 0, messageRequestToken: 0, selectedChat: null, sending: false, version: 0, busy: false, signature: '', drafts: new Map(), outgoing: new Map(), pollSelections: new Map(), pollSubmitted: new Map(), pollDirty: new Set(), pollAttempts: new Map(), pollBusy: new Set(), recorder: null, stream: null, blob: null, recordingUrl: '', recordingToken: 0, recordingSendToken: null};
 function node(tag, className, text) { const element = document.createElement(tag); if (className) element.className = className; if (text !== undefined) element.textContent = text; return element; }
 const historyNotice = node('div', 'notice');
 const recoveryStates = new Map();
@@ -203,29 +184,24 @@ const getInflight = new Map();
 // monitor de notificaciones y el re-render). GETs concurrentes a la misma ruta
 // comparten una petición; las siguientes siguen revalidando (criterio igual que
 // la coalescencia de /api/chats en la PR #302).
-function api(path, data, onEvent, requestSignal) {
-  if (data || onEvent || requestSignal) return apiOnce(path, data, onEvent, requestSignal);
+function api(path, data, requestSignal) {
+  if (data || requestSignal) return apiOnce(path, data, requestSignal);
   const running = getInflight.get(path);
   if (running) return running;
   const run = apiOnce(path).finally(() => getInflight.delete(path));
   getInflight.set(path, run);
   return run;
 }
-async function apiOnce(path, data, onEvent, requestSignal) {
-  const signal = requestSignal || (onEvent ? AbortSignal.timeout(240000) : undefined);
+async function apiOnce(path, data, signal) {
   const timeoutError = () => new Error(path === '/api/novedades/status'
     ? 'Se agotó el tiempo de espera del estado. Comprueba si se publicó antes de reintentar.'
-    : 'Se agotó el tiempo de espera del agente. Comprueba el chat antes de repetir una acción.');
+    : 'Se agotó el tiempo de espera. Comprueba el chat antes de repetir una acción.');
   const response = await fetch(path, {
     credentials: 'same-origin',
     signal,
     headers: data ? {'Content-Type': 'application/json'} : {},
     ...(data ? {method: 'POST', body: JSON.stringify(data)} : {})
   }).catch(error => { throw signal?.aborted ? timeoutError() : error; });
-  if (response.ok && onEvent && response.headers.get('content-type')?.includes('text/event-stream')) {
-    const {readAgentStream} = await import('./agent-stream.mjs');
-    return readAgentStream(response, onEvent).catch(error => { throw signal?.aborted ? timeoutError() : error; });
-  }
   let result;
   try { result = await response.json(); }
   catch { throw new Error(`Respuesta del servidor no válida (${response.status}).`); }
@@ -247,7 +223,7 @@ async function apiOnce(path, data, onEvent, requestSignal) {
 function query(path, extra = {}) { return `${path}?${new URLSearchParams({account: state.account, ...extra})}`; }
 function context() { return {account: state.account, chat: state.chat, version: state.version}; }
 function current(ctx) { return ctx.version === state.version && ctx.account === state.account && ctx.chat === state.chat; }
-function updateControls() { const disabled = !state.account || !state.chat || !state.sending; for (const id of ['message', 'attach', 'record', 'send']) $(id).disabled = disabled; const emoji = $('feature-emoji'); if (emoji) emoji.disabled = disabled; const suggest = $('suggest'); suggest.disabled = !state.account || !state.chat || state.suggesting || state.busy; suggest.setAttribute('aria-busy', String(state.suggesting)); suggest.classList.toggle('is-busy', state.suggesting); $('record').disabled ||= state.busy || !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder; $('sending-notice').hidden = state.sending; }
+function updateControls() { const disabled = !state.account || !state.chat || !state.sending; for (const id of ['message', 'attach', 'record', 'send']) $(id).disabled = disabled; const emoji = $('feature-emoji'); if (emoji) emoji.disabled = disabled; $('record').disabled ||= state.busy || !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder; $('sending-notice').hidden = state.sending; }
 // QA #108: data-theme también en <html> (la scrollbar y los controles nativos se pintan por el
 // root; body{color-scheme} no llega ahí) y el meta theme-color sigue al tema (en móvil claro la
 // barra del navegador salía oscura sobre una app beige).
@@ -665,7 +641,7 @@ function renderMessages() {
       const ctx = context();
       messageRenderer.openImageViewer(url, name, documentRef, opener, async cursor => {
         if (!current(ctx)) return null;
-        const page = await api(query('/api/chats/media', {chat: ctx.chat, kind: 'image', limit: '200', ...(cursor ? {cursor} : {})}), undefined, undefined, AbortSignal.timeout(30000));
+        const page = await api(query('/api/chats/media', {chat: ctx.chat, kind: 'image', limit: '200', ...(cursor ? {cursor} : {})}), undefined, AbortSignal.timeout(30000));
         return current(ctx) && page.account === ctx.account && page.chat === ctx.chat ? page : null;
       });
     },
@@ -907,37 +883,6 @@ function saveDraft() {
   if (counter) { counter.hidden = length < 19000; counter.textContent = `${length}/20000`; }
   if (state.chat) state.drafts.set(`${state.account}:${state.chat}`, $('message').value);
 }
-function setAgentContext(chat = null) { $('ai-panel-subtitle').textContent = chat ? (chat.name || chat.id) : 'Selecciona un chat para consultar'; }
-function applyDraft(text, ctx) {
-  if (!current(ctx)) return false;
-  const draft = draftTools?.normalizeDraftText(text) || text || '';
-  const composer = $('message');
-  composer.value = composer.value.trim() && draft ? `${composer.value}\n\n${draft}` : draft;
-  saveDraft();
-  $('message').focus();
-  return true;
-}
-async function proposeMessage() {
-  if (state.suggesting || !state.account || !state.chat) return;
-  const ctx = context();
-  state.suggesting = true;
-  error();
-  updateControls();
-  try {
-    const [tools] = await Promise.all([draftReady, assistantReady]);
-    if (!assistant) return;
-    const answer = await assistant.proposeDraft(tools.DRAFT_INSTRUCTION);
-    const draft = tools.normalizeDraftText(answer);
-    if (!current(ctx)) return;
-    if (!draft) { error('Social Media Agent no devolvió un mensaje para proponer.'); return; }
-    applyDraft(draft, ctx);
-  } catch (err) {
-    if (current(ctx)) error(err.message);
-  } finally {
-    state.suggesting = false;
-    updateControls();
-  }
-}
 function mobileChatEntry() { return history.state?.socialMediaChat === true; }
 if (mobileChatEntry()) history.replaceState({...history.state, socialMediaChat: false}, '');
 function restoreLastChat() {
@@ -959,7 +904,7 @@ function selectChat(chat, {fromHistory = false, focusComposer = false} = {}) {
   // UX #2.4: sin dato real de estado no hay subtítulo; «Contacto» fijo no lo
   // tiene nadie en WhatsApp. Los grupos conservan «Grupo» (es verificable).
   $('chat-subtitle').textContent = chat.isGroup === true ? 'Grupo' : '';
-  $('chat-subtitle').hidden = chat.isGroup !== true; setConversationAvatar(chat); setAgentContext(chat); $('messages').replaceChildren(node('div', 'welcome', 'Cargando mensajes…')); renderMessages(); assistant?.select(context()); document.body.classList.add('chat-open'); error(); featureUI?.chatChanged?.(chat); renderChats(); updateControls();
+  $('chat-subtitle').hidden = chat.isGroup !== true; setConversationAvatar(chat); $('messages').replaceChildren(node('div', 'welcome', 'Cargando mensajes…')); renderMessages(); document.body.classList.add('chat-open'); error(); featureUI?.chatChanged?.(chat); renderChats(); updateControls();
   // QA 22-10 (#162): F5 perdía el chat abierto (no estaba ni en localStorage ni en la URL).
   try { localStorage.setItem(`wa:lastChat:${state.account}`, chat.id); } catch {}
   if (!fromHistory && matchMedia('(max-width: 760px), (max-width: 1024px) and (max-height: 500px) and (pointer: coarse)').matches) {
@@ -1027,9 +972,9 @@ async function switchAccount(accountId) {
   liveUpdates?.start(accountId);
   if (mobileChatEntry()) history.replaceState({...history.state, socialMediaChat: false}, '');
   state.chat = ''; state.historyMode = false; historyNotice.hidden = true; state.selectedChat = null; state.version++; resetMessageHistory(); state.chats = []; state.signature = '';
-  $('message').value = ''; resizeMessageInput(); $('chat-title').textContent = 'SocialMedia'; $('chat-subtitle').textContent = 'Selecciona un chat para empezar'; $('chat-subtitle').hidden = false; setConversationAvatar(); setAgentContext();
+  $('message').value = ''; resizeMessageInput(); $('chat-title').textContent = 'SocialMedia'; $('chat-subtitle').textContent = 'Selecciona un chat para empezar'; $('chat-subtitle').hidden = false; setConversationAvatar(); 
   $('messages').replaceChildren(node('div', 'welcome', 'Selecciona una conversación de esta cuenta.'));
-  assistant?.select(context());
+ 
   document.body.classList.remove('chat-open'); sidebarSearch?.accountChanged(); uploadQualityUI?.accountChanged(); featureUI?.accountChanged?.(state.account);
   featureUI?.setView?.('all'); // UX #62.1: cambiar de cuenta vuelve a la lista principal, como WhatsApp (no deja la vista de la cuenta anterior).
   communitiesUI?.accountChanged?.(); profileUI?.accountChanged?.(); mediaLibraryUI?.accountChanged?.(); novedadesUI?.accountChanged?.(); error(); renderChats(); updateControls(); await loadChats();
@@ -1226,7 +1171,6 @@ function stageSelectedFiles(files, viewOnce = false) {
   return rejected.length === 0;
 }
 $('attach').onclick = () => $('attachment').click();
-$('suggest').onclick = () => { void proposeMessage(); };
 $('attachment').multiple = true;
 // QA #91: el accept del diálogo era una lista cerrada de 6 tipos; el shell está bajo contrato, se abre desde JS.
 $('attachment').accept = '';
@@ -1306,8 +1250,6 @@ $('record').onclick = async () => {
   }
 };
 $('recording-stop').onclick = () => { if (state.recorder?.state === 'recording') state.recorder.stop(); }; $('recording-cancel').onclick = cancelRecording; $('recording-send').onclick = async () => { if (!state.blob || state.busy || !state.sending) return; const ctx = context(); const blob = state.blob; const token = state.recordingToken; state.recordingSendToken ||= crypto.randomUUID(); try { const data = await base64(blob); if (!current(ctx) || token !== state.recordingToken) return; await sendPayload('/api/upload', {name:`nota-de-voz.${blob.type.includes('mp4') ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm'}`,mimeType:blob.type,data,voice:true,sendToken:state.recordingSendToken}, cancelRecording); } catch (err) { if (current(ctx)) error(err.message); } };
-function toggleAI(open) { $('ai-panel').hidden = !open; $('ai-toggle').setAttribute('aria-expanded', String(open)); if (open) closeRailPanels(['ai']); assistant?.setOpen(open); if (!open) $('ai-toggle').focus(); }
-$('ai-toggle').onclick = () => toggleAI($('ai-panel').hidden); $('ai-close').onclick = () => toggleAI(false); document.addEventListener('keydown', event => { if (event.key === 'Escape' && !$('ai-panel').hidden) toggleAI(false); });
 const featureReady = Promise.all([historyReady, mediaReady, photoEditorReady]).then(() => import('./features-ui.mjs')).then(({installFeatureUI}) => { featureUI = installFeatureUI({state, api, query, renderChats, loadChats, loadMessages, showHistoricalMessage, selectChat, getMessages: () => state.messages, getChats: () => state.chats, showError: error, isMessagePinned: id => pinnedUI?.has(id) === true, onPinsChange: () => pinnedUI?.refresh({force: true}), openCamera: () => state.sending ? cameraController?.open() : error('El envío está desactivado.'), openStickerEditor: (file, onApply) => photoEditor?.open(file, onApply, {mode: 'sticker'}), stageFiles: stageSelectedFiles, onOpen: () => closeRailPanels(['features', 'settings'])}); return featureUI; }).catch(err => { error(`No se pudo cargar la interfaz de funciones: ${err.message}`); return null; });
 const chatSelectionReady = featureReady.then(() => import('./chat-selection.mjs')).then(({installChatSelection}) => installChatSelection({
   getScope: () => JSON.stringify([state.account, state.version, featureUI?.isFeatureView?.()]),
@@ -1331,7 +1273,6 @@ function closeRailPanels(except = []) {
   if (!keep.has('library')) mediaLibraryUI?.close?.();
   if (!keep.has('novedades')) novedadesUI?.close?.({restoreFocus: false});
   if (!keep.has('settings')) { const settings = document.querySelector('.rail-settings'); if (settings?.open) settings.open = false; }
-  if (!keep.has('ai') && !$('ai-panel').hidden) toggleAI(false);
 }
 document.querySelector('.rail-settings')?.addEventListener('toggle', event => { if (event.target.open) closeRailPanels(['settings']); });
 const communitiesReady = import('./communities-ui.mjs').then(({installCommunitiesUI}) => {
@@ -1354,7 +1295,7 @@ const novedadesReady = import('./novedades-ui.mjs').then(({installNovedadesUI}) 
     changeChannelSubscription: (jid, action) => api('/api/novedades/channels/subscription', {account: state.account, jid, action}),
     loadPosts: (channel, {cursor} = {}) => read(`/api/novedades/channels/${encodeURIComponent(channel)}/posts`, {cursor}),
     loadContacts: ({q, cursor} = {}) => read('/api/contacts', {q, cursor, limit: '50'}),
-    publishStatus: payload => api('/api/novedades/status', {...payload, account: state.account}, undefined, AbortSignal.timeout(90000)),
+    publishStatus: payload => api('/api/novedades/status', {...payload, account: state.account}, AbortSignal.timeout(90000)),
     canPublish: () => state.sending,
     onOpen: () => closeRailPanels(['novedades']),
   });
@@ -1377,7 +1318,7 @@ const mediaLibraryReady = import('./media-library-ui.mjs').then(({installMediaLi
   }, onOpen: () => closeRailPanels(['library']) });
   return mediaLibraryUI;
 }).catch(err => { error(`No se pudo cargar el contenido multimedia: ${err.message}`); return null; });
-async function init() { try { await recoveryReady; await historyReady; await rendererReady; await attachmentReady; await mediaReady; await accountRailReady; await draftReady; await uploadQualityReady; await sidebarSearchReady; await featureReady; await chatSelectionReady; await eventReady; await pinnedReady; await communitiesReady; await profileReady; await mediaLibraryReady; await novedadesReady; await assistantReady; await liveReady; } catch (err) { error(`No se pudo cargar la interfaz de mensajes: ${err.message}`); return; } updateControls(); $('chat-status').textContent = 'Cargando cuentas…'; const result = await Promise.allSettled([api('/api/accounts')]); if (result[0].status === 'fulfilled') { const data = result[0].value; restoreOutbox(data.outboxScope); state.sending = data.sendingEnabled === true; for (const account of data.accounts || []) $('account').append(new Option(account.label || account.id, account.id)); state.account = $('account').value; sidebarSearch?.accountChanged(); uploadQualityUI?.accountChanged(); assistant?.select(context()); accountRailTools.renderAccountRail($('account-rail'), data.accounts || [], state.account, switchAccount); featureUI?.accountChanged?.(state.account); communitiesUI?.accountChanged?.(); profileUI?.accountChanged?.(); mediaLibraryUI?.accountChanged?.(); novedadesUI?.accountChanged?.(); updateControls(); if (state.account) { await loadChats(); liveUpdates?.start(state.account); restoreLastChat(); } else $('chat-status').textContent = 'No hay cuentas configuradas.'; } else { $('chat-status').textContent = 'No se pudieron cargar las cuentas.'; error(result[0].reason.message); } }
+async function init() { try { await recoveryReady; await historyReady; await rendererReady; await attachmentReady; await mediaReady; await accountRailReady; await uploadQualityReady; await sidebarSearchReady; await featureReady; await chatSelectionReady; await eventReady; await pinnedReady; await communitiesReady; await profileReady; await mediaLibraryReady; await novedadesReady; await liveReady; } catch (err) { error(`No se pudo cargar la interfaz de mensajes: ${err.message}`); return; } updateControls(); $('chat-status').textContent = 'Cargando cuentas…'; const result = await Promise.allSettled([api('/api/accounts')]); if (result[0].status === 'fulfilled') { const data = result[0].value; restoreOutbox(data.outboxScope); state.sending = data.sendingEnabled === true; for (const account of data.accounts || []) $('account').append(new Option(account.label || account.id, account.id)); state.account = $('account').value; sidebarSearch?.accountChanged(); uploadQualityUI?.accountChanged(); accountRailTools.renderAccountRail($('account-rail'), data.accounts || [], state.account, switchAccount); featureUI?.accountChanged?.(state.account); communitiesUI?.accountChanged?.(); profileUI?.accountChanged?.(); mediaLibraryUI?.accountChanged?.(); novedadesUI?.accountChanged?.(); updateControls(); if (state.account) { await loadChats(); liveUpdates?.start(state.account); restoreLastChat(); } else $('chat-status').textContent = 'No hay cuentas configuradas.'; } else { $('chat-status').textContent = 'No se pudieron cargar las cuentas.'; error(result[0].reason.message); } }
 window.addEventListener('beforeunload', event => { if ([...state.outgoing.values()].flat().some(item => item.file && item.state !== 'confirmed')) { event.preventDefault(); event.returnValue = ''; } });
 document.addEventListener('click', event => { if (event.target.closest?.('a[href^="/auth/logout"]')) { try { sessionStorage.removeItem(OUTBOX_STORAGE_KEY); } catch {} } });
 window.addEventListener('pagehide', () => { liveUpdates?.stop(); cancelRecording(); cameraController?.close(); cancelAttachment(); });

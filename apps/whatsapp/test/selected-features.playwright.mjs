@@ -15,7 +15,6 @@ import { fileURLToPath } from 'node:url';
 
 import {
   accounts,
-  aiSessions,
   chats as fixtureChats,
   clone,
   contactInfo,
@@ -296,16 +295,6 @@ async function fulfillApi(route, state) {
     const messageId = url.searchParams.get('messageId');
     if (account !== 'alpha' || chat !== 'alpha-direct' || messageId !== 'old-wa') return jsonResponse(route, responseError('Message is not permitted', 'ACCOUNT_FORBIDDEN'), 403);
     return jsonResponse(route, {account, chat, targetMessageId: 'old-db', messages: [{id: 'old-db', waMessageId: 'old-wa', text: 'Mensaje antiguo fuera de los últimos 200', fromMe: false, timestamp: '2025-01-01T12:00:00.000Z'}]});
-  }
-
-  if (pathName === '/api/ai/sessions' && request.method() === 'GET') {
-    const global = url.searchParams.get('global') === 'true';
-    const chat = url.searchParams.get('chat') || '';
-    const sessions = aiSessions.filter(item => item.account === account && (global || item.chat === chat));
-    return jsonResponse(route, { account, sessions: clone(sessions) });
-  }
-  if (pathName === '/api/ai/session' && request.method() === 'GET') {
-    return jsonResponse(route, { account, messages: [{ role: 'assistant', content: `${account} session fixture` }] });
   }
 
   if (pathName === '/api/chat-details' && request.method() === 'GET') {

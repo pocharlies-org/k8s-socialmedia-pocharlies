@@ -23,7 +23,6 @@ const context = await browser.newContext({viewport:{width:390,height:844}, hasTo
 const page = await context.newPage();
 const sends = [];
 const uploads = [];
-const hermesTurns = [];
 const errors = [];
 page.on('pageerror', error => errors.push(error.message));
 await page.route('**/api/**', async route => {
@@ -36,9 +35,6 @@ await page.route('**/api/**', async route => {
   if (url.pathname === '/api/messages') return json({messages:[]});
   if (url.pathname === '/api/send') { sends.push(body); return json({messageId:`wa-${sends.length}`}); }
   if (url.pathname === '/api/upload') { uploads.push(body); return json({messageId:`wa-file-${uploads.length}`}); }
-  if (url.pathname === '/api/ai/session') return json({sessionId:'hermes-session',messages:[]});
-  if (url.pathname === '/api/ai/proposals') return json({proposals:[]});
-  if (url.pathname === '/api/ai/chat') { hermesTurns.push(body); return json({sessionId:'hermes-session',text:'Respuesta de Hermes'}); }
   return json({});
 });
 
@@ -108,14 +104,6 @@ try {
   await page.waitForFunction(() => document.querySelector('#message').value === '');
   assert.equal(sends[2].text, 'preferencia conservada', 'the existing Ctrl/Cmd+Enter preference should keep working');
 
-  await page.locator('#ai-toggle').click();
-  const hermesInput = page.locator('#ai-prompt');
-  await hermesInput.waitFor({state:'visible'});
-  await hermesInput.fill('consulta para Hermes');
-  await hermesInput.press('Enter');
-  await page.waitForFunction(() => document.querySelector('.ai-bubble-out'));
-  assert.equal(hermesTurns.length, 1, 'the Hermes composer should keep its own Enter-to-send behavior');
-  assert.equal(hermesTurns[0].message, 'consulta para Hermes');
   assert.deepEqual(errors, []);
   console.log('Composer keyboard browser QA passed');
 } finally {

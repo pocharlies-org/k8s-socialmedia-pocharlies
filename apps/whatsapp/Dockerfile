@@ -1,16 +1,7 @@
 # INFRA-1500 (INFRA-540 P2) — se queda en alpine: el inventario de INFRA-536
 # (docs/images/inventario.json de k8s-infra) no llega a 3 consumidoras propias
 # de la pila alpine, así que no hay base común alpine que adoptar (bases.md fija
-# solo base-node:22 glibc y base-python-slim-uv:3.12). Ya era multi-stage de 2
-# etapas; el FROM queda fijado por digest como el resto de bases del dominio.
-FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS build
-WORKDIR /app
-COPY package.json package-lock.json ./
-RUN npm ci
-COPY assistant ./assistant
-COPY vite.config.mjs ./
-RUN npm run build
-
+# solo base-node:22 glibc y base-python-slim-uv:3.12). El FROM queda fijado por digest como el resto de bases del dominio.
 FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
 ENV NODE_ENV=production TZ=Europe/Madrid
 WORKDIR /app
@@ -30,8 +21,6 @@ RUN npm ci --omit=dev && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/n
 COPY server.mjs ./
 COPY lib ./lib
 COPY public ./public
-COPY --from=build /app/public/assistant-ui.generated.js /app/public/assistant-ui.generated.js
-COPY --from=build /app/public/assistant-ui.generated.css /app/public/assistant-ui.generated.css
 # DL3066 (image-guard, INFRA-540): hadolint rechaza USER con nombre. El usuario
 # `node` de node:22-alpine es uid/gid 1000 (addgroup -g 1000 / adduser -u 1000 en
 # el Dockerfile oficial de library/node) y la base va fijada por digest arriba,

@@ -37,7 +37,6 @@ await page.route('**/api/**', async route => {
   if (url.pathname === '/api/models') return json({models:[]});
   if (url.pathname === '/api/chats') return json({chats:chats[account]});
   if (url.pathname === '/api/messages') return json({messages:messages[chat]});
-  if (url.pathname === '/api/ai/sessions') return json({sessions:[]});
   if (url.pathname === '/api/send') { sends.push({route, body:request.postDataJSON()}); return; }
   if (url.pathname === '/api/upload') { uploads.push({route, body:request.postDataJSON()}); return; }
   return json({});

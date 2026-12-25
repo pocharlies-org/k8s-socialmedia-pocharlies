@@ -208,7 +208,7 @@ test('a settled failure and an unknown outcome are told apart before retrying', 
   assert.equal(statusFailureIsUncertain(new Error('Estado de entrega desconocido; no reintentar automáticamente')), true);
   assert.equal(statusFailureIsUncertain(new Error('Sending is disabled')), false);
   assert.equal(statusFailureIsUncertain(new Error('Error del servidor (502).')), true);
-  assert.equal(statusFailureIsUncertain(new Error('Se agotó el tiempo de espera del agente. Comprueba el chat antes de repetir una acción.')), true);
+  assert.equal(statusFailureIsUncertain(new Error('Se agotó el tiempo de espera. Comprueba el chat antes de repetir una acción.')), true);
   assert.equal(statusFailureIsUncertain(new TypeError('Failed to fetch')), true);
   // Shapes the proxy really answers with: a connector 4xx proves the refusal
   // reached the dispatch, every silence after the dispatch does not.

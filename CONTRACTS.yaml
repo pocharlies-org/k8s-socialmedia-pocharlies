@@ -2553,43 +2553,18 @@ contracts:
     role: provider
     files:
       - apps/whatsapp/server.mjs
-    status: active
-    note: 'Authenticated GET account/chat returns model, reasoningEffort, provider and a safe models
-      catalog from the configured authenticated Hermes provider. POST with same-origin JSON account,
-      chat, model and reasoningEffort validates catalog membership then persists settings in that
-      account/conversation session. Unknown models or unsupported efforts return 400; other scopes
-      cannot read or change this selection. Settings affect future turns, not an in-progress run or
-      retry: each owner attempt retains its original model/effort snapshot. Model options are sent
-      to the native session lock and run/completion request; default sends an empty options object
-      to clear a prior explicit reasoning override. The provider may clamp reasoning levels; the
-      catalog must not claim a distinct unsupported wire level or expose credentials. El texto
-      legible de los errores 502/503 no es contrato (copia para el usuario, traducida al castellano
-      en QA #13 22-10); lo congelado es la ruta, la autenticación y los códigos de estado.'
+    status: removed
+    approved_by: "dani 2026-12-25 («ya cerramos todo hermes»)"
+    note: 'DGX-2519, Hermes se cierra. Retirada con el resto del asistente de IA de la app, que solo hablaba con el gateway de Hermes y en producción no estaba configurado (503). La ruta responde 404. Su único consumidor era el panel de la propia app, que se va en el mismo cambio.'
   - id: http.whatsapp-app.hermes-stop.v1
     kind: http-route
     value: /api/ai/stop
     role: provider
     files:
       - apps/whatsapp/server.mjs
-    status: active
-    note:
-      'POST from the authenticated WhatsApp app accepts account, chat, turnId and optional sessionId.
-      The account and conversation determine the session scope; a foreign sessionId returns 404 and
-      a missing turnId returns 400. It stops the existing Hermes run and returns 200 {stopped:true,
-      status, turnId} only after a confirmed result or an already settled turn. An unconfirmed submission
-      returns 502. On cancelled/interrupted, stop aborts the event stream, waits for the per-session
-      lock and rereads the latest saved history before settling cancellation, preserving any partial
-      assistant response collected by the stream consumer and releasing the active run for the next turn.
-      It never overwrites that
-      response with an older empty snapshot. The path, scoped identity, confirmation and history
-      preservation are contract. A saved run is read before issuing stop; confirmed completed or
-      failed runs are reconciled without another execution, including after active state cleanup.
-      Settlement checks the current ledger run under the session lock so an old stop cannot overwrite
-      a later retry. Failed results add sanitized error and retryable fields; only a proven unknown
-      provider failure before execution permits explicit retryFailedRun on the same owner turn,
-      preserving its delivery request ID and using a separate run-submission idempotency key. El texto
-      legible de los errores 502/503 no es contrato (copia para el usuario, traducida al castellano
-      en QA #13 22-10); lo congelado es la ruta, la autenticación y los códigos de estado.'
+    status: removed
+    approved_by: "dani 2026-12-25 («ya cerramos todo hermes»)"
+    note: 'DGX-2519, Hermes se cierra. Retirada con el resto del asistente de IA de la app, que solo hablaba con el gateway de Hermes y en producción no estaba configurado (503). La ruta responde 404. Su único consumidor era el panel de la propia app, que se va en el mismo cambio.'
   - id: http.whatsapp-app.favicon.v1
     kind: http-route
     value: /favicon.ico

@@ -7,7 +7,7 @@ las funciones pendientes. No contiene conversaciones ni datos de contactos.
 ## Diseno actual
 
 Objetivo: reproducir la disposicion y proporciones observadas, con marca
-SocialMedia, selector de cuentas y asistente privado. Referencia escritorio
+SocialMedia, selector de cuentas. Referencia escritorio
 1440 x 675: barra lateral 64 px, cabeceras 64 px, filas 76 px, avatares 48 px,
 texto de mensaje 14.2 px / 19 px. Colores oscuros: fondo #161717, barra #1d1f1f,
 entrantes #242626, salientes #144d37. Roboto variable se sirve localmente
@@ -60,9 +60,6 @@ la inspeccion. Ninguna prueba de esta revision envia mensajes a WhatsApp.
   la consulta SQL con direction, que preserva la direccion real.
 - No exponer metadata completa al navegador: contiene datos internos. Cualquier
   enriquecimiento debe usar campos permitidos y aislamiento por cuenta/chat.
-- La IA actual consulta contexto y prepara borradores; sus respuestas no se
-  envian automaticamente a WhatsApp.
-
 ## Puntos de codigo
 
 - apps/whatsapp/lib/chat-names.mjs: listado y nombres por cuenta, grupos y remitentes.

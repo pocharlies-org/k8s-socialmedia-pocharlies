@@ -29,7 +29,6 @@ await (async () => {
     if (url.pathname === '/api/chats') return json({chats:[{id:'one', name:'Uno'}]});
     if (url.pathname === '/api/messages') return json({messages});
     if (url.pathname === '/api/models') return json({models:[]});
-    if (url.pathname === '/api/ai/sessions') return json({sessions:[]});
     if (url.pathname === '/api/send') { sendRoute = route; return; }
     return json({});
   });

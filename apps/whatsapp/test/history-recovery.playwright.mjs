@@ -63,8 +63,6 @@ await page.route('**/*', async route => {
     if (body.chat === 'placeholder') return json({error:'Fixture failure'}, 503);
     return json({status:'requested', recovered:0});
   }
-  if (url.pathname === '/api/ai/session') return json({messages:[]});
-  if (url.pathname === '/api/ai/proposals') return json({proposals:[]});
   return json({});
 });
 

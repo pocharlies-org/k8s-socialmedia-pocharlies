@@ -166,8 +166,5 @@ both browser and connector gates enabled. `EMERGENCY_DISABLE_SENDING=true` block
 app sending regardless of the other switches. Do not interpret a submitted request
 as successful until the connector confirms a message ID.
 
-Configure `HERMES_API_URL` and `HERMES_API_KEY` for the optional agent integration.
 `LITELLM_BASE_URL` and `LITELLM_API_KEY` override the existing model endpoint/key;
-otherwise the app inherits `LLM_BASE_URL` and `OPENAI_API_KEY`. The agent must have
-its Socialmedia MCP configured; availability of the model catalog alone does not
-prove tool execution. Never put any of these keys in the frontend or its manifest.
+otherwise the app inherits `LLM_BASE_URL` and `OPENAI_API_KEY`. Never put any of these keys in the frontend or its manifest.
