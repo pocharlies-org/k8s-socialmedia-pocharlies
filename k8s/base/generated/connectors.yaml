@@ -55,7 +55,7 @@ spec:
         - name: NATS_URL
           value: nats://whatsapp-mcp-nats.whatsapp-mcp.svc.cluster.local:4222
         - name: DASHBOARD_URL
-          value: http://dgx-messages.messages.svc.cluster.local
+          value: http://dgx-messages.messages.svc.cluster.local:8001
         - name: DASHBOARD_ACCOUNT_STATE_URL
           value: http://dgx-messages.messages.svc.cluster.local:8001
         - name: DATABASE_URL
@@ -259,7 +259,7 @@ spec:
         - name: NATS_URL
           value: nats://whatsapp-mcp-nats.whatsapp-mcp.svc.cluster.local:4222
         - name: DASHBOARD_URL
-          value: http://dgx-messages.messages.svc.cluster.local
+          value: http://dgx-messages.messages.svc.cluster.local:8001
         - name: DASHBOARD_ACCOUNT_STATE_URL
           value: http://dgx-messages.messages.svc.cluster.local:8001
         - name: DATABASE_URL
@@ -454,7 +454,7 @@ spec:
         - name: NATS_URL
           value: nats://whatsapp-mcp-nats.whatsapp-mcp.svc.cluster.local:4222
         - name: DASHBOARD_URL
-          value: http://dgx-messages.messages.svc.cluster.local
+          value: http://dgx-messages.messages.svc.cluster.local:8001
         - name: DASHBOARD_REACTION_URL
           value: http://dgx-messages.messages.svc.cluster.local:8001
         - name: DASHBOARD_ACCOUNT_STATE_URL
@@ -667,7 +667,7 @@ spec:
         - name: NATS_URL
           value: nats://whatsapp-mcp-nats.whatsapp-mcp.svc.cluster.local:4222
         - name: DASHBOARD_URL
-          value: http://dgx-messages.messages.svc.cluster.local
+          value: http://dgx-messages.messages.svc.cluster.local:8001
         - name: DASHBOARD_REACTION_URL
           value: http://dgx-messages.messages.svc.cluster.local:8001
         - name: DASHBOARD_ACCOUNT_STATE_URL
