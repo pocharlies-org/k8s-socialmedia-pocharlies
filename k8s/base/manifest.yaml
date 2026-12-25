@@ -40,7 +40,7 @@ spec:
   # dgx-messages). Antes salia del item whatsapp-mcp (la key `auto-reply-worker`, prestada).
   # `data` gana a `dataFrom` en la misma clave (medido con un ExternalSecret de prueba).
   # Item `litellm`, campo SOCIALMEDIA_KEY: la convencion de keys de servicio
-  # (SKIRMSHOP_RAG_KEY, HERMES_BATCH_KEY).
+  # (SKIRMSHOP_RAG_KEY).
   data:
     - secretKey: LLM_API_KEY
       remoteRef: { key: brain-litellm/api_key }
