@@ -133,7 +133,7 @@ spec:
         # DGX-2269 17-12: v1.3.267 -> v1.3.270 (Release Production run 50032790840): variante HD de vídeo/imagen (misma pieza, una tarjeta con botón HD, PR #706). Digest por crane.
         # DGX-2237 19-12: v1.3.270 -> v1.3.271 (Release Production run 50418502478, GREEN, deploy/prod@bc511c8f = #698): el conector avisa «pendiente» mientras tiene mensajes recibidos sin guardar (estado `pendiente`/`al_dia` por account-state). Solo las dos casas (personal y professional). Digest por crane.
         - name: whatsapp-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.271@sha256:a358e266e7265b4ae7afa53e9917bf42ba29739f59ef1e05aab60f2f829b7e2a
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.291@sha256:efae9a8fdc8c6c906f3fd39a204baaeee8fe45bdd971494b6765e2bfa40f6e67
 ---
 # SKIRM-103 10-10: whatsapp-connector-professional advances v1.3.103 -> v1.3.109 (run 38008072969,
 # deploy/prod@3cdf251: F4a-F4d and the signed /api/public/* and /api/v1/history/* doors).
@@ -170,7 +170,7 @@ spec:
         # DGX-2269 17-12: v1.3.267 -> v1.3.270 (Release Production run 50032790840): igual que la casa personal (mismo run y digest): variante HD de vídeo/imagen (PR #706).
         # DGX-2237 19-12: v1.3.270 -> v1.3.271 (Release Production run 50418502478, GREEN): igual que la casa personal (mismo run y digest): estado `pendiente` mientras hay mensajes recibidos sin guardar (#698).
         - name: whatsapp-connector-professional
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.271@sha256:a358e266e7265b4ae7afa53e9917bf42ba29739f59ef1e05aab60f2f829b7e2a
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.291@sha256:efae9a8fdc8c6c906f3fd39a204baaeee8fe45bdd971494b6765e2bfa40f6e67
 ---
 # SC-4613 04-11: instagram-connector advances v1.3.106 -> instagram-33e39d5
 # (release-instagram run 41927395010, deploy/prod@33e39d5: #436 strips the Graph
@@ -199,7 +199,7 @@ spec:
     spec:
       containers:
         - name: instagram-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-instagram-connector:v1.3.228@sha256:bc594b2c996d9a71bacbfde831b5dca3de9f597d29108371ca3336813b97a72f
+          image: harbor.e-dani.com/homelab/whatsappmcp-instagram-connector:v1.3.291@sha256:df20d808fe2dc182241a938459ec08b93a5812b3c4d00c8e059482d37a2056fb
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -280,7 +280,7 @@ spec:
           # DGX-2452 23-12: v1.3.278 -> v1.3.283 (Release Production run 51212275602, deploy/prod@c550ba39, build GREEN): ediciones que traen o cambian el teclado en línea de un bot publican telegram.MessageKeyboardChanged; el callback clasifica timeout (504 provider_timeout) y 503 disconnected (PR #743). Digest por crane.
           # INFRA-1920 24-12: v1.3.283 -> v1.3.287 (Release Production run 51532903381, deploy/prod@40e6eb5a, GREEN): un envío del conector emite su mensaje al momento (#754); arrastra #749 y #751. Digest por crane.
           # INFRA-1949 24-12: v1.3.287 -> v1.3.288 (Release Production run 51539741636, deploy/prod@5534b745, GREEN): lista de baneados de un grupo de Telegram (#755). Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.288@sha256:9a95cb56c96af30c7dfa82bf30eb5d5cf9a4a126a7dd5aee1829851036398298
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.291@sha256:bc215e26cf8a484560c1bbb5167e042b4783677fd17abac53c97c89a297cf337
 ---
 # telegram-connector-professional was pinned ONLY by the `images:` block
 # (generated/connectors.yaml ships it `:latest`); explicit pin, same digest
@@ -323,7 +323,7 @@ spec:
           # DGX-2452 23-12: v1.3.278 -> v1.3.283 (Release Production run 51212275602, deploy/prod@c550ba39, build GREEN): ediciones que traen o cambian el teclado en línea de un bot publican telegram.MessageKeyboardChanged; el callback clasifica timeout (504 provider_timeout) y 503 disconnected (PR #743). Digest por crane.
           # INFRA-1920 24-12: v1.3.283 -> v1.3.287 (Release Production run 51532903381, deploy/prod@40e6eb5a, GREEN): un envío del conector emite su mensaje al momento (#754); arrastra #749 y #751. Digest por crane.
           # INFRA-1949 24-12: v1.3.287 -> v1.3.288 (Release Production run 51539741636, deploy/prod@5534b745, GREEN): lista de baneados de un grupo de Telegram (#755). Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.288@sha256:9a95cb56c96af30c7dfa82bf30eb5d5cf9a4a126a7dd5aee1829851036398298
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.291@sha256:bc215e26cf8a484560c1bbb5167e042b4783677fd17abac53c97c89a297cf337
 ---
 # SC-1197 encendido — the pairing pools ran v1.3.57 (run 36135670213,
 # deploy/prod@115c066, the tip carrying #70..#85: the pairing entrypoints
@@ -386,7 +386,7 @@ spec:
           # DGX-2080 06-12: v1.3.230 -> v1.3.241 (run 47647681013, deploy/prod@54ab844 = #619). El pinner
           # efectivo es el bloque `images:` de kustomization.yaml; esta línea solo se mantiene igual.
           # DGX-2452 23-12: v1.3.263 -> v1.3.283 (Release Production run 51212275602, deploy/prod@c550ba39, build GREEN): escribe metadata.inline_keyboard de los mensajes de bots y consume telegram.MessageKeyboardChanged; el pinner efectivo es el bloque images de kustomization.yaml (PR #743). Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync:v1.3.283@sha256:b8acda31abf246996fc35492b90daf2017b0ccd0e44b1602f135903f8dad0751
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync:v1.3.291@sha256:7432265bd66c53c5efd0436907f46db7603e5995a3c361026e92449258cd66c8
 ---
 apiVersion: apps/v1
 kind: Deployment
