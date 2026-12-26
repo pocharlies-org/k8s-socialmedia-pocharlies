@@ -18,6 +18,23 @@ imagePullSecrets:
 # Stateful: postgres-shared (pgvector), shared Valkey, nats; media in OVH Object Storage
 # Images: harbor.e-dani.com/homelab/whatsappmcp-* — built by GitHub Actions (ubuntu-latest) → push to harbor.e-dani.com
 
+# INFRA-1758: contraseñas NATS, una por cliente (item 1Password `whatsapp-mcp-nats`).
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: whatsapp-mcp-nats
+  namespace: whatsapp-mcp
+spec:
+  refreshInterval: 24h
+  secretStoreRef: { name: onepassword-connect, kind: ClusterSecretStore }
+  target:
+    name: whatsapp-mcp-nats
+    creationPolicy: Owner
+    deletionPolicy: Retain
+  dataFrom:
+    - extract: { key: whatsapp-mcp-nats }
+
+---
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
@@ -115,19 +132,23 @@ spec:
   strategy: { type: Recreate }
   selector: { matchLabels: { app: whatsapp-mcp-nats } }
   template:
-    metadata: { labels: { app: whatsapp-mcp-nats } }
+    metadata:
+      labels: { app: whatsapp-mcp-nats }
+      annotations: { nats-config-rev: "1" }
     spec:
       enableServiceLinks: false
       nodeSelector: { topology: lan, kubernetes.io/arch: amd64 }
       containers:
         - name: nats
           image: nats:2.10-alpine
-          args: ["-js", "-sd", "/data", "-m", "8222"]
+          args: ["-c", "/etc/nats/nats-server.conf", "-js", "-sd", "/data", "-m", "8222"]
+          envFrom: [{ secretRef: { name: whatsapp-mcp-nats } }]
           ports:
             - { name: client, containerPort: 4222 }
             - { name: monitor, containerPort: 8222 }
           volumeMounts:
             - { name: data, mountPath: /data }
+            - { name: config, mountPath: /etc/nats, readOnly: true }
           resources:
             requests: { cpu: 20m, memory: 64Mi }
             limits:   { memory: 512Mi }
@@ -137,6 +158,8 @@ spec:
       volumes:
         - name: data
           persistentVolumeClaim: { claimName: whatsapp-mcp-nats-data }
+        - name: config
+          configMap: { name: whatsapp-mcp-nats-config }
 ---
 apiVersion: v1
 kind: Service
@@ -276,6 +299,8 @@ spec:
           ports: [{ name: http, containerPort: 3003 }]
           env:
             - { name: NATS_URL, value: "nats://whatsapp-mcp-nats.whatsapp-mcp.svc.cluster.local:4222" }
+            - { name: NATS_USER, value: instagram }
+            - { name: NATS_PASSWORD, valueFrom: { secretKeyRef: { name: whatsapp-mcp-nats, key: NATS_PASSWORD_INSTAGRAM } } }
             # SC-1194 P1: per-sub credential store plumbing (code ships dark).
             # CREDENTIAL_STORE_ENABLED stays explicitly false until PR2 of
             # SC-1144 lands the 007 migration + image pin (devops flips the
@@ -346,6 +371,8 @@ spec:
           ports: [{ name: http, containerPort: 3000 }]
           env:
             - { name: NATS_URL, value: "nats://whatsapp-mcp-nats.whatsapp-mcp.svc.cluster.local:4222" }
+            - { name: NATS_USER, value: mcp }
+            - { name: NATS_PASSWORD, valueFrom: { secretKeyRef: { name: whatsapp-mcp-nats, key: NATS_PASSWORD_MCP } } }
             - { name: DATABASE_URL, value: "postgresql://$(DB_USER):$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp" }
             - { name: WHATSAPP_PROFESSIONAL_URL, value: "http://whatsapp-connector-professional.whatsapp-mcp.svc.cluster.local:3001" }
             - { name: S3_ENDPOINT, value: "https://s3.sbg.io.cloud.ovh.net" }

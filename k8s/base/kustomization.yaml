@@ -35,6 +35,10 @@ resources:
 # pod. Hashearlo forzaria rolls inutilmente — la postura es la misma que la del
 # shim de workspace en k8s-agentgateway-pocharlies.
 configMapGenerator:
+  # INFRA-1758: usuarios y permisos del NATS.
+  - name: whatsapp-mcp-nats-config
+    files:
+      - nats-server.conf
   - name: social-identity-bindings
     files:
       - social-identity-bindings.yaml

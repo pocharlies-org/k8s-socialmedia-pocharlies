@@ -30,6 +30,8 @@ spec:
           env:
             - { name: PORT, value: "3006" }
             - { name: NATS_URL, value: "nats://whatsapp-mcp-nats.whatsapp-mcp.svc.cluster.local:4222" }
+            - { name: NATS_USER, value: bridge }
+            - { name: NATS_PASSWORD, valueFrom: { secretKeyRef: { name: whatsapp-mcp-nats, key: NATS_PASSWORD_BRIDGE } } }
             - { name: NATS_QUEUE_GROUP, value: "synapse-bridge" }
             - { name: GATEWAY_WEBHOOK_URL, value: "https://synapse.e-dani.com/webhooks/whatsapp" }
             - { name: CONNECTOR_URL, value: "http://whatsapp-connector-professional.whatsapp-mcp.svc.cluster.local:3001" }
