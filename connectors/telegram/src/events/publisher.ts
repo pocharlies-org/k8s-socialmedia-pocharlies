@@ -1,4 +1,5 @@
-import { connect, NatsConnection, StringCodec, ConnectionOptions } from 'nats';
+import { NatsConnection, StringCodec, ConnectionOptions } from 'nats';
+import { connectNats as connect } from '@mcp-socialmedia/shared';
 import pino from 'pino';
 import type { StoredKeyboard } from '../message-keyboard';
 
@@ -183,8 +184,6 @@ export class TelegramEventPublisher {
     try {
       const options: ConnectionOptions = {
         servers: this.natsUrl,
-        user: process.env.NATS_USER,
-        pass: process.env.NATS_PASSWORD,
         maxReconnectAttempts: -1,
         reconnectTimeWait: this.reconnectBaseMs,
         timeout: 2000,

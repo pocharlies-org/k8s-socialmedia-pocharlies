@@ -9,7 +9,8 @@
  * id. Subject and payload format are unchanged.
  */
 
-import { connect, NatsConnection, JSONCodec, ConnectionOptions, Events } from 'nats';
+import { NatsConnection, JSONCodec, ConnectionOptions, Events } from 'nats';
+import { connectNats as connect } from '@mcp-socialmedia/shared';
 import pino from 'pino';
 import type { WebhookEvent } from './webhook';
 
@@ -202,8 +203,6 @@ export class InstagramEventPublisher {
     try {
       const options: ConnectionOptions = {
         servers: this.natsUrl,
-        user: process.env.NATS_USER,
-        pass: process.env.NATS_PASSWORD,
         maxReconnectAttempts: -1,
         reconnectTimeWait: this.reconnectBaseMs,
         timeout: 2000,

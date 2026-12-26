@@ -8,7 +8,8 @@
  * untouched — consumers (mcp-server ingestion, embedding-job, synapse bridge)
  * keep receiving exactly what they did before.
  */
-import { connect, NatsConnection, JSONCodec, Codec, ConnectionOptions, Events } from 'nats';
+import { NatsConnection, JSONCodec, Codec, ConnectionOptions, Events } from 'nats';
+import { connectNats as connect } from '@mcp-socialmedia/shared';
 import {
   MessageReceivedEvent,
   MessageUpdatedEvent,
@@ -236,8 +237,6 @@ export class EventPublisher {
     try {
       const options: ConnectionOptions = {
         servers: this.natsUrl,
-        user: process.env.NATS_USER,
-        pass: process.env.NATS_PASSWORD,
         maxReconnectAttempts: -1,
         reconnectTimeWait: this.reconnectBaseMs,
         timeout: 2000,

@@ -13,7 +13,8 @@
  * ver chat-mute.ts. Las urgentes (`nivel=urgente`, pago-alerta) no pasan por aquí: alertas-client
  * fija siempre `nivel: 'normal'`.
  */
-import { connect, NatsConnection, Subscription, ConnectionOptions } from 'nats';
+import { NatsConnection, Subscription, ConnectionOptions } from 'nats';
+import { connectNats as connect } from '@mcp-socialmedia/shared';
 import { Pool } from 'pg';
 import * as fs from 'fs';
 import pino from 'pino';
@@ -100,11 +101,7 @@ export class NotificationDispatcher {
       );
       return;
     }
-    const options: ConnectionOptions = {
-      servers: this.natsUrl,
-      user: process.env.NATS_USER,
-      pass: process.env.NATS_PASSWORD,
-    };
+    const options: ConnectionOptions = { servers: this.natsUrl };
     if (this.natsUrl.startsWith('tls://') && this.caCertPath) {
       options.tls = { ca: fs.readFileSync(this.caCertPath, 'utf-8') };
     }

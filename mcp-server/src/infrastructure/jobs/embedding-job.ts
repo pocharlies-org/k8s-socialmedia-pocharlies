@@ -1,4 +1,5 @@
-import { connect, NatsConnection, JSONCodec, Subscription, ConnectionOptions } from 'nats';
+import { NatsConnection, JSONCodec, Subscription, ConnectionOptions } from 'nats';
+import { connectNats as connect } from '@mcp-socialmedia/shared';
 import { Pool } from 'pg';
 import { EmbeddingService } from '../../application/embedding.service';
 import { EventType } from '@mcp-socialmedia/shared';
@@ -70,11 +71,7 @@ export class EmbeddingJob {
 
   async start(): Promise<void> {
     try {
-      const options: ConnectionOptions = {
-        servers: this.natsUrl,
-        user: process.env.NATS_USER,
-        pass: process.env.NATS_PASSWORD,
-      };
+      const options: ConnectionOptions = { servers: this.natsUrl };
 
       // Configure TLS if using tls:// protocol and CA cert is provided
       if (this.natsUrl.startsWith('tls://') && this.caCertPath) {

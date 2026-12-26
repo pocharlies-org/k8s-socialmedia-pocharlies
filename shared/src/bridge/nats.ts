@@ -1,6 +1,7 @@
 import * as fs from 'fs';
-import { connect, NatsConnection, ConnectionOptions, Subscription } from 'nats';
+import { NatsConnection, ConnectionOptions, Subscription } from 'nats';
 import type pino from 'pino';
+import { connectNats as connect } from '../utils/nats-connect';
 
 /**
  * NATS core subscription of a bridge (DGX-1235 B0, moved from
@@ -54,8 +55,6 @@ export class NatsSubscriber {
     try {
       const options: ConnectionOptions = {
         servers: this.opts.natsUrl,
-        user: process.env.NATS_USER,
-        pass: process.env.NATS_PASSWORD,
         maxReconnectAttempts: -1,
         reconnectTimeWait: this.reconnectBaseMs,
         timeout: 2000,
