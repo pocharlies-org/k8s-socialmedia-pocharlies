@@ -91,9 +91,10 @@ images:
   # DGX-2452 23-12: v1.3.263 -> v1.3.283 (Release Production run 51212275602, deploy/prod@c550ba39, build GREEN):
   # telegram-sync escribe metadata.inline_keyboard de los mensajes de bots y consume telegram.MessageKeyboardChanged
   # (PR #743). Mueve telegram-sync y telegram-sync-professional. Digest comprobado en Harbor (crane digest).
+  # INFRA-1758: v1.3.291 (run 52016151886, deploy/prod@cd3c12c): credencial NATS por cliente.
   - name: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync
-    newTag: v1.3.283
-    digest: sha256:b8acda31abf246996fc35492b90daf2017b0ccd0e44b1602f135903f8dad0751
+    newTag: v1.3.291
+    digest: sha256:7432265bd66c53c5efd0436907f46db7603e5995a3c361026e92449258cd66c8
   # SC-1214 C4 re-pin: v1.3.55 (run 36075936408, deploy/prod@7d6c030 — after
   # ee71b15, the SC-1143/P1 merge) carries the IG pairing flow + credential
   # resolution (resolveCredential) + the oauth callback route, still dark:
@@ -150,9 +151,10 @@ images:
   # DGX-2032 01-12: v1.3.223 -> v1.3.228 (run 46732458801, deploy/prod@b1ffeb2 = #600):
   # getConversations baja de 50 a 20 — Meta devolvía 500 («reduce the amount of data»)
   # con los campos de perfil y el backfill de fotos no encontraba ningún hilo.
+  # INFRA-1758: v1.3.291 (run 52016151886, deploy/prod@cd3c12c): credencial NATS por cliente.
   - name: harbor.e-dani.com/homelab/whatsappmcp-instagram-connector
-    newTag: v1.3.228
-    digest: sha256:bc594b2c996d9a71bacbfde831b5dca3de9f597d29108371ca3336813b97a72f
+    newTag: v1.3.291
+    digest: sha256:df20d808fe2dc182241a938459ec08b93a5812b3c4d00c8e059482d37a2056fb
   # fase 3: v1.3.64 (run 36568095620) trajo las migraciones 009/010 (#95/#108);
   # v1.3.65 (run 36603533264, deploy/prod@c8cce97) añade PR-3 #110 (social_delete_message
   # por POST /messages/delete); v1.3.66 (run 36612247560, deploy/prod@c36993e) añade la
@@ -371,17 +373,19 @@ images:
   # veto de los bots de la casa a las cuentas de persona (#747) y domutils 4.1.x (#749). Mueve también mcp-sse,
   # social-api, brain-windows, voice-*, notification-digest y migrate. Digest comprobado en Harbor (crane digest).
   # INFRA-1949 24-12: v1.3.285 -> v1.3.288 (Release Production run 51539741636, deploy/prod@5534b745, GREEN): lista de baneados de un grupo de Telegram (#755). Digest por crane.
+  # INFRA-1758: v1.3.291 (run 52016151886, deploy/prod@cd3c12c): credencial NATS por cliente.
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.288
-    digest: sha256:dc132afb9dc80fb80caf9a75509ecdf69b96908e623ced8ea6d9937a8ff276b6
+    newTag: v1.3.291
+    digest: sha256:b1abb2c5c47f88e3c0a7fe8575962a099d2b15db4a7721b677e4a71939f68737
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).
   # INFRA-1947 26-12: v1.3.201 -> v1.3.290 (Release Production run 51859354357, deploy/prod@671a724e): el puente
   # vuelve a despertar a soporte-skirmshop por cada WhatsApp de cliente. Digest por crane.
+  # INFRA-1758: v1.3.291 (run 52016151886, deploy/prod@cd3c12c): credencial NATS por cliente.
   - name: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-synapse-bridge
-    newTag: v1.3.290
-    digest: sha256:3e0b99eb8d9538ee5538c914a6c08b38deea1b5e001be2f9cacfdcc4c026dc05
+    newTag: v1.3.291
+    digest: sha256:586321e349b52ea335c0b17b23c85f960240f425df296a863bfd616690599ba2
   # SC-2760: app de WhatsApp del fork de Jordi. El base la deja en :latest (no
   # existe en Harbor: el pod estaba en ImagePullBackOff); este pin la fija. v1.3.126
   # (run 39508533271) lleva el enrutado de media por bucket (skirmshop-drive vs legacy).
