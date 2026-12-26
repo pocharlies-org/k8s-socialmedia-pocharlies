@@ -112,7 +112,7 @@ Total de casos Jest: **pendiente de medir**.
 
 ## 7. CI/CD y despliegue
 
-- `ci.yml` (`arc-k8s`): render-check del generado, tests de Node/Python (el job de `telegram-sync` levanta un PostgreSQL 16 efímero, `TELEGRAM_SYNC_TEST_DATABASE_URL`, y un `nats-server -js` fijado por sha256, `NATS_TEST_URL`); `release.yml` (`workflow_dispatch`) →
+- `ci.yml` (`ubuntu-latest`, repo público, INFRA-2091; solo el build de imágenes y el aviso de fallo de `standard` siguen en ARC): render-check del generado, tests de Node/Python (el job de `telegram-sync` levanta un PostgreSQL 16 efímero, `TELEGRAM_SYNC_TEST_DATABASE_URL`, y un `nats-server -js` fijado por sha256, `NATS_TEST_URL`); `release.yml` (`workflow_dispatch`) →
   `reusable-release.yml@5cbfd9dd…`; `release-instagram.yml`, `release-telegram-albums.yml`, `promote-telegram-albums.yml`, `deploy-stg.yml`.
 - Promoción a producción (dos trampas del dispatch, DGX-1999, 01-12): hay que pasar SIEMPRE `image_tag` explícito (sin ella el workflow intenta usar `deploy/prod` como tag y muere en «Determine image tag»), y un re-dispatch sobre el MISMO head muere en colisión del tag inmutable `sha-<commit>` (el build no es reproducible: otro digest) — ante un fallo, subir el head con un commit nuevo y pedir el siguiente `image_tag` libre (el siguiente libre se ve con `crane ls harbor.lan.e-dani.com/homelab/whatsappmcp-mcp-server | sort -V | tail`; las sesiones liberan tags en paralelo y el contador se pisa).
 - Despliegue: build de imagen → PR que sube `tag@digest` en `k8s/overlays/prod` → merge a `deploy/prod` → ArgoCD. **Validación en producción**:

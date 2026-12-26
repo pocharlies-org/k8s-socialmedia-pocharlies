@@ -29,7 +29,7 @@ concurrency:
 
 jobs:
   contract:
-    runs-on: arc-k8s
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
