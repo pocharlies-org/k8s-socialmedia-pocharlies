@@ -165,6 +165,8 @@ async def run(pool: asyncpg.Pool, connector: ConnectorClient, account: str) -> N
         try:
             nc = await nats.connect(
                 servers=[nats_url],
+                user=os.environ.get("NATS_USER"),
+                password=os.environ.get("NATS_PASSWORD"),
                 tls=tls,
                 name=f"telegram-sync-{account}",
                 max_reconnect_attempts=-1,

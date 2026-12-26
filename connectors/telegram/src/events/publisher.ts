@@ -1,4 +1,5 @@
-import { connect, NatsConnection, StringCodec, ConnectionOptions } from 'nats';
+import { NatsConnection, StringCodec, ConnectionOptions } from 'nats';
+import { connectNats as connect } from '@mcp-socialmedia/shared';
 import pino from 'pino';
 import type { StoredKeyboard } from '../message-keyboard';
 
