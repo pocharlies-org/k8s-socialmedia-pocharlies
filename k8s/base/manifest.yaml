@@ -26,7 +26,7 @@ metadata:
   namespace: whatsapp-mcp
 spec:
   refreshInterval: 24h
-  secretStoreRef: { name: onepassword, kind: ClusterSecretStore }
+  secretStoreRef: { name: onepassword-connect, kind: ClusterSecretStore }
   target:
     name: whatsapp-mcp-nats
     creationPolicy: Owner
