@@ -168,6 +168,13 @@ Tres piezas, todas por GitOps (rama `feat/infra-112-p6-integration` → PR → `
 
 Subjects NATS y formato de evento: INTACTOS (los consumen mcp-server/telegram-sync).
 
+## NATS: credencial por cliente (INFRA-1758)
+
+Usuarios y permisos por subject en `k8s/base/nats-server.conf`; contraseñas en el item 1Password
+`whatsapp-mcp-nats` (ExternalSecret del mismo nombre). Cada cliente lleva `NATS_USER`/`NATS_PASSWORD`
+y en TypeScript conecta con `connectNats` de `shared/`. Un subject nuevo se declara en ese fichero o
+el servidor lo rechaza, y todo cambio del fichero sube la anotación `nats-config-rev` del Deployment.
+
 ## Release Production (norma del tronco, 2026-09-29)
 
 El workflow `release.yml` corre con `workflow_dispatch` y usa `version = image_tag || github.ref_name`.

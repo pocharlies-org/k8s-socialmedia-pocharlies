@@ -54,6 +54,13 @@ spec:
           value: redis://socialmedia:$(SHARED_VALKEY_SOCIALMEDIA_PASSWORD)@shared-valkey-master.databases.svc.cluster.local:6379/0
         - name: NATS_URL
           value: nats://whatsapp-mcp-nats.whatsapp-mcp.svc.cluster.local:4222
+        - name: NATS_USER
+          value: whatsapp
+        - name: NATS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: whatsapp-mcp-nats
+              key: NATS_PASSWORD_WHATSAPP
         - name: DASHBOARD_URL
           value: http://dgx-messages.messages.svc.cluster.local:8001
         - name: DASHBOARD_ACCOUNT_STATE_URL
@@ -258,6 +265,13 @@ spec:
           value: redis://socialmedia:$(SHARED_VALKEY_SOCIALMEDIA_PASSWORD)@shared-valkey-master.databases.svc.cluster.local:6379/0
         - name: NATS_URL
           value: nats://whatsapp-mcp-nats.whatsapp-mcp.svc.cluster.local:4222
+        - name: NATS_USER
+          value: whatsapp
+        - name: NATS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: whatsapp-mcp-nats
+              key: NATS_PASSWORD_WHATSAPP
         - name: DASHBOARD_URL
           value: http://dgx-messages.messages.svc.cluster.local:8001
         - name: DASHBOARD_ACCOUNT_STATE_URL
@@ -453,6 +467,13 @@ spec:
         env:
         - name: NATS_URL
           value: nats://whatsapp-mcp-nats.whatsapp-mcp.svc.cluster.local:4222
+        - name: NATS_USER
+          value: telegram
+        - name: NATS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: whatsapp-mcp-nats
+              key: NATS_PASSWORD_TELEGRAM
         - name: DASHBOARD_URL
           value: http://dgx-messages.messages.svc.cluster.local:8001
         - name: DASHBOARD_REACTION_URL
@@ -543,6 +564,13 @@ spec:
         env:
         - name: NATS_URL
           value: nats://whatsapp-mcp-nats.whatsapp-mcp.svc.cluster.local:4222
+        - name: NATS_USER
+          value: telegram-sync
+        - name: NATS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: whatsapp-mcp-nats
+              key: NATS_PASSWORD_TELEGRAM_SYNC
         - name: DATABASE_URL
           value: postgresql://$(DB_USER):$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp
         - name: CONNECTOR_BASE_URL
@@ -666,6 +694,13 @@ spec:
         env:
         - name: NATS_URL
           value: nats://whatsapp-mcp-nats.whatsapp-mcp.svc.cluster.local:4222
+        - name: NATS_USER
+          value: telegram
+        - name: NATS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: whatsapp-mcp-nats
+              key: NATS_PASSWORD_TELEGRAM
         - name: DASHBOARD_URL
           value: http://dgx-messages.messages.svc.cluster.local:8001
         - name: DASHBOARD_REACTION_URL
@@ -763,6 +798,13 @@ spec:
         env:
         - name: NATS_URL
           value: nats://whatsapp-mcp-nats.whatsapp-mcp.svc.cluster.local:4222
+        - name: NATS_USER
+          value: telegram-sync
+        - name: NATS_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: whatsapp-mcp-nats
+              key: NATS_PASSWORD_TELEGRAM_SYNC
         - name: DATABASE_URL
           value: postgresql://$(DB_USER):$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp
         - name: CONNECTOR_ACCOUNT
