@@ -21,7 +21,7 @@ jobs:
   # ADR 0001 decision 5: per-account connectors are rendered from the registry.
   connectors-generated:
     if: ${{ !contains(github.event.head_commit.message || '', '[skip ci]') }}
-    runs-on: arc-k8s-light
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -33,7 +33,7 @@ jobs:
 
   telegram-sync-tests:
     if: ${{ !contains(github.event.head_commit.message || '', '[skip ci]') }}
-    runs-on: arc-k8s
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -44,7 +44,7 @@ jobs:
 
   s3-tests:
     if: ${{ !contains(github.event.head_commit.message || '', '[skip ci]') }}
-    runs-on: arc-k8s
+    runs-on: ubuntu-latest
     env:
       RUN_S3_INTEGRATION: "1"
       S3_ENDPOINT: http://127.0.0.1:9000
@@ -98,9 +98,11 @@ jobs:
     if: ${{ !contains(github.event.head_commit.message || '', '[skip ci]') }}
     uses: pocharlies-org/k8s-gitops-pocharlies/.github/workflows/reusable-ci.yml@main
     with:
-      runner: arc-k8s
+      runner: ubuntu-latest
       node_version: "22"
       pnpm_version: "11.18.0"
+      # El build de imágenes corre en ARC (Harbor, secretos): nunca para una PR de fork.
+      run_docker_build: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
       docker_build_timeout: 12m
       kustomize_paths: k8s/overlays/stg k8s/overlays/prod
       images: |
@@ -113,4 +115,9 @@ jobs:
           {"name":"whatsappmcp-whatsapp-open-worker","context":".","dockerfile":"workers/whatsapp-open-worker/Dockerfile"},
           {"name":"whatsappmcp-mcp-server","context":".","dockerfile":"mcp-server/Dockerfile"}
         ]
-    secrets: inherit
+    secrets:
+      HARBOR_USER: ${{ secrets.HARBOR_USER }}
+      HARBOR_PASSWORD: ${{ secrets.HARBOR_PASSWORD }}
+      OPENCLAW_TELEGRAM_BOT_TOKEN: ${{ secrets.OPENCLAW_TELEGRAM_BOT_TOKEN || secrets.TELEGRAM_CI_BOT_TOKEN }}
+      OPENCLAW_TELEGRAM_TARGET: ${{ secrets.OPENCLAW_TELEGRAM_TARGET || secrets.TELEGRAM_CI_CHAT_ID }}
+      OPENCLAW_TELEGRAM_THREAD_ID: ${{ secrets.OPENCLAW_TELEGRAM_THREAD_ID || secrets.TELEGRAM_CI_THREAD_ID }}
