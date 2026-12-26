@@ -377,9 +377,11 @@ images:
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).
+  # INFRA-1947 26-12: v1.3.201 -> v1.3.290 (Release Production run 51859354357, deploy/prod@671a724e): el puente
+  # vuelve a despertar a soporte-skirmshop por cada WhatsApp de cliente. Digest por crane.
   - name: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-synapse-bridge
-    newTag: v1.3.201
-    digest: sha256:54bf225ab071afedea73599d3d6706a690a44721e4a1cd6c54022d0334a3e40c
+    newTag: v1.3.290
+    digest: sha256:3e0b99eb8d9538ee5538c914a6c08b38deea1b5e001be2f9cacfdcc4c026dc05
   # SC-2760: app de WhatsApp del fork de Jordi. El base la deja en :latest (no
   # existe en Harbor: el pod estaba en ImagePullBackOff); este pin la fija. v1.3.126
   # (run 39508533271) lleva el enrutado de media por bucket (skirmshop-drive vs legacy).
