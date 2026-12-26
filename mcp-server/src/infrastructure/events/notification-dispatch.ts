@@ -100,7 +100,11 @@ export class NotificationDispatcher {
       );
       return;
     }
-    const options: ConnectionOptions = { servers: this.natsUrl };
+    const options: ConnectionOptions = {
+      servers: this.natsUrl,
+      user: process.env.NATS_USER,
+      pass: process.env.NATS_PASSWORD,
+    };
     if (this.natsUrl.startsWith('tls://') && this.caCertPath) {
       options.tls = { ca: fs.readFileSync(this.caCertPath, 'utf-8') };
     }

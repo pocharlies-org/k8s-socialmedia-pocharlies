@@ -54,6 +54,8 @@ export class NatsSubscriber {
     try {
       const options: ConnectionOptions = {
         servers: this.opts.natsUrl,
+        user: process.env.NATS_USER,
+        pass: process.env.NATS_PASSWORD,
         maxReconnectAttempts: -1,
         reconnectTimeWait: this.reconnectBaseMs,
         timeout: 2000,

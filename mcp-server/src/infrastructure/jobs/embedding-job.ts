@@ -70,7 +70,11 @@ export class EmbeddingJob {
 
   async start(): Promise<void> {
     try {
-      const options: ConnectionOptions = { servers: this.natsUrl };
+      const options: ConnectionOptions = {
+        servers: this.natsUrl,
+        user: process.env.NATS_USER,
+        pass: process.env.NATS_PASSWORD,
+      };
 
       // Configure TLS if using tls:// protocol and CA cert is provided
       if (this.natsUrl.startsWith('tls://') && this.caCertPath) {
