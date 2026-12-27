@@ -760,7 +760,11 @@ export class TelegramClientWrapper extends EventEmitter {
             break;
           case 'contact': {
             messageType = 'CONTACT';
-            const c = media as unknown as { phoneNumber?: string; firstName?: string; lastName?: string };
+            const c = media as unknown as {
+              phoneNumber?: string;
+              firstName?: string;
+              lastName?: string;
+            };
             contact = sharedContact(c.firstName, c.lastName, c.phoneNumber);
             break;
           }
