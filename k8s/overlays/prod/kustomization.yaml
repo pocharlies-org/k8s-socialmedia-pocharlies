@@ -376,9 +376,10 @@ images:
   # INFRA-1949 24-12: v1.3.285 -> v1.3.288 (Release Production run 51539741636, deploy/prod@5534b745, GREEN): lista de baneados de un grupo de Telegram (#755). Digest por crane.
   # INFRA-1758: v1.3.291 (run 52016151886, deploy/prod@cd3c12c): credencial NATS por cliente.
   # MSG-34: v1.3.292 (run 52129708855, deploy/prod@16d8f58): acciones de la lista de chats y migración 060.
+  # MSG-42: v1.3.294 (run 52141881590, deploy/prod@9d81468).
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.292
-    digest: sha256:3823d459a81d118bd6ae84edadc2b9584239d533d56d450a3f2748043fd1ac72
+    newTag: v1.3.294
+    digest: sha256:7838d4b3ef0a47ee3c27bc2c12d32613e388d3d9df28c9485f45602df5e2cf3e
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).
