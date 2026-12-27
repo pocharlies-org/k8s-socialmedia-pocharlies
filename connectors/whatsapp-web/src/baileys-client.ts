@@ -1718,8 +1718,10 @@ export interface BaileysClientOptions {
   ingest?: boolean;
 }
 
-/** One answered `fetchMessageHistory` burst, per conversation. */
+/** One `fetchMessageHistory` request and whether the phone answered it. */
 interface HistoryBatchAnswer {
+  /** True when `messaging-history.set` arrived before the timeout, even if empty. */
+  answered: boolean;
   /** conversationId → oldest message key + timestamp (ms): the next anchor when paging backwards. */
   oldestByChat: Map<string, { key: WAMessageKey; timestampMs: number }>;
 }
@@ -2342,7 +2344,7 @@ export class BaileysClient extends EventEmitter {
       }
       // DGX-2268: the answer the reconnect catch-up waits on; its oldest
       // message per chat is the next anchor when paging backwards to the window mark.
-      if (this.pendingHistoryBatch) this.settleHistoryBatch({ oldestByChat });
+      if (this.pendingHistoryBatch) this.settleHistoryBatch({ oldestByChat, answered: true });
     });
 
     sock.ev.on('chats.update', updates => {
@@ -9464,14 +9466,18 @@ export class BaileysClient extends EventEmitter {
     anchorTsSeconds: number,
     count: number
   ): Promise<HistoryBatchAnswer> {
-    const empty = (): HistoryBatchAnswer => ({
+    const noAnswer = (): HistoryBatchAnswer => ({
       oldestByChat: new Map(),
+      answered: false,
     });
     const answer = new Promise<HistoryBatchAnswer>(resolve => {
       // Ref'd on purpose: an in-flight request is real work, and an unref'd
       // timer let node empty the loop and cancel the awaiting test (CI
       // 02-12, e2e-disconnect cancelledByParent) before the batch settled.
-      const timer = setTimeout(() => this.settleHistoryBatch(empty()), this.historyBatchTimeoutMs);
+      const timer = setTimeout(
+        () => this.settleHistoryBatch(noAnswer()),
+        this.historyBatchTimeoutMs
+      );
       this.pendingHistoryBatch = batch => {
         clearTimeout(timer);
         resolve(batch);
@@ -9484,7 +9490,7 @@ export class BaileysClient extends EventEmitter {
     try {
       await (this.sock as any).fetchMessageHistory(count, key, Math.floor(anchorTsSeconds));
     } catch (e) {
-      this.settleHistoryBatch(empty());
+      this.settleHistoryBatch(noAnswer());
       throw e;
     }
     return answer;
@@ -9508,7 +9514,7 @@ export class BaileysClient extends EventEmitter {
         Math.floor(Number(anchor.message_timestamp_ms) / 1000),
         1
       );
-      return batch.oldestByChat.size > 0;
+      return batch.answered;
     } catch (e: any) {
       this.logger.warn(`stream probe failed: ${e?.message || e}`);
       return false;
