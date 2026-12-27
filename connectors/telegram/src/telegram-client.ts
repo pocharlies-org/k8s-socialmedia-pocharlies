@@ -1429,7 +1429,11 @@ export class TelegramClientWrapper extends EventEmitter {
    * MSG-34: chat-list actions, on Telegram. `delete` is what the app does: a private chat loses its history
    * (only for this account); a group or channel is left.
    */
-  async modifyChat(chatId: string, action: TelegramChatAction, muteUntil: Date | null): Promise<void> {
+  async modifyChat(
+    chatId: string,
+    action: TelegramChatAction,
+    muteUntil: Date | null
+  ): Promise<void> {
     if (!this.connected) throw new Error('Not connected to Telegram');
     const peer = await this.client.resolvePeer(toMtcutePeer(chatId));
     const dialogPeer = { _: 'inputDialogPeer', peer } as const;
@@ -1440,7 +1444,11 @@ export class TelegramClientWrapper extends EventEmitter {
         return this.client.unarchiveChats(peer);
       case 'pin':
       case 'unpin':
-        await this.client.call({ _: 'messages.toggleDialogPin', peer: dialogPeer, pinned: action === 'pin' });
+        await this.client.call({
+          _: 'messages.toggleDialogPin',
+          peer: dialogPeer,
+          pinned: action === 'pin',
+        });
         return;
       case 'mute':
       case 'unmute':
@@ -1451,7 +1459,11 @@ export class TelegramClientWrapper extends EventEmitter {
             _: 'inputPeerNotifySettings',
             // 2^31-1 is Telegram's «for ever».
             muteUntil:
-              action === 'unmute' ? 0 : muteUntil ? Math.floor(muteUntil.getTime() / 1000) : 2147483647,
+              action === 'unmute'
+                ? 0
+                : muteUntil
+                  ? Math.floor(muteUntil.getTime() / 1000)
+                  : 2147483647,
           },
         });
         return;

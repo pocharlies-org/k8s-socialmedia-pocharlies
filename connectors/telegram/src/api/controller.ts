@@ -19,7 +19,11 @@ import {
 import { generateHMACSignature } from '@mcp-socialmedia/shared';
 import { readIdempotencyKey, sendOnce } from '../send-idempotency';
 import pino from 'pino';
-import { TELEGRAM_CHAT_ACTIONS, writeTelegramChatState, type TelegramChatAction } from '../chat-state';
+import {
+  TELEGRAM_CHAT_ACTIONS,
+  writeTelegramChatState,
+  type TelegramChatAction,
+} from '../chat-state';
 
 const logger = pino({
   transport: {
@@ -318,9 +322,15 @@ export function createRouter(
       const chatId = String(body.conversationId ?? '');
       const action = body.action as TelegramChatAction;
       const duration = body.durationMs === undefined ? null : Number(body.durationMs);
-      if (!TELEGRAM_PEER_RE.test(chatId) || !TELEGRAM_CHAT_ACTIONS.includes(action) ||
-        (duration !== null && !(duration > 0))) {
-        res.status(400).json({ error: 'invalid conversationId, action or durationMs', failureClass: 'invalid_request' });
+      if (
+        !TELEGRAM_PEER_RE.test(chatId) ||
+        !TELEGRAM_CHAT_ACTIONS.includes(action) ||
+        (duration !== null && !(duration > 0))
+      ) {
+        res.status(400).json({
+          error: 'invalid conversationId, action or durationMs',
+          failureClass: 'invalid_request',
+        });
         return;
       }
       const muteUntil = action === 'mute' && duration ? new Date(Date.now() + duration) : null;

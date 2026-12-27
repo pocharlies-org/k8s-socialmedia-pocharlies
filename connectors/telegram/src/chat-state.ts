@@ -13,10 +13,26 @@ export interface TelegramChatState {
 }
 
 export type TelegramChatAction =
-  'archive' | 'unarchive' | 'pin' | 'unpin' | 'mute' | 'unmute' | 'markRead' | 'markUnread' | 'delete';
+  | 'archive'
+  | 'unarchive'
+  | 'pin'
+  | 'unpin'
+  | 'mute'
+  | 'unmute'
+  | 'markRead'
+  | 'markUnread'
+  | 'delete';
 
 export const TELEGRAM_CHAT_ACTIONS: readonly TelegramChatAction[] = [
-  'archive', 'unarchive', 'pin', 'unpin', 'mute', 'unmute', 'markRead', 'markUnread', 'delete',
+  'archive',
+  'unarchive',
+  'pin',
+  'unpin',
+  'mute',
+  'unmute',
+  'markRead',
+  'markUnread',
+  'delete',
 ];
 
 const SETS: Record<TelegramChatAction, string> = {
