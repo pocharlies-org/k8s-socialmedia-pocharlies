@@ -1686,28 +1686,20 @@ export function createRouter(
    */
   // CONTRACT: http.telegram-connector.messages-read.v1
   router.post('/messages/read/:chatId', (req: Request, res: Response): void => {
-    const rawTopic = (req.body as { topicId?: unknown } | undefined)?.topicId;
-    let topicId: number | undefined;
-    if (rawTopic !== undefined && rawTopic !== null) {
-      const parsed = parseTopicId(rawTopic);
+    // Both optional, both a positive message id.
+    const ids: { topicId?: number; upTo?: number } = {};
+    for (const field of ['topicId', 'upTo'] as const) {
+      const raw = (req.body as Record<string, unknown> | undefined)?.[field];
+      if (raw === undefined || raw === null) continue;
+      const parsed = parseTopicId(raw);
       if (parsed === null) {
-        res.status(400).json({ error: 'Invalid topicId' });
+        res.status(400).json({ error: `Invalid ${field}` });
         return;
       }
-      topicId = parsed;
-    }
-    const rawUpTo = (req.body as { upTo?: unknown } | undefined)?.upTo;
-    let upTo: number | undefined;
-    if (rawUpTo !== undefined && rawUpTo !== null) {
-      const parsed = parseTopicId(rawUpTo); // same shape: a positive message id
-      if (parsed === null) {
-        res.status(400).json({ error: 'Invalid upTo' });
-        return;
-      }
-      upTo = parsed;
+      ids[field] = parsed;
     }
     client
-      .markAsRead(req.params.chatId, topicId, upTo)
+      .markAsRead(req.params.chatId, ids.topicId, ids.upTo)
       .then(() => res.json({ markedAsRead: true }))
       .catch(error => res.status(500).json({ error: String(error) }));
   });
