@@ -59,7 +59,9 @@ test('sin topicId marca el chat entero como siempre (readHistory sin maxId)', as
   const r = await read(base, {});
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.deepEqual(r.body, { markedAsRead: true });
-  assert.deepEqual(fake.calls, [{ name: 'readHistory', args: [CHAT, undefined] }]);
+  assert.deepEqual(fake.calls[0], { name: 'readHistory', args: [CHAT, undefined] });
+  assert.equal(rawCalls(fake, 'messages.markDialogUnread')[0].unread, false, 'quita la marca de no leído');
+  assert.equal(fake.calls.length, 2);
 });
 
 test('con topicId marca solo el tópico: readDiscussion hasta su último mensaje y sus menciones', async () => {
