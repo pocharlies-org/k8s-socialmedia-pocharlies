@@ -93,9 +93,10 @@ images:
   # (PR #743). Mueve telegram-sync y telegram-sync-professional. Digest comprobado en Harbor (crane digest).
   # INFRA-1758: v1.3.291 (run 52016151886, deploy/prod@cd3c12c): credencial NATS por cliente.
   # MSG-34: v1.3.292 (run 52129708855, deploy/prod@16d8f58): acciones de la lista de chats y migración 060.
+  # MSG-49: v1.3.296 (run 52169469059, deploy/prod@77151fa): tarjetas de contacto en Telegram (#775).
   - name: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync
-    newTag: v1.3.292
-    digest: sha256:952766ffb3a7c6dbcec24e44069c460ae613fa6ebb40b6f8006fc67dc1cbb4d8
+    newTag: v1.3.296
+    digest: sha256:7e6462e0311573681022de0815c61cbf618b6e3c385a6e9cfa3866384e917d06
   # SC-1214 C4 re-pin: v1.3.55 (run 36075936408, deploy/prod@7d6c030 — after
   # ee71b15, the SC-1143/P1 merge) carries the IG pairing flow + credential
   # resolution (resolveCredential) + the oauth callback route, still dark:
