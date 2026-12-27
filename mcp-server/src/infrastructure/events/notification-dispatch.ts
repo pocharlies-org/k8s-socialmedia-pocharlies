@@ -48,6 +48,7 @@ export function parseMensajeEntrante(subject: string, data: Uint8Array): Inbound
   if (!text || typeof event.conversationId !== 'string' || !event.conversationId) return null;
   if (subject === 'whatsapp.MessageReceived') {
     if (event.fromMe) return null; // nuestro propio móvil/operador: no nos avisamos a nosotros mismos
+    if (event.offline) return null; // INFRA-1947: recuperado tras un corte; solo despierta la mesa
     return {
       // El conector publica el jid pelado; la BD lo guarda namespaced por cuenta (migración 002).
       chatId: accountKey(event.account || 'personal', event.conversationId),

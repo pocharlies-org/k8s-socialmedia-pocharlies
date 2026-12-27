@@ -3265,6 +3265,9 @@ contracts:
       rol=soporte-skirmshop, origen=whatsapp, key empty (constants); message_id = uuid5(URL namespace,
       whatsapp-skirmshop:<waMessageId of the first message of the burst>). texto is the WHATSAPP ENTRANTE card
       (id/caso/chat/de/ts, then the sender's text, every line quoted with `> `). Consumer: synapse-adapter-orca.
+      A client message recovered after a disconnect arrives on whatsapp.MessageReceived with the optional field
+      offline=true (recent `append` or history.set, never our own): it only wakes the desk (up to 24 h old, live
+      ones 30 min); the gateway forward and mcp-server's push notifications skip it.
       Registry: synapse libs/synapse-contracts/registry.yaml."
   - id: eventos.whatsapp.voice.pending
     kind: routing-key

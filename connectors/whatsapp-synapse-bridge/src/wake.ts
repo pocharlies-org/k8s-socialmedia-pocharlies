@@ -22,8 +22,10 @@ const ROL = 'soporte-skirmshop';
 const ORIGEN = 'whatsapp';
 const PRODUCER = 'whatsapp-orca';
 
-/** A message older than this never wakes (backlog after an outage, history sync). */
+/** A live message older than this never wakes. */
 const STALE_MS = 30 * 60_000;
+/** One recovered after a disconnect (`offline`) still wakes up to this old. */
+const OFFLINE_STALE_MS = 24 * 60 * 60_000;
 /** DGX-1550: the messages of one client inside this window share one card. */
 const BURST_MS = 5 * 60_000;
 const MAX_IN_WINDOW = 50;
@@ -109,7 +111,8 @@ export class Waker {
   /** Non-blocking: queues an inbound client message for its burst's card. */
   wake(event: MessageReceivedEvent): void {
     // A malformed timestamp is not gated: better a spare wake than a lost client.
-    if (this.now() - Date.parse(event.waTimestamp) > STALE_MS) return;
+    const maxAge = event.offline ? OFFLINE_STALE_MS : STALE_MS;
+    if (this.now() - Date.parse(event.waTimestamp) > maxAge) return;
     const key = caseKey(event);
     const chat = normalizeJid(event.conversationId);
     if (!key || !CHAT.test(chat) || !MESSAGE_ID.test(event.waMessageId)) {
@@ -152,7 +155,12 @@ export class Waker {
         rol: ROL,
         key: '',
         origen: ORIGEN,
-        texto: card(window.events, key, window.chat),
+        // A recovered batch arrives in any order.
+        texto: card(
+          [...window.events].sort((a, b) => a.waTimestamp.localeCompare(b.waTimestamp)),
+          key,
+          window.chat
+        ),
       }),
       'utf8'
     );
