@@ -1456,9 +1456,7 @@ export class TelegramClientWrapper extends EventEmitter {
         });
         return;
       case 'markRead':
-        await this.client.readHistory(peer);
-        await this.client.call({ _: 'messages.markDialogUnread', peer: dialogPeer, unread: false });
-        return;
+        return this.markAsRead(chatId);
       case 'markUnread':
         return this.client.markChatUnread(peer);
       case 'delete':
@@ -2768,6 +2766,17 @@ export class TelegramClientWrapper extends EventEmitter {
     const target = toMtcutePeer(chatId);
     if (topicId === undefined) {
       await this.client.readHistory(target);
+      // MSG-34: reading does not drop a hand-set «unread» mark, and telegram-sync would bring the badge back.
+      try {
+        const peer = await this.client.resolvePeer(target);
+        await this.client.call({
+          _: 'messages.markDialogUnread',
+          peer: { _: 'inputDialogPeer', peer },
+          unread: false,
+        });
+      } catch (e) {
+        this.logger.warn(`markAsRead: unread mark of ${chatId} not cleared: ${String(e)}`);
+      }
       return;
     }
     const [topic] = await this.client.getForumTopicsById(target, [topicId]);
