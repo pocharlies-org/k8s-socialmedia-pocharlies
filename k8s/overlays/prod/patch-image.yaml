@@ -287,7 +287,8 @@ spec:
           # INFRA-1920 24-12: v1.3.283 -> v1.3.287 (Release Production run 51532903381, deploy/prod@40e6eb5a, GREEN): un envío del conector emite su mensaje al momento (#754); arrastra #749 y #751. Digest por crane.
           # INFRA-1949 24-12: v1.3.287 -> v1.3.288 (Release Production run 51539741636, deploy/prod@5534b745, GREEN): lista de baneados de un grupo de Telegram (#755). Digest por crane.
           # MSG-42: v1.3.294 (run 52141881590, deploy/prod@9d81468): /messages/read acepta upTo (#771).
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.294@sha256:88e55ea06fc492e1aef9f1795993adf5b1cd83bf43bdbc8002b3811f9c041e3b
+          # MSG-49: v1.3.296 (run 52169469059, deploy/prod@77151fa): tarjetas de contacto en Telegram (#775).
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.296@sha256:324fe782a8bb8b7e4fa43a4062440fcd3d5ca76cf79ba92ddc05d860dca6c71b
 ---
 # telegram-connector-professional was pinned ONLY by the `images:` block
 # (generated/connectors.yaml ships it `:latest`); explicit pin, same digest
@@ -331,7 +332,8 @@ spec:
           # INFRA-1920 24-12: v1.3.283 -> v1.3.287 (Release Production run 51532903381, deploy/prod@40e6eb5a, GREEN): un envío del conector emite su mensaje al momento (#754); arrastra #749 y #751. Digest por crane.
           # INFRA-1949 24-12: v1.3.287 -> v1.3.288 (Release Production run 51539741636, deploy/prod@5534b745, GREEN): lista de baneados de un grupo de Telegram (#755). Digest por crane.
           # MSG-42: v1.3.294 (run 52141881590, deploy/prod@9d81468): /messages/read acepta upTo (#771).
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.294@sha256:88e55ea06fc492e1aef9f1795993adf5b1cd83bf43bdbc8002b3811f9c041e3b
+          # MSG-49: v1.3.296 (run 52169469059, deploy/prod@77151fa): tarjetas de contacto en Telegram (#775).
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.296@sha256:324fe782a8bb8b7e4fa43a4062440fcd3d5ca76cf79ba92ddc05d860dca6c71b
 ---
 # SC-1197 encendido — the pairing pools ran v1.3.57 (run 36135670213,
 # deploy/prod@115c066, the tip carrying #70..#85: the pairing entrypoints
@@ -394,7 +396,8 @@ spec:
           # DGX-2080 06-12: v1.3.230 -> v1.3.241 (run 47647681013, deploy/prod@54ab844 = #619). El pinner
           # efectivo es el bloque `images:` de kustomization.yaml; esta línea solo se mantiene igual.
           # DGX-2452 23-12: v1.3.263 -> v1.3.283 (Release Production run 51212275602, deploy/prod@c550ba39, build GREEN): escribe metadata.inline_keyboard de los mensajes de bots y consume telegram.MessageKeyboardChanged; el pinner efectivo es el bloque images de kustomization.yaml (PR #743). Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync:v1.3.292@sha256:952766ffb3a7c6dbcec24e44069c460ae613fa6ebb40b6f8006fc67dc1cbb4d8
+          # MSG-49: v1.3.296 (run 52169469059, deploy/prod@77151fa): tarjetas de contacto en Telegram (#775).
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync:v1.3.296@sha256:7e6462e0311573681022de0815c61cbf618b6e3c385a6e9cfa3866384e917d06
 ---
 apiVersion: apps/v1
 kind: Deployment
