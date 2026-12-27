@@ -132,8 +132,9 @@ spec:
         # DGX-2241 15-12: v1.3.262 -> v1.3.267 (Release Production run 49670007731, GREEN, deploy/prod@64299a5): un @<número> de un miembro del grupo sale como mención real (mentions de Baileys, PR #699). Digest por crane.
         # DGX-2269 17-12: v1.3.267 -> v1.3.270 (Release Production run 50032790840): variante HD de vídeo/imagen (misma pieza, una tarjeta con botón HD, PR #706). Digest por crane.
         # DGX-2237 19-12: v1.3.270 -> v1.3.271 (Release Production run 50418502478, GREEN, deploy/prod@bc511c8f = #698): el conector avisa «pendiente» mientras tiene mensajes recibidos sin guardar (estado `pendiente`/`al_dia` por account-state). Solo las dos casas (personal y professional). Digest por crane.
+        # INFRA-2201 27-12: v1.3.292 -> v1.3.293 (Release Production run 52141386918, deploy/prod@e0a1e72 = #770): la sonda de sesión muda cuenta como respuesta el messaging-history.set vacío (0 chats, 0 mensajes) y solo el timeout o un error fuerza la reconexión; deja de reconectar cada 2 h. Solo las dos casas (personal y professional). Digest por crane.
         - name: whatsapp-connector
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.292@sha256:2a968c6cd77ee040245a4207c792395ab3d6add317e2733c8bbfe4c2ca07f57e
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.293@sha256:e1d040432502038bb1c597dbe534829967f56237632e9eab768a8f07feb7cd71
 ---
 # SKIRM-103 10-10: whatsapp-connector-professional advances v1.3.103 -> v1.3.109 (run 38008072969,
 # deploy/prod@3cdf251: F4a-F4d and the signed /api/public/* and /api/v1/history/* doors).
@@ -169,8 +170,9 @@ spec:
         # DGX-2241 15-12: v1.3.262 -> v1.3.267 (Release Production run 49670007731, GREEN): igual que la casa personal (mismo run y digest): menciones reales en grupos (PR #699).
         # DGX-2269 17-12: v1.3.267 -> v1.3.270 (Release Production run 50032790840): igual que la casa personal (mismo run y digest): variante HD de vídeo/imagen (PR #706).
         # DGX-2237 19-12: v1.3.270 -> v1.3.271 (Release Production run 50418502478, GREEN): igual que la casa personal (mismo run y digest): estado `pendiente` mientras hay mensajes recibidos sin guardar (#698).
+        # INFRA-2201 27-12: v1.3.292 -> v1.3.293 (Release Production run 52141386918, deploy/prod@e0a1e72 = #770): igual que la casa personal (mismo run y digest): la sonda de sesión muda cuenta como respuesta el messaging-history.set vacío; solo timeout o error reconecta. Digest por crane.
         - name: whatsapp-connector-professional
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.292@sha256:2a968c6cd77ee040245a4207c792395ab3d6add317e2733c8bbfe4c2ca07f57e
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.293@sha256:e1d040432502038bb1c597dbe534829967f56237632e9eab768a8f07feb7cd71
 ---
 # SC-4613 04-11: instagram-connector advances v1.3.106 -> instagram-33e39d5
 # (release-instagram run 41927395010, deploy/prod@33e39d5: #436 strips the Graph
