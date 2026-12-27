@@ -92,9 +92,10 @@ images:
   # telegram-sync escribe metadata.inline_keyboard de los mensajes de bots y consume telegram.MessageKeyboardChanged
   # (PR #743). Mueve telegram-sync y telegram-sync-professional. Digest comprobado en Harbor (crane digest).
   # INFRA-1758: v1.3.291 (run 52016151886, deploy/prod@cd3c12c): credencial NATS por cliente.
+  # MSG-34: v1.3.292 (run 52129708855, deploy/prod@16d8f58): acciones de la lista de chats y migración 060.
   - name: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync
-    newTag: v1.3.291
-    digest: sha256:7432265bd66c53c5efd0436907f46db7603e5995a3c361026e92449258cd66c8
+    newTag: v1.3.292
+    digest: sha256:952766ffb3a7c6dbcec24e44069c460ae613fa6ebb40b6f8006fc67dc1cbb4d8
   # SC-1214 C4 re-pin: v1.3.55 (run 36075936408, deploy/prod@7d6c030 — after
   # ee71b15, the SC-1143/P1 merge) carries the IG pairing flow + credential
   # resolution (resolveCredential) + the oauth callback route, still dark:
@@ -374,9 +375,10 @@ images:
   # social-api, brain-windows, voice-*, notification-digest y migrate. Digest comprobado en Harbor (crane digest).
   # INFRA-1949 24-12: v1.3.285 -> v1.3.288 (Release Production run 51539741636, deploy/prod@5534b745, GREEN): lista de baneados de un grupo de Telegram (#755). Digest por crane.
   # INFRA-1758: v1.3.291 (run 52016151886, deploy/prod@cd3c12c): credencial NATS por cliente.
+  # MSG-34: v1.3.292 (run 52129708855, deploy/prod@16d8f58): acciones de la lista de chats y migración 060.
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.291
-    digest: sha256:b1abb2c5c47f88e3c0a7fe8575962a099d2b15db4a7721b677e4a71939f68737
+    newTag: v1.3.292
+    digest: sha256:3823d459a81d118bd6ae84edadc2b9584239d533d56d450a3f2748043fd1ac72
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).
