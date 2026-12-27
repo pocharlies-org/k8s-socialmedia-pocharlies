@@ -2244,7 +2244,7 @@ export class BaileysClient extends EventEmitter {
             this.ingestMessage(msg, {
               source: isLive ? 'live' : 'baileys_history_sync',
               publishEvent: isLive,
-            offlineEvent: !isLive,
+              offlineEvent: !isLive,
               storeMedia: isLive || appendMediaEligible(msg),
             })
           );
