@@ -1024,7 +1024,15 @@ export interface ChannelSubscriptionResult {
  * chats — the console's "destacar" is its own conversations.flagged.
  */
 export type ChatModifyAction =
-  'archive' | 'unarchive' | 'pin' | 'unpin' | 'mute' | 'unmute' | 'markRead' | 'markUnread' | 'delete';
+  | 'archive'
+  | 'unarchive'
+  | 'pin'
+  | 'unpin'
+  | 'mute'
+  | 'unmute'
+  | 'markRead'
+  | 'markUnread'
+  | 'delete';
 
 const CHAT_MODIFY_ALIASES: Record<string, ChatModifyAction> = {
   archive: 'archive',
