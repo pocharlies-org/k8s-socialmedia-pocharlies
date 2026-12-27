@@ -226,6 +226,12 @@ Tras el refactor del 2026-05-07 (commit `6791fae`), todo bajo carpetas dedicadas
 
 > **WhatsApp Cloud API eliminado (2026-05-27).** Se sustituyó por una segunda cuenta Baileys. Motivo: coste cero (no Meta) y poder contestar a mano desde el móvil.
 
+## Packs de stickers (INFRA-2226)
+
+Telegram lista, muestra, instala y desinstala packs (`/api/v1/stickers/...` del conector); WhatsApp no
+lo permite a un dispositivo vinculado y responde `supported: false` / 501. Contrato y errores:
+`docs/stickers-api.md`.
+
 ## Instagram — DMs bloqueados, resto OK
 
 Estado del conector (puerto 3003, ambas cuentas conectadas):

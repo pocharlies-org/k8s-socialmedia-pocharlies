@@ -1087,6 +1087,9 @@ function mergePathParam(req: AuthenticatedRequest, param: string, field: string)
   req.body = body;
 }
 
+const NO_STICKER_PACKS =
+  'WhatsApp no expone los packs de stickers a un dispositivo vinculado: solo hay stickers recientes';
+
 export function createRouter(
   client: BaileysClient,
   qrHandler: QRHandler,
@@ -2823,6 +2826,19 @@ export function createRouter(
       })();
     });
   }
+
+  // Sticker packs (INFRA-2226, docs/stickers-api.md): WhatsApp gives a linked device no pack
+  // API, so the routes mirror Telegram's and say so.
+  // CONTRACT: http.whatsapp-connector.stickers-packs.v1
+  router.get('/stickers/packs', auth, (_req: AuthenticatedRequest, res: Response): void => {
+    res.json({ platform: 'whatsapp', supported: false, reason: NO_STICKER_PACKS, packs: [] });
+  });
+  const noStickerPacks = (_req: AuthenticatedRequest, res: Response): void => {
+    res.status(501).json({ error: NO_STICKER_PACKS, failureClass: 'unsupported' });
+  };
+  router.get('/stickers/packs/:id', auth, noStickerPacks);
+  router.post('/stickers/packs/:id/install', auth, noStickerPacks);
+  router.delete('/stickers/packs/:id/install', auth, noStickerPacks);
 
   // CONTRACT: http.whatsapp-connector.contacts-list.v1 — GET ?q&limit (signed over "{}"), 200 {contacts: [{id, name, pushName, phone, jids, conversationId, lastActivityAt}], count}
   router.get('/contacts', auth, (req: AuthenticatedRequest, res: Response): void => {

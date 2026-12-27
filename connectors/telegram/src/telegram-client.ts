@@ -9,6 +9,7 @@ import {
   Message,
   Peer,
   Chat,
+  StickerSet,
   MtArgumentError,
   MtUnsupportedError,
   MtTimeoutError,
@@ -120,6 +121,18 @@ function isPhotoPrivacyError(error: unknown): boolean {
   if (tl.RpcError.is(error))
     return /PRIVACY|FORBIDDEN/i.test(String((error as { text?: unknown }).text ?? ''));
   return false;
+}
+
+function stickerPackSummary(set: StickerSet) {
+  return {
+    id: set.shortName,
+    title: set.title,
+    count: set.count,
+    type: set.type,
+    installed: set.installedDate !== null,
+    archived: set.isArchived,
+    official: set.isOfficial,
+  };
 }
 
 async function withDownloadDeadline<T>(
@@ -1830,6 +1843,58 @@ export class TelegramClientWrapper extends EventEmitter {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * INFRA-2226: the account's installed sticker packs, brief (no stickers: that
+   * would be one getStickerSet per pack). The pack id is its short name.
+   */
+  async listStickerPacks() {
+    if (!this.connected) throw new Error('Not connected');
+    const sets = await this.client.getInstalledStickers();
+    return sets.map(stickerPackSummary);
+  }
+
+  /** One pack (installed or not) with its stickers. */
+  async getStickerPack(id: string) {
+    if (!this.connected) throw new Error('Not connected');
+    const set = await this.client.getStickerSet(id);
+    return {
+      ...stickerPackSummary(set),
+      stickers: set.stickers.map(({ sticker, emoji }) => ({
+        id: sticker.fileId,
+        emoji,
+        mimeType: sticker.mimeType,
+        width: sticker.width,
+        height: sticker.height,
+        thumbnailId: sticker.getThumbnail('m')?.fileId ?? null,
+      })),
+    };
+  }
+
+  /** Bytes of a sticker (or of its thumbnail) by the id `getStickerPack` gave. */
+  async downloadSticker(fileId: string): Promise<Buffer> {
+    if (!this.connected) throw new Error('Not connected');
+    return withDownloadDeadline(async signal => {
+      const client = telegramReadClient(this.client.withParams({ abortSignal: signal }), signal);
+      return Buffer.from(await client.downloadAsBuffer(fileId, { abortSignal: signal }));
+    }, mediaDeadlineMs());
+  }
+
+  /** Portada of a pack: the thumbnail of its first sticker (the sticker if it has none). */
+  async downloadStickerPackIcon(id: string): Promise<Buffer | null> {
+    const first = (await this.getStickerPack(id)).stickers[0];
+    return first ? this.downloadSticker(first.thumbnailId ?? first.id) : null;
+  }
+
+  async setStickerPackInstalled(id: string, installed: boolean): Promise<void> {
+    if (!this.connected) throw new Error('Not connected');
+    const stickerset = { _: 'inputStickerSetShortName' as const, shortName: id };
+    await this.client.call(
+      installed
+        ? { _: 'messages.installStickerSet', stickerset, archived: false }
+        : { _: 'messages.uninstallStickerSet', stickerset }
+    );
   }
 
   /**
