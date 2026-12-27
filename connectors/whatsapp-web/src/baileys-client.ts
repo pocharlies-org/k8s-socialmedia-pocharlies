@@ -1024,7 +1024,15 @@ export interface ChannelSubscriptionResult {
  * chats — the console's "destacar" is its own conversations.flagged.
  */
 export type ChatModifyAction =
-  'archive' | 'unarchive' | 'pin' | 'unpin' | 'mute' | 'unmute' | 'markRead' | 'markUnread';
+  | 'archive'
+  | 'unarchive'
+  | 'pin'
+  | 'unpin'
+  | 'mute'
+  | 'unmute'
+  | 'markRead'
+  | 'markUnread'
+  | 'delete';
 
 const CHAT_MODIFY_ALIASES: Record<string, ChatModifyAction> = {
   archive: 'archive',
@@ -1033,6 +1041,7 @@ const CHAT_MODIFY_ALIASES: Record<string, ChatModifyAction> = {
   unpin: 'unpin',
   mute: 'mute',
   unmute: 'unmute',
+  delete: 'delete',
   markread: 'markRead',
   read: 'markRead',
   markunread: 'markUnread',
@@ -1058,7 +1067,8 @@ export function chatModifyNeedsLastMessage(action: ChatModifyAction): boolean {
     action === 'archive' ||
     action === 'unarchive' ||
     action === 'markRead' ||
-    action === 'markUnread'
+    action === 'markUnread' ||
+    action === 'delete'
   );
 }
 
@@ -1098,6 +1108,8 @@ export function buildChatModification(
       return { mute: muteEndTimestamp(options.mute || { until: null }) };
     case 'unmute':
       return { mute: null };
+    case 'delete':
+      return { delete: true, lastMessages };
   }
 }
 
@@ -1119,6 +1131,8 @@ function chatStatePatchFor(action: ChatModifyAction, mute?: MuteState): ChatStat
       return { unread: 'read' };
     case 'markUnread':
       return { unread: 'unread' };
+    case 'delete':
+      return { deletedAt: new Date(), pinnedAt: null, unread: 'read' };
   }
 }
 

@@ -12,6 +12,7 @@ dialog object only exposes unreadCount).
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from typing import Optional
 
 import asyncpg
@@ -112,9 +113,14 @@ async def sync_dialog_state(
     chat_id = str(dialog.get("id"))
     conv_id = db.account_key(f"tg_{chat_id}")
 
+    unread = int(dialog.get("unreadCount", 0) or 0)
+    if not unread and dialog.get("unreadMark"):
+        unread = 1  # marked as unread by hand
+    mute_until = dialog.get("muteUntil")
     try:
         await db.update_conversation_state(
-            pool, conv_id, int(dialog.get("unreadCount", 0) or 0), 0, False,
+            pool, conv_id, unread, 0, False, bool(dialog.get("pinned")),
+            datetime.fromisoformat(mute_until.replace("Z", "+00:00")) if mute_until else None,
         )
     except Exception as e:
         logger.warning("conversation state update failed for %s: %s", conv_id, e)

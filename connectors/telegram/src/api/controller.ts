@@ -19,6 +19,11 @@ import {
 import { generateHMACSignature } from '@mcp-socialmedia/shared';
 import { readIdempotencyKey, sendOnce } from '../send-idempotency';
 import pino from 'pino';
+import {
+  TELEGRAM_CHAT_ACTIONS,
+  writeTelegramChatState,
+  type TelegramChatAction,
+} from '../chat-state';
 
 const logger = pino({
   transport: {
@@ -303,6 +308,45 @@ export function createRouter(
       } catch (e) {
         res.status(500).json({ error: String(e) });
       }
+    })();
+  });
+
+  /**
+   * POST /chats/modify - archive / pin / mute / read-unread / delete a chat (MSG-34), recorded on the
+   * conversation. Same body and answer as the WhatsApp connector.
+   */
+  // CONTRACT: http.telegram-connector.chats-modify.v1 — body {conversationId, action, durationMs?, actor?}, 200 {modified, action, chatId, persisted, state}
+  router.post('/chats/modify', requireSending, (req: Request, res: Response): void => {
+    void (async () => {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const chatId = String(body.conversationId ?? '');
+      const action = body.action as TelegramChatAction;
+      const duration = body.durationMs === undefined ? null : Number(body.durationMs);
+      if (
+        !TELEGRAM_PEER_RE.test(chatId) ||
+        !TELEGRAM_CHAT_ACTIONS.includes(action) ||
+        (duration !== null && !(duration > 0))
+      ) {
+        res.status(400).json({
+          error: 'invalid conversationId, action or durationMs',
+          failureClass: 'invalid_request',
+        });
+        return;
+      }
+      const muteUntil = action === 'mute' && duration ? new Date(Date.now() + duration) : null;
+      try {
+        await client.modifyChat(chatId, action, muteUntil);
+      } catch (e) {
+        moderationErrorResponse(res, e, action);
+        return;
+      }
+      let state;
+      try {
+        state = await writeTelegramChatState(chatId, action, muteUntil);
+      } catch (e) {
+        logger.error(`${action} of ${chatId} reached Telegram but was not saved: ${String(e)}`);
+      }
+      res.json({ modified: true, action, chatId, persisted: !!state, state: state ?? null });
     })();
   });
 

@@ -28,6 +28,7 @@ import {
 } from './bounded-storage';
 import { NodeSqliteStorage } from './mtcute-node-sqlite-storage';
 import { EventEmitter } from 'events';
+import type { TelegramChatAction } from './chat-state';
 import { randomBytes } from 'crypto';
 import pino from 'pino';
 import { notifyDashboard as dashboardNotify, notifyReactionSnapshot } from './dashboard-notifier';
@@ -423,6 +424,13 @@ function toMtcutePeer(chatId: string | number): string | number {
   if (typeof chatId === 'number') return chatId;
   if (/^-?\d+$/.test(chatId)) return Number(chatId);
   return chatId;
+}
+
+/** MSG-34: end of a dialog's live mute (ISO), null when it is not muted. */
+function muteUntilOf(dialog: unknown): string | null {
+  const until = (dialog as { raw?: { notifySettings?: { muteUntil?: number } } } | undefined)?.raw
+    ?.notifySettings?.muteUntil;
+  return until && until * 1000 > Date.now() ? new Date(until * 1000).toISOString() : null;
 }
 
 function mapChatType(peer: Peer | undefined | null): TelegramMessage['chatType'] {
@@ -912,6 +920,9 @@ export class TelegramClientWrapper extends EventEmitter {
       name: string;
       type: 'private' | 'group' | 'supergroup' | 'channel';
       unreadCount: number;
+      unreadMark: boolean;
+      pinned: boolean;
+      muteUntil: string | null;
     }>
   > {
     if (!this.connected) throw new Error('Not connected to Telegram');
@@ -920,6 +931,9 @@ export class TelegramClientWrapper extends EventEmitter {
       name: string;
       type: TelegramMessage['chatType'];
       unreadCount: number;
+      unreadMark: boolean;
+      pinned: boolean;
+      muteUntil: string | null;
     }> = [];
     // SC-1500: one unresolvable peer (PEER_ID_INVALID / missing from the input
     // cache) must not abort the enumeration — telegram-sync's backfill cycle
@@ -936,6 +950,9 @@ export class TelegramClientWrapper extends EventEmitter {
             name: chatTitleOf(peer) || 'Unknown',
             type: mapChatType(peer),
             unreadCount: dialog.unreadCount,
+            unreadMark: !!dialog.isManuallyUnread,
+            pinned: !!dialog.isPinned,
+            muteUntil: muteUntilOf(dialog),
           });
         } catch (e) {
           this.logger.warn(`getDialogs: skipping unresolvable peer: ${String(e)}`);
@@ -1405,7 +1422,60 @@ export class TelegramClientWrapper extends EventEmitter {
   async getChatMuted(chatId: string): Promise<boolean> {
     if (!this.connected) throw new Error('Not connected to Telegram');
     const [dialog] = await this.client.getPeerDialogs(toMtcutePeer(chatId));
-    return dialog?.isMuted === true;
+    return dialog?.isMuted === true || !!muteUntilOf(dialog);
+  }
+
+  /**
+   * MSG-34: chat-list actions, on Telegram. `delete` is what the app does: a private chat loses its history
+   * (only for this account); a group or channel is left.
+   */
+  async modifyChat(
+    chatId: string,
+    action: TelegramChatAction,
+    muteUntil: Date | null
+  ): Promise<void> {
+    if (!this.connected) throw new Error('Not connected to Telegram');
+    const peer = await this.client.resolvePeer(toMtcutePeer(chatId));
+    const dialogPeer = { _: 'inputDialogPeer', peer } as const;
+    switch (action) {
+      case 'archive':
+        return this.client.archiveChats(peer);
+      case 'unarchive':
+        return this.client.unarchiveChats(peer);
+      case 'pin':
+      case 'unpin':
+        await this.client.call({
+          _: 'messages.toggleDialogPin',
+          peer: dialogPeer,
+          pinned: action === 'pin',
+        });
+        return;
+      case 'mute':
+      case 'unmute':
+        await this.client.call({
+          _: 'account.updateNotifySettings',
+          peer: { _: 'inputNotifyPeer', peer },
+          settings: {
+            _: 'inputPeerNotifySettings',
+            // 2^31-1 is Telegram's «for ever».
+            muteUntil:
+              action === 'unmute'
+                ? 0
+                : muteUntil
+                  ? Math.floor(muteUntil.getTime() / 1000)
+                  : 2147483647,
+          },
+        });
+        return;
+      case 'markRead':
+        return this.markAsRead(chatId);
+      case 'markUnread':
+        return this.client.markChatUnread(peer);
+      case 'delete':
+        if (peer._.startsWith('inputPeerChannel')) return this.client.leaveChat(peer);
+        if (peer._ === 'inputPeerChat') return this.client.leaveChat(peer, { clear: true });
+        return this.client.deleteHistory(peer, { mode: 'delete' });
+    }
   }
 
   /**
@@ -2708,6 +2778,17 @@ export class TelegramClientWrapper extends EventEmitter {
     const target = toMtcutePeer(chatId);
     if (topicId === undefined) {
       await this.client.readHistory(target);
+      // MSG-34: reading does not drop a hand-set «unread» mark, and telegram-sync would bring the badge back.
+      try {
+        const peer = await this.client.resolvePeer(target);
+        await this.client.call({
+          _: 'messages.markDialogUnread',
+          peer: { _: 'inputDialogPeer', peer },
+          unread: false,
+        });
+      } catch (e) {
+        this.logger.warn(`markAsRead: unread mark of ${chatId} not cleared: ${String(e)}`);
+      }
       return;
     }
     const [topic] = await this.client.getForumTopicsById(target, [topicId]);
