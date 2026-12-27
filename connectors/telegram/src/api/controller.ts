@@ -166,6 +166,17 @@ export function requireSending(req: Request, res: Response, next: NextFunction):
   next();
 }
 
+const STICKER_PACK_ID_RE = /^[A-Za-z0-9_]{1,64}$/;
+
+/** WebP (static), gzip (.tgs, animated) or WebM (video): the three sticker formats. */
+function stickerContentType(bytes: Buffer): string {
+  if (bytes.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
+  if (bytes.subarray(0, 2).toString('hex') === '1f8b') return 'application/x-tgsticker';
+  if (bytes.subarray(0, 4).toString('hex') === '1a45dfa3') return 'video/webm';
+  if (bytes.subarray(0, 2).toString('hex') === 'ffd8') return 'image/jpeg';
+  return 'application/octet-stream';
+}
+
 /** Error of a moderation route → status + canonical failureClass (INFRA-218), never an opaque 500. */
 function moderationErrorResponse(res: Response, error: unknown, action: string): void {
   const e = error instanceof ModerationError ? error : classifyModerationError(error, action);
@@ -1859,6 +1870,95 @@ export function createRouter(
       }
     })();
   });
+
+  // Sticker packs (INFRA-2226, docs/stickers-api.md)
+  const stickerRoute =
+    (handler: (req: Request, res: Response) => Promise<void>) =>
+    (req: Request, res: Response): void => {
+      void (async () => {
+        try {
+          if (!client.isClientConnected()) {
+            res.status(503).json({ error: 'Not connected to Telegram' });
+            return;
+          }
+          if (req.params.id !== undefined && !STICKER_PACK_ID_RE.test(req.params.id)) {
+            res
+              .status(400)
+              .json({ error: 'Invalid sticker pack id', failureClass: 'invalid_request' });
+            return;
+          }
+          await handler(req, res);
+        } catch (e) {
+          if (String(e).includes('STICKERSET_INVALID')) {
+            res.status(404).json({ error: 'Sticker pack not found', failureClass: 'not_found' });
+            return;
+          }
+          moderationErrorResponse(res, e, 'stickers');
+        }
+      })();
+    };
+
+  const sendSticker = (res: Response, bytes: Buffer): void => {
+    res.setHeader('Content-Type', stickerContentType(bytes));
+    res.send(bytes);
+  };
+
+  // CONTRACT: http.telegram-connector.stickers-packs.v1
+  router.get(
+    '/stickers/packs',
+    stickerRoute(async (_req, res) => {
+      res.json({ platform: 'telegram', supported: true, packs: await client.listStickerPacks() });
+    })
+  );
+
+  // CONTRACT: http.telegram-connector.stickers-pack.v1
+  router.get(
+    '/stickers/packs/:id',
+    stickerRoute(async (req, res) => {
+      res.json(await client.getStickerPack(req.params.id));
+    })
+  );
+
+  // CONTRACT: http.telegram-connector.stickers-pack-icon.v1
+  router.get(
+    '/stickers/packs/:id/icon',
+    stickerRoute(async (req, res) => {
+      const bytes = await client.downloadStickerPackIcon(req.params.id);
+      if (!bytes) {
+        res.status(404).json({ error: 'Empty sticker pack', failureClass: 'not_found' });
+        return;
+      }
+      sendSticker(res, bytes);
+    })
+  );
+
+  // CONTRACT: http.telegram-connector.stickers-file.v1
+  router.get(
+    '/stickers/files/:fileId',
+    stickerRoute(async (req, res) => {
+      // Solo file ids: mtcute también aceptaría rutas `file:` y URLs.
+      if (!/^[A-Za-z0-9_-]+$/.test(req.params.fileId)) {
+        res.status(400).json({ error: 'Invalid sticker id', failureClass: 'invalid_request' });
+        return;
+      }
+      sendSticker(res, await client.downloadSticker(req.params.fileId));
+    })
+  );
+
+  // CONTRACT: http.telegram-connector.stickers-pack-install.v1 (POST instala, DELETE desinstala)
+  for (const [method, installed] of [
+    ['post', true],
+    ['delete', false],
+  ] as const) {
+    router[method](
+      '/stickers/packs/:id/install',
+      requireSending,
+      stickerRoute(async (req, res) => {
+        await client.setStickerPackInstalled(req.params.id, installed);
+        res.json({ id: req.params.id, installed });
+      })
+    );
+  }
 
   /**
    * GET /session - Get session string

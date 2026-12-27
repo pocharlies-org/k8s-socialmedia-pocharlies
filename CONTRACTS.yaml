@@ -3327,3 +3327,51 @@ contracts:
       document OOM-killed the pod (MCPBackendOOMKilled → Keep mcp-degraded, 2026-11-25).
       Consumed by the k8s overlay that may set the env; renaming it leaves the cap
       unconfigurable.'
+  - id: http.telegram-connector.stickers-packs.v1
+    kind: http-route
+    value: /stickers/packs
+    role: provider
+    files:
+      - connectors/telegram/src/api/controller.ts
+    status: active
+    note: 'INFRA-2226, docs/stickers-api.md. GET, 200 {platform, supported, packs: [{id, title, count, type, installed, archived, official}]}. HMAC-signed, under /api/v1.'
+  - id: http.telegram-connector.stickers-pack.v1
+    kind: http-route
+    value: /stickers/packs/:id
+    role: provider
+    files:
+      - connectors/telegram/src/api/controller.ts
+    status: active
+    note: 'INFRA-2226, docs/stickers-api.md. GET, 200 pack + {stickers: [{id, emoji, mimeType, width, height, thumbnailId}]}; 404 not_found. HMAC-signed, under /api/v1.'
+  - id: http.telegram-connector.stickers-pack-icon.v1
+    kind: http-route
+    value: /stickers/packs/:id/icon
+    role: provider
+    files:
+      - connectors/telegram/src/api/controller.ts
+    status: active
+    note: 'INFRA-2226, docs/stickers-api.md. GET, 200 bytes of the cover; 404 not_found. HMAC-signed, under /api/v1.'
+  - id: http.telegram-connector.stickers-file.v1
+    kind: http-route
+    value: /stickers/files/:fileId
+    role: provider
+    files:
+      - connectors/telegram/src/api/controller.ts
+    status: active
+    note: 'INFRA-2226, docs/stickers-api.md. GET, 200 bytes; Content-Type webp | jpeg | x-tgsticker | webm. HMAC-signed, under /api/v1.'
+  - id: http.telegram-connector.stickers-pack-install.v1
+    kind: http-route
+    value: /stickers/packs/:id/install
+    role: provider
+    files:
+      - connectors/telegram/src/api/controller.ts
+    status: active
+    note: 'INFRA-2226, docs/stickers-api.md. POST installs, DELETE uninstalls; 200 {id, installed}; 403 disabled_sending. HMAC-signed, under /api/v1.'
+  - id: http.whatsapp-connector.stickers-packs.v1
+    kind: http-route
+    value: /stickers/packs
+    role: provider
+    files:
+      - connectors/whatsapp-web/src/api/controller.ts
+    status: active
+    note: 'INFRA-2226, docs/stickers-api.md. GET, 200 {platform, supported: false, reason, packs: []}; /:id and /:id/install answer 501 unsupported. HMAC-signed, under /api/v1.'
