@@ -32,6 +32,11 @@ export interface TelegramMessageReceivedEvent {
   isOutbound: boolean;
   chatType: string;
   chatTitle?: string;
+  /** Card of a CONTACT message; see TelegramMessage.contact. */
+  contact?: {
+    displayName: string;
+    contacts: Array<{ displayName: string; phones: string[]; waids: string[] }>;
+  };
   /** Poll definition for a POLL message; see TelegramMessage.poll. */
   poll?: { question: string; options: string[]; multiple: boolean };
   /** Inline keyboard in storage shape (DGX-2452); absent when there is none. */

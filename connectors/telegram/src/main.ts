@@ -174,6 +174,7 @@ async function main() {
       chatType: message.chatType,
       chatTitle: message.chatTitle,
       poll: message.poll,
+      contact: message.contact,
       ...(message.inlineKeyboard ? { inlineKeyboard: message.inlineKeyboard } : {}),
     };
 
