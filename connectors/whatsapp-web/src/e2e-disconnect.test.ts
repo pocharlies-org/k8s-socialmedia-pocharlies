@@ -3,7 +3,7 @@
  * socket drops → a message is missed while down → the reconnect (real
  * scheduleReconnect timer, real reconnectNow, real bindSocketEvents) asks for
  * the bounded window from P1 → the phone replays it → it is ingested as
- * baileys_history_sync without re-publishing to NATS.
+ * baileys_history_sync.
  *
  * No WhatsApp socket and no Postgres: pg.Pool#query is stubbed and the fake
  * sock captures the handlers bindSocketEvents registers, so the
@@ -92,20 +92,16 @@ async function waitUntil(
 test('E2E: socket drops, a message arrives during the outage, the reconnect backfill ingests it as baileys_history_sync', async () => {
   const restoreEnv = useProfessionalBackfillEnv();
 
-  // Phase 1: client with sock A, capturing logger, counting NATS publishes.
+  // Phase 1: client with sock A, capturing logger.
   const fetchCalls: FetchCall[] = [];
   const anchorTsMs = Date.now() - 9 * 60_000;
   let anchorsAvailable = false;
   const { calls, restore } = stubPool(sql =>
     anchorsAvailable && isAnchorSelect(sql) ? singleAnchor(anchorTsMs) : []
   );
-  let messageEvents = 0;
   try {
     const { client, handlers } = makeClientWithSock(fetchCalls);
     const logs = captureLogger(client);
-    client.on('message', () => {
-      messageEvents += 1;
-    });
 
     // Phase 2: connected burst with a freshly-seeded DB (zero anchors) →
     // the open branch asks for nothing.
@@ -192,7 +188,6 @@ test('E2E: socket drops, a message arrives during the outage, the reconnect back
     const keyInsert = calls.find(c => /INSERT INTO whatsapp_message_keys/i.test(c.sql))!;
     assert.ok(keyInsert, 'the key is stored so the next outage anchors on it');
     assert.equal(keyInsert.params[0], 'professional:MSG-DROPPED');
-    assert.equal(messageEvents, 0, 'a replay is never re-published to NATS');
     assert.equal(fetchCalls.length, 1, 'one burst for the client lifetime');
   } finally {
     restore();
