@@ -123,6 +123,7 @@ import {
   setConversationName,
   setParticipantName,
   getUnreadMessageKeysForChat,
+  countInboundAfter,
   markMessagesRead,
   participantDisplayName,
 } from './db-writer';
@@ -6514,13 +6515,13 @@ export class BaileysClient extends EventEmitter {
     }
   }
 
-  async markAsRead(chatId: string): Promise<void> {
+  async markAsRead(chatId: string, upTo?: string): Promise<void> {
     if (!this.sock) throw new Error('Client not initialized');
     const raw = this.toRawJid(chatId);
     // Read receipts for every unread inbound message of the chat (bounded by
     // the read watermark, see getUnreadMessageKeysForChat), so each sender
     // sees their message read — not only the author of the latest one.
-    const unread = await getUnreadMessageKeysForChat(chatId);
+    const unread = await getUnreadMessageKeysForChat(chatId, undefined, upTo);
     if (unread.length) {
       await this.sock.readMessages(
         unread.map(k => ({
@@ -6533,7 +6534,7 @@ export class BaileysClient extends EventEmitter {
       await markMessagesRead(unread.map(k => k.id)).catch(e =>
         this.logger.warn(`markAsRead: read status persist failed: ${e?.message || e}`)
       );
-    } else {
+    } else if (!upTo) {
       // Nothing pending: read the latest known key for that chat, as before.
       const pool = getPool();
       // messages.conversation_id is stored namespaced (see accountKey); the caller
@@ -6558,9 +6559,11 @@ export class BaileysClient extends EventEmitter {
     }
     const norm = this.normalizeJid(raw);
     const chat = this.chatStore.get(norm);
-    if (chat) chat.unreadCount = 0;
-    await setCanonicalChatState(norm, { unreadCount: 0 });
-    await upsertChatState(norm, { unreadCount: 0 });
+    // MSG-42: a read up to a message leaves what came after it unread.
+    let left = upTo ? await countInboundAfter(chatId, upTo) : 0;
+    if (chat) left = chat.unreadCount = Math.min(Math.max(chat.unreadCount, 0), left);
+    await setCanonicalChatState(norm, { unreadCount: left });
+    await upsertChatState(norm, { unreadCount: left });
   }
 
   // ---------------------------------------------------------------------------

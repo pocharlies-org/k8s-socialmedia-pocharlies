@@ -1682,7 +1682,7 @@ export function createRouter(
 
   /**
    * POST /messages/read/:chatId - Mark chat as read (or only a forum topic with
-   * the optional body {topicId}, DGX-2366)
+   * the optional body {topicId}, DGX-2366). Optional {upTo} (message id) reads only up to it (MSG-42)
    */
   // CONTRACT: http.telegram-connector.messages-read.v1
   router.post('/messages/read/:chatId', (req: Request, res: Response): void => {
@@ -1696,8 +1696,18 @@ export function createRouter(
       }
       topicId = parsed;
     }
+    const rawUpTo = (req.body as { upTo?: unknown } | undefined)?.upTo;
+    let upTo: number | undefined;
+    if (rawUpTo !== undefined && rawUpTo !== null) {
+      const parsed = parseTopicId(rawUpTo); // same shape: a positive message id
+      if (parsed === null) {
+        res.status(400).json({ error: 'Invalid upTo' });
+        return;
+      }
+      upTo = parsed;
+    }
     client
-      .markAsRead(req.params.chatId, topicId)
+      .markAsRead(req.params.chatId, topicId, upTo)
       .then(() => res.json({ markedAsRead: true }))
       .catch(error => res.status(500).json({ error: String(error) }));
   });

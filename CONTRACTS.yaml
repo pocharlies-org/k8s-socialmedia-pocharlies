@@ -1104,7 +1104,9 @@ contracts:
       POST /api/v1/messages/read/:chatId (mark the chat read), consumed by dgx-messages and the MCP tool
       social_mark_read. Not gated (like WhatsApp's mark-read). 200 {markedAsRead: true}. Optional additive body
       {topicId} (DGX-2366): marks only that forum topic read (readDiscussion up to its last message and its
-      mentions/reactions/poll votes); {} or no body keeps marking the chat as before. Registered with
+      mentions/reactions/poll votes); {} or no body keeps marking the chat as before. Optional additive {upTo}
+      (MSG-42, positive message id) reads only up to that message, with or without topicId. The WhatsApp
+      connectors take the same {upTo} (WhatsApp message id) on their /messages/read/:chatId. Registered with
       the sending gate (the route predates the registry). The path, the body fields and the 200 shape are
       contract: changing any is breaking — a new `.v2` entry beside this one."
   - id: http.telegram-connector.groups.v1

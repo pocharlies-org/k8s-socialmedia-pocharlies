@@ -2773,11 +2773,11 @@ export class TelegramClientWrapper extends EventEmitter {
    * last message (General is the channel's main history) and clears that
    * topic's unread mentions, reactions and poll votes.
    */
-  async markAsRead(chatId: string, topicId?: number): Promise<void> {
+  async markAsRead(chatId: string, topicId?: number, upTo?: number): Promise<void> {
     if (!this.connected) throw new Error('Not connected');
     const target = toMtcutePeer(chatId);
     if (topicId === undefined) {
-      await this.client.readHistory(target);
+      await this.client.readHistory(target, upTo === undefined ? undefined : { maxId: upTo });
       // MSG-34: reading does not drop a hand-set «unread» mark, and telegram-sync would bring the badge back.
       try {
         const peer = await this.client.resolvePeer(target);
@@ -2793,7 +2793,7 @@ export class TelegramClientWrapper extends EventEmitter {
     }
     const [topic] = await this.client.getForumTopicsById(target, [topicId]);
     if (!topic) throw new Error(`Forum topic ${topicId} not found`);
-    const maxId = topic.raw.topMessage;
+    const maxId = Math.min(upTo ?? topic.raw.topMessage, topic.raw.topMessage);
     const peer = await this.client.resolvePeer(target);
     if (topicId === 1) {
       await this.client.readHistory(target, { maxId });
@@ -2805,6 +2805,8 @@ export class TelegramClientWrapper extends EventEmitter {
         readMaxId: maxId,
       });
     }
+    // MSG-42: a partial read leaves mentions, reactions and votes for when the end is reached.
+    if (maxId < topic.raw.topMessage) return;
     if (topic.unreadMentionsCount > 0) {
       await this.client.call({ _: 'messages.readMentions', peer, topMsgId: topicId });
     }

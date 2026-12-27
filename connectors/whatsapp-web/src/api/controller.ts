@@ -3513,7 +3513,7 @@ export function createRouter(
     void (async () => {
       try {
         if (!sendingAllowed(res)) return;
-        await client.markAsRead(req.params.chatId);
+        await client.markAsRead(req.params.chatId, optionalString((req.body || {}).upTo));
         res.json({ markedAsRead: true });
       } catch (e) {
         res.status(500).json({ error: String(e) });

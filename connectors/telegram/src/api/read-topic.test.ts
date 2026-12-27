@@ -122,3 +122,18 @@ test('tópico inexistente es 500 con error y no escribe en Telegram', async () =
   assert.match(String(r.body.error), /Forum topic 777 not found/);
   assert.deepEqual(fake.calls.map(c => c.name), ['getForumTopicsById']);
 });
+
+test('con upTo marca solo hasta ese mensaje (MSG-42)', async () => {
+  const fake = new FakeMtcute();
+  fake.topics[4338] = topic(9001, { unreadMentionsCount: 1 });
+  const base = await serveBase(fake);
+  assert.equal((await read(base, { upTo: 8000 })).status, 200);
+  assert.deepEqual(fake.calls[0], { name: 'readHistory', args: [CHAT, { maxId: 8000 }] });
+  fake.calls.length = 0;
+  assert.equal((await read(base, { topicId: 4338, upTo: 8000 })).status, 200);
+  assert.equal(rawCalls(fake, 'messages.readDiscussion')[0].readMaxId, 8000);
+  assert.equal(rawCalls(fake, 'messages.readMentions').length, 0, 'lo que queda por ver sigue pendiente');
+  fake.calls.length = 0;
+  assert.equal((await read(base, { upTo: 'x' })).status, 400);
+  assert.deepEqual(fake.calls, []);
+});
