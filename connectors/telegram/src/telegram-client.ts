@@ -255,6 +255,20 @@ export function telegramUpdatesOptions(persistent: boolean): {
   return persistent ? { disableNoDispatch: true, catchUp: true } : { disableNoDispatch: true };
 }
 
+export interface SharedContact {
+  displayName: string;
+  contacts: Array<{ displayName: string; phones: string[]; waids: string[] }>;
+}
+
+function sharedContact(first?: string, last?: string, phone?: string): SharedContact {
+  const displayName = [first, last].filter(Boolean).join(' ').trim() || 'Contacto';
+  const digits = (phone || '').replace(/^\+/, '');
+  return {
+    displayName,
+    contacts: [{ displayName, phones: digits ? [`+${digits}`] : [], waids: [] }],
+  };
+}
+
 export interface TelegramMessage {
   conversationId: string;
   telegramMessageId: string;
@@ -319,6 +333,8 @@ export interface TelegramMessage {
    * when Telegram hides them (anonymous poll not yet voted); `pollId` is the
    * poll hash `messages.getPollResults` needs for a live re-read.
    */
+  /** Card of a CONTACT message, same shape the WhatsApp connector stores. */
+  contact?: SharedContact;
   poll?: {
     question: string;
     options: string[];
@@ -684,6 +700,7 @@ export class TelegramClientWrapper extends EventEmitter {
       const media = message.media;
 
       let messageType: TelegramMessage['messageType'] = 'TEXT';
+      let contact: SharedContact | undefined;
       const attachments: TelegramMessage['attachments'] = [];
       let poll: TelegramMessage['poll'] | undefined;
 
@@ -741,9 +758,12 @@ export class TelegramClientWrapper extends EventEmitter {
           case 'live_location':
             messageType = 'LOCATION';
             break;
-          case 'contact':
+          case 'contact': {
             messageType = 'CONTACT';
+            const c = media as unknown as { phoneNumber?: string; firstName?: string; lastName?: string };
+            contact = sharedContact(c.firstName, c.lastName, c.phoneNumber);
             break;
+          }
           case 'poll': {
             // A poll lives in message.media, not message.text: without this the
             // question and its options are lost and the row ingests empty.
@@ -793,10 +813,11 @@ export class TelegramClientWrapper extends EventEmitter {
         senderTelegramId: senderId,
         senderUsername: senderUser?.username || undefined,
         senderFirstName: senderUser?.firstName || undefined,
-        content: poll ? poll.question : message.text || null,
+        content: poll ? poll.question : message.text || contact?.displayName || null,
         messageType,
         attachments: attachments.length > 0 ? attachments : undefined,
         ...(poll ? { poll } : {}),
+        ...(contact ? { contact } : {}),
         isForwarded: !!message.forward,
         replyToMessageId: message.replyToMessage?.id?.toString(),
         topicId: message.replyToMessage?.threadId?.toString(),
@@ -1150,6 +1171,23 @@ export class TelegramClientWrapper extends EventEmitter {
    * their index, which is what `votePoll`/`pollResults` map back to the option
    * text. `multiple` = Telegram's multiple-answer flag.
    */
+  /** A contact card to a chat. */
+  async sendContact(
+    chatId: string,
+    displayName: string,
+    phone: string,
+    topicId?: number
+  ): Promise<string | null> {
+    if (!this.connected) throw new Error('Not connected to Telegram');
+    const sent = await this.client.sendMedia(
+      toMtcutePeer(chatId),
+      InputMedia.contact({ phone, firstName: displayName }),
+      topicId ? { replyTo: topicId } : undefined
+    );
+    await this.echoOwnSend(sent);
+    return sent?.id ? String(sent.id) : null;
+  }
+
   async sendPoll(
     chatId: string,
     question: string,

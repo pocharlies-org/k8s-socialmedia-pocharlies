@@ -1239,6 +1239,36 @@ export function createRouter(
     })();
   });
 
+  // CONTRACT: http.telegram-connector.contact-send.v1 — body {chatId, displayName, phone,
+  //   topicId?} → {sent, messageId}
+  router.post('/contact', requireSending, (req: Request, res: Response): void => {
+    void (async () => {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const chatId = String(body.chatId ?? '');
+      try {
+        const displayName = typeof body.displayName === 'string' ? body.displayName.trim() : '';
+        const phone = typeof body.phone === 'string' ? body.phone.replace(/[\s().-]/g, '') : '';
+        if (!TELEGRAM_PEER_RE.test(chatId) || !displayName || !/^\+?\d{8,15}$/.test(phone)) {
+          res.status(400).json({
+            error: 'chatId, displayName and phone are required',
+            failureClass: 'invalid_request',
+          });
+          return;
+        }
+        const topicId = parseTopicId(body.topicId) ?? undefined;
+        const messageId = await client.sendContact(chatId, displayName, phone, topicId);
+        res.json({ sent: true, messageId });
+      } catch (e) {
+        if (!respondRateLimit(res, e)) {
+          logger.error(`Error sending contact to ${chatId}: ${String(e)}`);
+          res
+            .status(502)
+            .json({ error: 'Failed to send the contact', failureClass: 'connector_error' });
+        }
+      }
+    })();
+  });
+
   // CONTRACT: http.telegram-connector.poll-send.v1 — body {chatId, question, options:[string],
   //   multiple?, topicId?} → {sent, messageId}
   router.post('/poll', requireSending, (req: Request, res: Response): void => {

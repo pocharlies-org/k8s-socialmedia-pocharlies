@@ -156,6 +156,7 @@ async def insert_message_ex(
     needs_transcription: bool = False,
     poll: dict | None = None,
     inline_keyboard: list | None = None,
+    contact: dict | None = None,
 ) -> tuple[MessageId | None, bool]:
     """Insert a message into the unified table.
 
@@ -196,6 +197,9 @@ async def insert_message_ex(
             "options": [o for o in (poll.get("options") or []) if isinstance(o, str)],
             "selectableCount": 0 if poll.get("multiple") else 1,
         }
+    if contact:
+        # Same shape the WhatsApp connector writes (dgx-messages' contact card).
+        metadata["contact"] = contact
     if inline_keyboard:
         # DGX-2452: inline keyboard of a bot message, storage shape (rows of
         # callback/url/unsupported buttons; dataB64 only). Absent = none known.

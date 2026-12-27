@@ -224,6 +224,7 @@ def to_insert_kwargs(m: dict) -> Optional[dict]:
         "topic_id": _int_or_none(m.get("topicId")),
         "needs_transcription": mt in TRANSCRIBE_TYPES,
         "poll": m.get("poll") or None,
+        "contact": m.get("contact") or None,
         "inline_keyboard": inline_keyboard_of(m) or None,
     }
 
