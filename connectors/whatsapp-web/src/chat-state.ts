@@ -42,6 +42,8 @@ export interface ChatStatePatch {
   pinnedAt?: Date | null;
   /** null = unmuted. */
   mute?: MuteState | null;
+  /** «Delete chat» (migration 060): the list hides it until a newer message. */
+  deletedAt?: Date;
 }
 
 export interface ChatState {
@@ -231,7 +233,7 @@ export async function latestMessageId(conversationId: string): Promise<string | 
 }
 
 function touchesNewColumns(patch: ChatStatePatch): boolean {
-  return patch.pinnedAt !== undefined || patch.mute !== undefined;
+  return patch.pinnedAt !== undefined || patch.mute !== undefined || patch.deletedAt !== undefined;
 }
 
 function iso(value: unknown): string | null {
@@ -279,6 +281,7 @@ export async function writeChatState(
     sets.push(`muted = ${bind(patch.mute !== null)}`);
     sets.push(`mute_until = ${bind(patch.mute?.until ?? null)}::timestamptz`);
   }
+  if (patch.deletedAt) sets.push(`chat_deleted_at = ${bind(patch.deletedAt)}::timestamptz`);
   // A readback that names the 012 columns only when they are known to exist
   // keeps archive / read working on a DB without the migration.
   const update = async (withNewColumns: boolean): Promise<ChatState | undefined> => {

@@ -255,3 +255,7 @@ Total de casos Jest: **pendiente de medir**.
 - [DECISION: k8s-socialmedia-pocharlies: el componente canónico de búsqueda semántica de mensajes es mcp-server/src/application/search.service.ts]
 
 Última verificación contra el código: 2026-10-10 · 523a9e8 (origin/deploy/prod)
+- **Acciones de la lista de chats (MSG-34)**: los dos conectores sirven `POST /api/v1/chats/modify` (la consola no
+  escribe el estado). «Eliminar» borra en la red (Telegram: en privados solo el historial propio; de grupos y canales se
+  sale) y en la base solo marca `conversations.chat_deleted_at` (migración 060): el archivo de mensajes queda y el chat
+  vuelve si entra un mensaje posterior. `telegram-sync` copia de Telegram no leído, fijado y silenciado.
