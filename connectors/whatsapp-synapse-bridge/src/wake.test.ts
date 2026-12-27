@@ -84,6 +84,20 @@ test('old messages and odd ids do not wake; a missing secret publishes nothing',
   assert.equal(off.waker.counters.failed, 1);
 });
 
+test('a message recovered after a disconnect wakes up to a day old, oldest first', async () => {
+  const { sent, waker, body } = harness();
+  waker.wake(event({ offline: true, waTimestamp: '2026-12-23T09:00:00Z' }));
+  waker.wake(
+    event({ offline: true, waMessageId: 'B2', content: 'luego', waTimestamp: '2026-12-24T08:00:00Z' })
+  );
+  waker.wake(
+    event({ offline: true, waMessageId: 'B1', content: 'antes', waTimestamp: '2026-12-24T07:00:00Z' })
+  );
+  await waker.flush();
+  assert.equal(sent.length, 1);
+  assert.match(body().texto, /\nid: B2\n[^]*texto:\n> antes\n> luego\n/);
+});
+
 test('the case is the real phone of an @lid sender, and the wake id is stable', () => {
   const lid = event({ senderWaId: '999888777666@lid', senderPnE164: '+34600111222' });
   assert.equal(caseKey(lid), 'wa:34600111222');

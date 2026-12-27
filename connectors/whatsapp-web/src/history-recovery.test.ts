@@ -314,6 +314,30 @@ test('an encrypted/control replay cannot overwrite an already captured durable p
   assert.ok(toDurablePayload({ pollUpdateMessage: { pollCreationMessageKey: { id: 'poll' } } }));
 });
 
+test('INFRA-1947: a recent inbound message recovered after a disconnect is published as offline', async () => {
+  const db = stubPool(sql => (/INSERT INTO messages/.test(sql) ? [{ id: 'saved-id' }] : []));
+  try {
+    const { client, internals } = harness();
+    internals.persistDurablePayload = async () => true;
+    internals.ensureConversationAvatarIfMissing = async () => {};
+    internals.ensureParticipantAvatarIfMissing = async () => {};
+    const published: Array<boolean | undefined> = [];
+    client.on('message', msg => published.push(msg.offline));
+    const options = { source: 'baileys_history_sync', publishEvent: false, offlineEvent: true };
+    const recent = Math.floor(Date.now() / 1000) - 3600;
+    const text = (fromMe: boolean, ts: number) => {
+      const base = message({ conversation: 'hola' });
+      return { ...base, key: { ...base.key, fromMe }, messageTimestamp: ts };
+    };
+    await internals.ingestMessage(text(false, recent), options);
+    await internals.ingestMessage(text(true, recent), options);
+    await internals.ingestMessage(text(false, recent - 3 * 86400), options);
+    assert.deepEqual(published, [true]);
+  } finally {
+    db.restore();
+  }
+});
+
 test('view-once history captures available media before publishing the message', async () => {
   const db = stubPool(sql => (/INSERT INTO messages/.test(sql) ? [{ id: 'saved-id' }] : []));
   try {

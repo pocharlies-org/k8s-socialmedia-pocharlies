@@ -513,6 +513,8 @@ export interface WhatsAppMessage {
   senderPnE164?: string;
   /** Baileys `key.fromMe`: true when this account sent the message (any device). */
   fromMe?: boolean;
+  /** MessageReceivedEvent.offline: recovered after a disconnect. */
+  offline?: boolean;
   /**
    * Structured data of a POLL / EVENT row (fase 3 / PR-7): `{poll}` or
    * `{event}`, merged into messages.metadata. Never key material.
@@ -545,6 +547,8 @@ type IngestSource = 'live' | 'baileys_history_sync';
 interface IngestOptions {
   source?: IngestSource;
   publishEvent?: boolean;
+  /** Publish a recent inbound one as `offline` (append or history.set). */
+  offlineEvent?: boolean;
   /**
    * Download the media to MinIO + `attachments`. Default: only `live`. A recent
    * `append` (our own send echoed by Baileys, or a message delivered while
@@ -2240,6 +2244,7 @@ export class BaileysClient extends EventEmitter {
             this.ingestMessage(msg, {
               source: isLive ? 'live' : 'baileys_history_sync',
               publishEvent: isLive,
+            offlineEvent: !isLive,
               storeMedia: isLive || appendMediaEligible(msg),
             })
           );
@@ -2311,6 +2316,7 @@ export class BaileysClient extends EventEmitter {
           const result = await this.ingestMessage(m, {
             source: 'baileys_history_sync',
             publishEvent: false,
+            offlineEvent: true,
             isLatest,
           });
           if (!result.waMessage) continue;
@@ -3332,6 +3338,8 @@ export class BaileysClient extends EventEmitter {
       if (waMessage.messageType === 'REACTION' || waMessage.messageType === 'POLL_VOTE') {
         this.emit('reaction', waMessage);
       }
+    } else if (options.offlineEvent && !msg.key.fromMe && appendMediaEligible(msg)) {
+      this.emit('message', { ...waMessage, offline: true });
     }
     // DGX-1640/DGX-2106: voice note landed pending → tell Synapse (durable
     // outbox) so the resident worker transcribes it. Fire-and-forget; never

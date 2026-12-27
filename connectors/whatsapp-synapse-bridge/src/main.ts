@@ -111,6 +111,8 @@ class Bridge {
 
     // Before the forward, which may retry for minutes: the desk is who acts.
     if (decision.fromMe !== true) this.waker?.wake(event);
+    // Recovered after a disconnect: only the desk, nothing downstream answers it late.
+    if (event.offline) return;
 
     const result = await this.gateway.forward(outbound, { waMessageId, account });
     if (result.ok) {
