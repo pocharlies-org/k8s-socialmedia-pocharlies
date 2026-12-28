@@ -1430,7 +1430,7 @@ contracts:
     role: provider
     files:
       - connectors/telegram/src/api/controller.ts
-    status: deprecated
+    status: active
     note:
       'HMAC-signed GET of the house Telegram connectors (INFRA-1949), read and ungated, consumed by the MCP
       tool social_list_banned_members. GET /api/v1/chats/:id/banned?limit&offset (limit default and max
@@ -1448,8 +1448,8 @@ contracts:
       - connectors/telegram/src/api/controller.ts
     status: active
     note:
-      'INFRA-2322: compatible addition to chats-banned.v1, same HMAC-signed route and params. Each of
-      the 200 participants also carries {kickedBy, kickedByName, kickedByUsername, date}: the admin id
+      'INFRA-2322: compatible addition to chats-banned.v1 (which stays active), same HMAC-signed route
+      and params. Each of the participants also carries {kickedBy, kickedByName, kickedByUsername, date}: the admin id
       of channelParticipantBanned.kicked_by as a string, that admin name/username when the response
       includes it, and the record date as ISO UTC, not reinterpreted (the exact ban time is only in the
       admin log). Any of them may be null. {id, firstName, lastName, username, isBot, deleted} and
