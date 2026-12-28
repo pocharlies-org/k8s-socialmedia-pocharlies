@@ -362,6 +362,22 @@ export function createRouter(
   });
 
   /**
+   * GET /users/:id/common-chats — MSG-60: the groups this account shares with one person.
+   */
+  // CONTRACT: http.telegram-connector.users-common-chats.v1 — 200 {chats: [{id, title, type, membersCount}], total}
+  router.get('/users/:id/common-chats', (req: Request, res: Response): void => {
+    void (async () => {
+      try {
+        const chats = await client.getCommonChats(req.params.id);
+        res.json({ chats, total: chats.length });
+      } catch (e) {
+        logger.error(`Error getting common chats: ${String(e)}`);
+        res.status(500).json({ error: String(e) });
+      }
+    })();
+  });
+
+  /**
    * GET /chats/:id/muted — DGX-2150: whether the chat is muted ON TELEGRAM
    * (the user's own mute, read live from the dialog). The notification
    * dispatch consults it at decision time so the network's mute outranks the

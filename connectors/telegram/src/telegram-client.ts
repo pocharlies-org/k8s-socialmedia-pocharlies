@@ -1511,6 +1511,23 @@ export class TelegramClientWrapper extends EventEmitter {
    * unmute done in the app is seen by the next read. No dialog, or the
    * account default (`isMuted === null`), is not muted.
    */
+  /** MSG-60: the groups shared with a user (Telegram answers at most 100). */
+  async getCommonChats(
+    userId: string
+  ): Promise<{ id: string; title: string; type: string; membersCount: number | null }[]> {
+    if (!this.connected) throw new Error('Not connected to Telegram');
+    const peer = toMtcutePeer(userId);
+    // Warms mtcute's peer cache before resolveUser (SC-1500).
+    await this.client.getPeer(peer);
+    const chats = await this.client.getCommonChats(peer);
+    return chats.map(c => ({
+      id: c.id.toString(),
+      title: c.title,
+      type: mapChatType(c),
+      membersCount: c.membersCount ?? null,
+    }));
+  }
+
   async getChatMuted(chatId: string): Promise<boolean> {
     if (!this.connected) throw new Error('Not connected to Telegram');
     const [dialog] = await this.client.getPeerDialogs(toMtcutePeer(chatId));

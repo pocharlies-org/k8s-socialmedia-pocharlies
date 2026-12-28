@@ -24,6 +24,7 @@ import express from 'express';
 import { BaileysClient, BaileysClientOptions } from './baileys-client';
 import {
   GroupActionError,
+  commonGroupsOf,
   groupCapabilities,
   normalizeGroupJid,
   parseGroupParticipants,
@@ -1629,4 +1630,21 @@ test('photo HTTP: validated before the gate; 200 carries the identity confirmati
     const res = await call('POST', '/groups/photo', valid);
     assert.equal(res.status, 503);
   });
+});
+
+test('MSG-60 · common groups: matched by phone or LID, members who never wrote included, no community parent', () => {
+  const group = (id: string, participants: unknown[], extra = {}) =>
+    ({ id, subject: id, participants, ...extra }) as unknown as Parameters<typeof commonGroupsOf>[0][number];
+  const view = commonGroupsOf(
+    [
+      group('a@g.us', [{ id: ME_LID }, { id: '1@lid', phoneNumber: '34600000001@s.whatsapp.net' }]),
+      group('b@g.us', [{ id: ME_PN }, { id: '34600000009@s.whatsapp.net' }]),
+      group('c@g.us', [{ id: '34600000001@s.whatsapp.net' }], { isCommunity: true }),
+    ],
+    new Set(['34600000001@s.whatsapp.net']),
+    new Set([ME_PN, ME_LID]),
+    jid => jid
+  );
+  assert.equal(view.total, 1);
+  assert.deepEqual(view.groups[0], { groupId: 'a@g.us', name: 'a@g.us', participantsCount: 2, participants: ['1@lid'] });
 });
