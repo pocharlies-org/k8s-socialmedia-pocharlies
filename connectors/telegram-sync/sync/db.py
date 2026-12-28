@@ -145,6 +145,40 @@ async def recover_stuck_transcriptions(pool: asyncpg.Pool, account: str) -> int:
     return count
 
 
+REQUEUE_STORED_MEDIA_SQL = """
+UPDATE messages m SET metadata = (
+  (m.metadata - 'transcription_next_attempt_at')
+  || jsonb_build_object(
+    'transcription_status', 'pending',
+    'transcription_attempts', 0,
+    'transcription_stored_requeue', true
+  )
+)
+WHERE m.platform = 'telegram' AND m.account = $1
+  AND (m.metadata->>'needs_transcription')::text = 'true'
+  AND m.metadata->>'transcription_status' = 'failed'
+  AND COALESCE((m.metadata->>'transcription_attempts')::int, 0) >= $2
+  AND (m.metadata->>'transcription_error' = 'message_deleted'
+       OR m.metadata->>'transcription_error' LIKE 'download:%')
+  AND NOT (m.metadata ? 'transcription_stored_requeue')
+  AND EXISTS (
+    SELECT 1 FROM attachments a WHERE a.message_id = m.id
+      AND COALESCE(NULLIF(BTRIM(a.file_url), ''), NULLIF(BTRIM(to_jsonb(a)->>'storage_key'), '')) IS NOT NULL
+  )
+"""
+
+
+async def requeue_stored_media_transcriptions(pool: asyncpg.Pool, account: str) -> int:
+    """One-time recovery: rows abandoned as message_deleted/download when their
+    media is already stored can be transcribed from the stored file (DGX-2262)."""
+    async with pool.acquire() as conn:
+        result = await conn.execute(REQUEUE_STORED_MEDIA_SQL, account, MAX_TRANSCRIPTION_ATTEMPTS)
+    count = int(result.split()[-1]) if result else 0
+    if count > 0:
+        logger.info(f"Requeued {count} failed transcriptions with stored media")
+    return count
+
+
 async def insert_message_ex(
     pool: asyncpg.Pool,
     telegram_message_id: int,
@@ -528,6 +562,20 @@ async def complete_transcription(pool: asyncpg.Pool, msg_id: MessageId, text: st
             "    || '{\"transcription_status\": \"done\"}'::jsonb "
             "WHERE id = $1", msg_id, text
         )
+
+
+TRANSCRIPTION_AUDIO_REF_SQL = (
+    "SELECT COALESCE(NULLIF(BTRIM(a.file_url), ''), NULLIF(BTRIM(to_jsonb(a)->>'storage_key'), '')) "
+    "FROM attachments a WHERE a.message_id = $1 "
+    "  AND COALESCE(NULLIF(BTRIM(a.file_url), ''), NULLIF(BTRIM(to_jsonb(a)->>'storage_key'), '')) IS NOT NULL "
+    "ORDER BY a.id DESC LIMIT 1"
+)
+
+
+async def transcription_audio_ref(pool: asyncpg.Pool, msg_id: MessageId) -> str | None:
+    """Stored media reference (file_url) for a message, so retries do not re-download it."""
+    async with pool.acquire() as conn:
+        return await conn.fetchval(TRANSCRIPTION_AUDIO_REF_SQL, msg_id)
 
 
 NEXT_TRANSCRIPTION_ATTEMPTS_SQL = (

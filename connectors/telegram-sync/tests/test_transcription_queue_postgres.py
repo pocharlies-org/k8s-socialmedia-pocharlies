@@ -30,6 +30,7 @@ TABLES = '''
     CREATE TEMP TABLE conversations (id text PRIMARY KEY, name text);
     CREATE TEMP TABLE messages (id bigserial PRIMARY KEY, platform text, account text,
         conversation_id text, content text, metadata jsonb, wa_timestamp timestamp);
+    CREATE TEMP TABLE attachments (id bigserial PRIMARY KEY, message_id bigint, file_url text);
     INSERT INTO conversations (id, name) VALUES ('pers-conv', 'Casa'), ('pro-conv', 'Negocio');
 '''
 
@@ -186,3 +187,49 @@ def test_transcription_due_unit():
     assert db.MAX_TRANSCRIPTION_ATTEMPTS == 3
     assert db.transcription_retry_delay_seconds(1) == 60
     assert db.transcription_retry_delay_seconds(2) == 300
+
+
+@needs_db
+def test_transcription_audio_ref_reads_stored_attachment():
+    async def check(conn, pool):
+        await _audio(conn, 'personal', 'pers-conv', 70)
+        msg_id = await conn.fetchval(
+            "SELECT id FROM messages WHERE (metadata->>'telegram_message_id') = '70'")
+        assert await db.transcription_audio_ref(pool, msg_id) is None
+        await conn.execute(
+            "INSERT INTO attachments (message_id, file_url) VALUES ($1, $2)",
+            msg_id, 's3://socialmedia-media/attachments/70/1.oga')
+        assert (await db.transcription_audio_ref(pool, msg_id)
+                == 's3://socialmedia-media/attachments/70/1.oga')
+
+    _with_db(check)
+
+
+@needs_db
+def test_requeue_stored_media_recovers_abandoned_and_is_one_time():
+    async def check(conn, pool):
+        await _audio(conn, 'personal', 'pers-conv', 80, status='failed', attempts=3, age=20)
+        await conn.execute("UPDATE messages SET metadata = metadata || jsonb_build_object("
+                           "'transcription_error', 'message_deleted') WHERE (metadata->>'telegram_message_id') = '80'")
+        msg_id = await conn.fetchval(
+            "SELECT id FROM messages WHERE (metadata->>'telegram_message_id') = '80'")
+        await conn.execute("INSERT INTO attachments (message_id, file_url) VALUES ($1, $2)",
+                           msg_id, 's3://bucket/attachments/80/a.oga')
+        await _audio(conn, 'personal', 'pers-conv', 81, status='failed', attempts=3, age=10)
+        await conn.execute("UPDATE messages SET metadata = metadata || jsonb_build_object("
+                           "'transcription_error', 'empty_transcription') WHERE (metadata->>'telegram_message_id') = '81'")
+        assert await db.requeue_stored_media_transcriptions(pool, 'personal') == 1
+        picked = await db.get_pending_transcription(pool, 'personal')
+        assert picked['telegram_message_id'] == 80
+        meta = json.loads(await conn.fetchval("SELECT metadata FROM messages WHERE id = $1", msg_id))
+        assert meta['transcription_attempts'] == 0
+        # One time only: if it fails again the marker stops another requeue.
+        await db.fail_transcription(pool, msg_id, 'message_deleted')
+        for _ in range(3):
+            await db.fail_transcription(pool, msg_id, 'x')
+        meta = json.loads(await conn.fetchval("SELECT metadata FROM messages WHERE id = $1", msg_id))
+        await conn.execute("UPDATE messages SET metadata = metadata || jsonb_build_object("
+                           "'transcription_error', 'message_deleted') WHERE id = $1", msg_id)
+        assert await db.requeue_stored_media_transcriptions(pool, 'personal') == 0
+
+    _with_db(check)

@@ -14,7 +14,7 @@ import shutil
 import asyncpg
 import httpx
 
-from sync import db
+from sync import db, media_storage
 from sync.connector_client import ConnectorClient
 
 logger = logging.getLogger(__name__)
@@ -89,10 +89,22 @@ def _transcribe(model, file_path: str) -> str:
     return full_text
 
 
-async def _download_audio(connector: ConnectorClient, chat_id: int, message_id: int) -> str | None:
-    """Fetch audio bytes from the connector and write to a temp file. Returns the
-    path, or None if the message has no downloadable media (e.g. deleted)."""
-    data = await connector.download_media(str(chat_id), message_id)
+async def _download_audio(connector: ConnectorClient, chat_id: int, message_id: int,
+                           stored_ref: str | None = None) -> str | None:
+    """Fetch audio bytes — from the stored media when the attachment already has
+    file_url (retries do not re-download it), else from the connector — and write
+    to a temp file. Returns None if the message has no downloadable media."""
+    data = None
+    if stored_ref:
+        try:
+            data = await asyncio.to_thread(media_storage.download_media, stored_ref)
+            if data:
+                logger.info(f"Transcribing msg {message_id} from stored media")
+        except Exception as e:
+            logger.warning(f"Stored media for {message_id} unavailable ({e}); trying connector")
+            data = None
+    if not data:
+        data = await connector.download_media(str(chat_id), message_id)
     if not data:
         return None
     os.makedirs(DOWNLOADS_DIR, exist_ok=True)
@@ -144,7 +156,8 @@ async def run(pool: asyncpg.Pool, connector: ConnectorClient):
 
             file_path = None
             try:
-                file_path = await _download_audio(connector, chat_id, tg_msg_id)
+                stored_ref = await db.transcription_audio_ref(pool, msg_id)
+                file_path = await _download_audio(connector, chat_id, tg_msg_id, stored_ref)
             except TRANSIENT_ERRORS as e:
                 # Some chats' media consistently 500s from the connector; the
                 # attempt counter plus the sweep's schedule stop it blocking the queue.
