@@ -98,9 +98,10 @@ images:
   # fallida en el barrido de 30 s (#732). Mueve telegram-sync y telegram-sync-professional. Digest por crane.
   # DGX-2262 (785): v1.3.301 (run 52245778237, deploy/prod@b0aefcf): transcripción desde la media
   # almacenada (attachments.file_url) y recuperación de abandonadas con media en S3. Digest por crane.
+  # INFRA-2285: v1.3.303 (run 52295884582, deploy/prod@6460b05): marca los mensajes borrados. Digest por crane.
   - name: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync
-    newTag: v1.3.302
-    digest: sha256:05ef101ce8943cbe7f1b49ab44bfb7b9e911e6f342c1998c503764a236858443
+    newTag: v1.3.303
+    digest: sha256:0f8c68e09c2982f9af8b93235d1e8b2b8f801fdf5b5667830e401892aec93cce
   # SC-1214 C4 re-pin: v1.3.55 (run 36075936408, deploy/prod@7d6c030 — after
   # ee71b15, the SC-1143/P1 merge) carries the IG pairing flow + credential
   # resolution (resolveCredential) + the oauth callback route, still dark:
