@@ -99,8 +99,8 @@ images:
   # DGX-2262 (785): v1.3.301 (run 52245778237, deploy/prod@b0aefcf): transcripción desde la media
   # almacenada (attachments.file_url) y recuperación de abandonadas con media en S3. Digest por crane.
   - name: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync
-    newTag: v1.3.301
-    digest: sha256:707975d20b62fcecd2dffd96c41d23a997500ba6b772a7548b150635cfffaf5d
+    newTag: v1.3.302
+    digest: sha256:05ef101ce8943cbe7f1b49ab44bfb7b9e911e6f342c1998c503764a236858443
   # SC-1214 C4 re-pin: v1.3.55 (run 36075936408, deploy/prod@7d6c030 — after
   # ee71b15, the SC-1143/P1 merge) carries the IG pairing flow + credential
   # resolution (resolveCredential) + the oauth callback route, still dark:
