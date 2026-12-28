@@ -1049,6 +1049,32 @@ export function createRouter(
   });
 
   /**
+   * POST /messages/deleted - Which of {chatId, messageIds} (max 100) are gone
+   * NOTE: Must be registered BEFORE /messages/:chatId POST route
+   */
+  router.post('/messages/deleted', (req: Request, res: Response): void => {
+    void (async (): Promise<void> => {
+      try {
+        const { chatId, messageIds } = req.body || {};
+        if (
+          typeof chatId !== 'string' ||
+          !Array.isArray(messageIds) ||
+          messageIds.length === 0 ||
+          messageIds.length > 100 ||
+          !messageIds.every(id => Number.isInteger(id) && id > 0)
+        ) {
+          res.status(400).json({ error: 'chatId and 1-100 integer messageIds required' });
+          return;
+        }
+        res.json({ deleted: await client.findDeletedMessages(chatId, messageIds) });
+      } catch (error) {
+        logger.error(`Error checking deleted messages: ${String(error)}`);
+        res.status(500).json({ error: 'Failed to check deleted messages' });
+      }
+    })();
+  });
+
+  /**
    * Fetch the exact message when repairing a previously failed media download.
    */
   // CONTRACT: http.telegram-connector.messages-single.v1

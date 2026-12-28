@@ -122,6 +122,40 @@ async def import_chat(connector: ConnectorClient, pool: asyncpg.Pool, dialog: di
                     " (partial — capped)" if aborted else "")
 
 
+async def check_deleted_once(connector: ConnectorClient, pool: asyncpg.Pool) -> None:
+    """One pass per account over what was indexed before delete events existed."""
+    async with pool.acquire() as conn:
+        if await conn.fetchval(
+            "SELECT 1 FROM telegram_sync_deleted_check WHERE account = $1", db.ACCOUNT
+        ):
+            return
+        chats = await conn.fetch(db.LIVE_IDS_SQL, db.ACCOUNT)
+
+    checked = deleted = failed = 0
+    for row in chats:
+        chat_id, ids = row["chat_id"], row["ids"]
+        try:
+            for i in range(0, len(ids), BATCH_SIZE):
+                batch = ids[i:i + BATCH_SIZE]
+                gone = await connector.deleted_ids(chat_id, batch)
+                checked += len(batch)
+                if gone:
+                    deleted += len(await db.mark_deleted(pool, gone, int(chat_id)))
+                await asyncio.sleep(DELAY_BETWEEN_CHATS)
+        except Exception as e:
+            failed += 1
+            logger.warning("deleted check failed for chat %s: %s", chat_id, e)
+
+    logger.info("Deleted check: %s messages checked, %s marked deleted, %s of %s chats failed",
+                checked, deleted, failed, len(chats))
+    if checked or not failed:
+        async with pool.acquire() as conn:
+            await conn.execute(
+                "INSERT INTO telegram_sync_deleted_check (account) VALUES ($1) "
+                "ON CONFLICT DO NOTHING", db.ACCOUNT,
+            )
+
+
 async def run(pool: asyncpg.Pool, connector: ConnectorClient) -> None:
     """Periodic backfill loop. Never raises out — the connector recovers on its
     own and the bridge keeps serving; we just retry next cycle."""
@@ -154,6 +188,7 @@ async def run(pool: asyncpg.Pool, connector: ConnectorClient) -> None:
             if avatars_done:
                 logger.info("Backfilled %s conversation avatars this cycle", avatars_done)
             logger.info("Backfill cycle complete. Next run in 30 minutes.")
+            await check_deleted_once(connector, pool)
         except Exception as e:
             logger.error("Backfill cycle failed: %s", e)
 

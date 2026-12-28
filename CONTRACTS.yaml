@@ -3387,3 +3387,12 @@ contracts:
       - connectors/whatsapp-web/src/api/controller.ts
     status: active
     note: 'INFRA-2226, docs/stickers-api.md. GET, 200 {platform, supported: false, reason, packs: []}; /:id and /:id/install answer 501 unsupported. HMAC-signed, under /api/v1.'
+  - id: nats.telegram.message-deleted.v1
+    kind: routing-key
+    value: telegram.MessageDeleted
+    role: provider
+    files:
+      - connectors/telegram/src/events/publisher.ts
+      - connectors/telegram-sync/sync/nats_consumer.py
+    status: active
+    note: 'INFRA-2285. Published by each telegram connector, consumed by telegram-sync (JetStream stream telegram), which flags the indexed rows is_deleted (content kept). Payload {eventType: "TelegramMessageDeleted", account, channelId, messageIds}; channelId is the marked channel/supergroup id, null for private chats and basic groups. Deletes missed while the connector is down arrive through mtcute catchUp (persisted state only).'
