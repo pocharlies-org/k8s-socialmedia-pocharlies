@@ -14,7 +14,8 @@ Rutas bajo `/api/v1` de cada conector, con la firma HMAC de siempre (`x-connecto
 | Recientes | los saca la consola de los mensajes guardados | igual |
 
 WhatsApp: un dispositivo vinculado (Baileys 7.0.0-rc13) no tiene llamada para listar ni
-administrar packs. Las rutas existen para que la app no distinga 404 de «no soportado».
+administrar packs. Las rutas de lista, detalle e instalación existen para que la app distinga
+«no soportado» de un 404; las de portada y ficheros no existen en WhatsApp.
 
 ## Rutas
 
