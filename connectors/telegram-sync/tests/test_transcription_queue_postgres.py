@@ -29,7 +29,7 @@ needs_db = pytest.mark.skipif(not DSN, reason='TELEGRAM_SYNC_TEST_DATABASE_URL n
 TABLES = '''
     CREATE TEMP TABLE conversations (id text PRIMARY KEY, name text);
     CREATE TEMP TABLE messages (id bigserial PRIMARY KEY, platform text, account text,
-        conversation_id text, metadata jsonb, wa_timestamp timestamp);
+        conversation_id text, content text, metadata jsonb, wa_timestamp timestamp);
     INSERT INTO conversations (id, name) VALUES ('pers-conv', 'Casa'), ('pro-conv', 'Negocio');
 '''
 
