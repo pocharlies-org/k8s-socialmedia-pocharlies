@@ -233,3 +233,41 @@ def test_requeue_stored_media_recovers_abandoned_and_is_one_time():
         assert await db.requeue_stored_media_transcriptions(pool, 'personal') == 0
 
     _with_db(check)
+
+
+@needs_db
+def test_requeue_recovers_rows_abandoned_by_stt_server_errors_once():
+    async def check(conn, pool):
+        # Row 1748996 shape: already requeued once for message_deleted, then it
+        # burned its retries while LiteLLM's STT backend answered HTTP 500.
+        await _audio(conn, 'personal', 'pers-conv', 90, status='failed', attempts=3, age=20)
+        await conn.execute("UPDATE messages SET metadata = metadata || jsonb_build_object("
+                           "'transcription_error', $1::text, 'transcription_stored_requeue', true) "
+                           "WHERE (metadata->>'telegram_message_id') = '90'",
+                           "Server error '500 Internal Server Error' for url 'http://litellm/v1/audio/transcriptions'")
+        msg_id = await conn.fetchval(
+            "SELECT id FROM messages WHERE (metadata->>'telegram_message_id') = '90'")
+        await conn.execute("INSERT INTO attachments (message_id, file_url) VALUES ($1, $2)",
+                           msg_id, 's3://bucket/attachments/90/a.oga')
+        await _audio(conn, 'personal', 'pers-conv', 91, status='failed', attempts=3, age=10)
+        await conn.execute("UPDATE messages SET metadata = metadata || jsonb_build_object("
+                           "'transcription_error', 'empty_transcription') WHERE (metadata->>'telegram_message_id') = '91'")
+        await conn.execute("INSERT INTO attachments (message_id, file_url) SELECT id, 's3://bucket/91.oga' "
+                           "FROM messages WHERE (metadata->>'telegram_message_id') = '91'")
+
+        assert await db.requeue_stored_media_transcriptions(pool, 'personal') == 1
+        picked = await db.get_pending_transcription(pool, 'personal')
+        assert picked['telegram_message_id'] == 90
+        meta = json.loads(await conn.fetchval("SELECT metadata FROM messages WHERE id = $1", msg_id))
+        assert meta['transcription_attempts'] == 0
+        assert meta['transcription_stored_requeue_server'] is True
+
+        # Server-error requeue is one time too.
+        await db.fail_transcription(pool, msg_id, 'x')
+        await db.fail_transcription(pool, msg_id, 'x')
+        await db.fail_transcription(pool, msg_id, 'x')
+        await conn.execute("UPDATE messages SET metadata = metadata || jsonb_build_object("
+                           "'transcription_error', $1::text) WHERE id = $2", 'Server error \'503 Service Unavailable\'', msg_id)
+        assert await db.requeue_stored_media_transcriptions(pool, 'personal') == 0
+
+    _with_db(check)
