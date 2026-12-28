@@ -115,6 +115,16 @@ class ConnectorClient:
         r.raise_for_status()
         return r.json().get("messages", [])
 
+    async def deleted_ids(self, chat_id: str, message_ids: list[int]) -> list[int]:
+        body = {"chatId": str(chat_id), "messageIds": message_ids}
+        r = await self._client.post(
+            f"{self.base_url}/api/v1/messages/deleted",
+            content=_compact(body).encode(),
+            headers={**self._sign(body), "content-type": "application/json"},
+        )
+        r.raise_for_status()
+        return r.json()["deleted"]
+
     async def download_media(self, chat_id: str, msg_id: int) -> Optional[bytes]:
         """Raw media bytes for a message, or None if it has no downloadable media."""
         r = await self._get_v1(f"/messages/media/{chat_id}/{msg_id}")

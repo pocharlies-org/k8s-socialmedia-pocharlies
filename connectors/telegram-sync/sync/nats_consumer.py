@@ -10,7 +10,8 @@ Telegram session is opened here.
 Caveats (inherent to the connector's NATS contract):
   - core NATS, at-most-once: events lost while this consumer is down are
     recovered by history.run's periodic backfill, not replayed here.
-  - no edit/delete/reaction events are published, so those are not captured.
+  - `telegram.MessageDeleted` has no backfill: a delete lost while either side
+    is down stays unflagged. Edit/reaction events are not published.
 """
 from __future__ import annotations
 
@@ -29,6 +30,7 @@ from sync.connector_client import ConnectorClient
 logger = logging.getLogger(__name__)
 
 SUBJECT = "telegram.MessageReceived"
+DELETED_SUBJECT = "telegram.MessageDeleted"
 
 
 def _tls_context(nats_url: str) -> ssl.SSLContext | None:
@@ -128,6 +130,17 @@ async def run(pool: asyncpg.Pool, connector: ConnectorClient, account: str) -> N
         await _handle_event(event, pool, connector, account)
 
     await nc.subscribe(SUBJECT, cb=_cb)
+
+    async def _deleted_cb(msg):
+        try:
+            event = json.loads(msg.data)
+            if (event.get("account") or "personal") != account:
+                return
+            await db.mark_deleted(pool, event["messageIds"], event.get("channelId"))
+        except Exception as e:
+            logger.error("delete event failed: %s (%s)", e, msg.data)
+
+    await nc.subscribe(DELETED_SUBJECT, cb=_deleted_cb)
 
     # Keep the task alive forever; nats-py handles reconnects under the hood.
     try:

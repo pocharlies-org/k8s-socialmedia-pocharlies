@@ -39,6 +39,14 @@ export interface TelegramChatUpdatedEvent {
   metadata: Record<string, unknown>;
 }
 
+export interface TelegramMessageDeletedEvent {
+  eventType: 'TelegramMessageDeleted';
+  account: string;
+  /** Marked channel/supergroup id; null = private chat or basic group. */
+  channelId: number | null;
+  messageIds: number[];
+}
+
 export class TelegramEventPublisher {
   private nc: NatsConnection | null = null;
   private natsUrl: string;
@@ -138,6 +146,20 @@ export class TelegramEventPublisher {
       this.logger.debug(`Published event to ${subject}`);
     } catch (error) {
       this.logger.error(`Failed to publish message: ${String(error)}`);
+      this.markDisconnected();
+    }
+  }
+
+  publishMessagesDeleted(event: TelegramMessageDeletedEvent): void {
+    if (!this.nc || !this.connected) {
+      this.logger.warn(`NATS not connected, lost delete event: ${JSON.stringify(event)}`);
+      return;
+    }
+
+    try {
+      this.nc.publish('telegram.MessageDeleted', this.sc.encode(JSON.stringify(event)));
+    } catch (error) {
+      this.logger.error(`Failed to publish delete event: ${String(error)}`);
       this.markDisconnected();
     }
   }
