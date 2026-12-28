@@ -95,6 +95,15 @@ Tres piezas, todas por GitOps (rama `feat/infra-112-p6-integration` → PR → `
 
 Subjects NATS y formato de evento: INTACTOS (los consumen mcp-server/telegram-sync/brain-ingest).
 
+## Mensajes borrados en Telegram (INFRA-2285)
+
+Telegram solo manda ids. El conector publica `telegram.MessageDeleted` y `telegram-sync` marca
+`is_deleted`/`deleted_at`/`status` (el contenido se conserva). Lo indexado antes se revisa UNA vez por
+cuenta al terminar el primer ciclo de backfill (`POST /api/v1/messages/deleted` del conector; marca en
+`telegram_sync_deleted_check`; borrar la fila repite la pasada). Los ids y el recuento salen en el log
+de `telegram-sync` (`Marked deleted`, `Deleted check:`). Un borrado con conector o sync caídos se
+pierde: no hay replay.
+
 ## Release Production (norma del tronco, 2026-09-29)
 
 El workflow `release.yml` corre con `workflow_dispatch` y usa `version = image_tag || github.ref_name`.

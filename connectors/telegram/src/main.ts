@@ -153,6 +153,14 @@ async function main() {
     await eventPublisher.publishMessageReceived(event);
   });
 
+  client.on('messagesDeleted', (deleted: { channelId: number | null; messageIds: number[] }) => {
+    eventPublisher.publishMessagesDeleted({
+      eventType: 'TelegramMessageDeleted',
+      account: CONNECTOR_ACCOUNT,
+      ...deleted,
+    });
+  });
+
   // Connect to Telegram
 
   // --- Public API endpoints (no auth, for brain/dashboard) ---
