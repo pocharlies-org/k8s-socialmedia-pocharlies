@@ -1380,7 +1380,14 @@ export class TelegramClientWrapper extends EventEmitter {
   /** Which of these message ids no longer exist in the chat. */
   async findDeletedMessages(chatId: string, messageIds: number[]): Promise<number[]> {
     if (!this.connected) throw new Error('Not connected to Telegram');
-    const found = await this.client.getMessages(toMtcutePeer(chatId), messageIds);
+    const peer = toMtcutePeer(chatId);
+    const read = () => this.client.getMessages(peer, messageIds);
+    const found = await read().catch(async e => {
+      // SC-1500, as in getMessages: peer missing from mtcute's input cache.
+      if (!String(e).includes('is not found in local cache')) throw e;
+      await this.client.getPeer(peer);
+      return read();
+    });
     return messageIds.filter((_, i) => !found[i]);
   }
 
