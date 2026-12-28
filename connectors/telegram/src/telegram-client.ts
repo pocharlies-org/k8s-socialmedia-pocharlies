@@ -1508,8 +1508,9 @@ export class TelegramClientWrapper extends EventEmitter {
   /** MSG-60: the groups shared with a user (Telegram answers at most 100). */
   async getCommonChats(
     userId: string
-  ): Promise<{ id: string; title: string; type: string; membersCount: number | null }[]> {
+  ): Promise<{ id: string; title: string; type: string; membersCount: number | null }[] | null> {
     if (!this.connected) throw new Error('Not connected to Telegram');
+    if (userId === this.selfId) return null;
     const peer = toMtcutePeer(userId);
     // Warms mtcute's peer cache before resolveUser (SC-1500).
     await this.client.getPeer(peer);

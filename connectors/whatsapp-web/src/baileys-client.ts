@@ -6861,6 +6861,9 @@ export class BaileysClient extends EventEmitter {
     }
     const theirs = new Set(await this.withAliases([person]));
     const own = new Set(await this.ownIds());
+    if ([...theirs].some(id => own.has(id))) {
+      throw new GroupActionError('The chat with yourself has no groups in common', 422, 'unsupported_channel');
+    }
     return {
       ...commonGroupsOf(snapshot.groups, theirs, own, jid => this.normalizeJid(jid)),
       readAt: new Date(snapshot.at).toISOString(),
