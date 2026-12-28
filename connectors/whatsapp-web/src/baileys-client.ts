@@ -6841,11 +6841,6 @@ export class BaileysClient extends EventEmitter {
     return { ...view, groupId: this.normalizeJid(view.groupId) };
   }
 
-  /**
-   * Metadata + what this account may do there (POST /groups/state): our
-   * participant row (PN or LID) decides — admin, superadmin, or a member of a
-   * group that lets members edit info / add people.
-   */
   private groupsSnapshot?: { at: number; groups: GroupMetadata[] };
 
   /**
@@ -6882,6 +6877,11 @@ export class BaileysClient extends EventEmitter {
     return { groupId: this.normalizeJid(raw), conversationId };
   }
 
+  /**
+   * Metadata + what this account may do there (POST /groups/state): our
+   * participant row (PN or LID) decides — admin, superadmin, or a member of a
+   * group that lets members edit info / add people.
+   */
   async getGroupState(groupId: string): Promise<GroupStateView> {
     const raw = parseGroupJid(groupId);
     this.connectedSocket();

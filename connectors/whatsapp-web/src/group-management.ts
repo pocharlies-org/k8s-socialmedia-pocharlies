@@ -740,7 +740,7 @@ export async function recordInboundGroup(
 /** How many member ids a common group carries, for the line under its name. */
 const COMMON_PREVIEW = 6;
 
-export interface CommonGroup {
+interface CommonGroup {
   groupId: string;
   name: string;
   participantsCount: number;

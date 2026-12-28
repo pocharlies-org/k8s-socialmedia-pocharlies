@@ -1505,12 +1505,6 @@ export class TelegramClientWrapper extends EventEmitter {
     };
   }
 
-  /**
-   * DGX-2150: is the chat muted ON TELEGRAM (the phone's own mute)? Read live
-   * from the dialog's notify settings — no cache, no poll — so a mute or an
-   * unmute done in the app is seen by the next read. No dialog, or the
-   * account default (`isMuted === null`), is not muted.
-   */
   /** MSG-60: the groups shared with a user (Telegram answers at most 100). */
   async getCommonChats(
     userId: string
@@ -1528,6 +1522,12 @@ export class TelegramClientWrapper extends EventEmitter {
     }));
   }
 
+  /**
+   * DGX-2150: is the chat muted ON TELEGRAM (the phone's own mute)? Read live
+   * from the dialog's notify settings — no cache, no poll — so a mute or an
+   * unmute done in the app is seen by the next read. No dialog, or the
+   * account default (`isMuted === null`), is not muted.
+   */
   async getChatMuted(chatId: string): Promise<boolean> {
     if (!this.connected) throw new Error('Not connected to Telegram');
     const [dialog] = await this.client.getPeerDialogs(toMtcutePeer(chatId));
