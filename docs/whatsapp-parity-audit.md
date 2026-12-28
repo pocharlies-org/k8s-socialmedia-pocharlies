@@ -1,7 +1,7 @@
 # WhatsApp Web parity audit
 
 Audit date: 2026-09-27. Scope: all feasible WhatsApp Web functionality except
-voice and video calls, retaining SocialMedia accounts and the Hermes assistant.
+voice and video calls, retaining SocialMedia accounts.
 This supersedes the earlier selected subset in `whatsapp-selected-features.md`.
 The audit is ongoing; this document is not a claim of complete parity.
 
@@ -10,8 +10,7 @@ The audit is ongoing; this document is not a claim of complete parity.
 - Official WhatsApp Web was inspected in an authenticated desktop Chrome session.
   The initial QR pairing failure was bypassed by using the owner's working session.
 - Official navigation includes Chats, Status, Channels, Communities, Media, and
-  a personal settings/profile section. Meta AI is represented by SocialMedia's
-  existing Hermes integration rather than by impersonating that service.
+  a personal settings/profile section. Meta AI has no equivalent in SocialMedia.
 - The global chat menu exposes New group, Starred messages, Select chats, Mark
   all as read, App lock, and Log out.
 - Settings includes Profile, Account, Privacy, Chats, Notifications, Keyboard
@@ -70,7 +69,7 @@ means work remains; it must not be hidden by a disabled or cosmetic control.
 
 | Area | Current state | Remaining work / verification |
 | --- | --- | --- |
-| Accounts, independent chat identity, Hermes sessions | Existing | Regression coverage across account changes |
+| Accounts, independent chat identity | Existing | Regression coverage across account changes |
 | Chat filters, archived, favorites and lists | Partial | Bulk archive/mute/read deployed 8ad9dd9; context-menu list creation now includes the selected chat after server confirmation. Provider synchronization of lists remains |
 | Pinned ordering, pin and mute markers | Verified | Deployed b46056b: personal snapshot reports three pins and all three render first with icons; secondary reports none. Historical pinned messages are a separate limitation |
 | Full available message history | Verified | Cursor paging, scroll preservation and concurrent polling covered |

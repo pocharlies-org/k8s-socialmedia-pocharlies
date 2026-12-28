@@ -59,7 +59,9 @@ test('sin topicId marca el chat entero como siempre (readHistory sin maxId)', as
   const r = await read(base, {});
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.deepEqual(r.body, { markedAsRead: true });
-  assert.deepEqual(fake.calls, [{ name: 'readHistory', args: [CHAT, undefined] }]);
+  assert.deepEqual(fake.calls[0], { name: 'readHistory', args: [CHAT, undefined] });
+  assert.equal(rawCalls(fake, 'messages.markDialogUnread')[0].unread, false, 'quita la marca de no leído');
+  assert.equal(fake.calls.length, 2);
 });
 
 test('con topicId marca solo el tópico: readDiscussion hasta su último mensaje y sus menciones', async () => {
@@ -119,4 +121,19 @@ test('tópico inexistente es 500 con error y no escribe en Telegram', async () =
   assert.equal(r.status, 500);
   assert.match(String(r.body.error), /Forum topic 777 not found/);
   assert.deepEqual(fake.calls.map(c => c.name), ['getForumTopicsById']);
+});
+
+test('con upTo marca solo hasta ese mensaje (MSG-42)', async () => {
+  const fake = new FakeMtcute();
+  fake.topics[4338] = topic(9001, { unreadMentionsCount: 1 });
+  const base = await serveBase(fake);
+  assert.equal((await read(base, { upTo: 8000 })).status, 200);
+  assert.deepEqual(fake.calls[0], { name: 'readHistory', args: [CHAT, { maxId: 8000 }] });
+  fake.calls.length = 0;
+  assert.equal((await read(base, { topicId: 4338, upTo: 8000 })).status, 200);
+  assert.equal(rawCalls(fake, 'messages.readDiscussion')[0].readMaxId, 8000);
+  assert.equal(rawCalls(fake, 'messages.readMentions').length, 0, 'lo que queda por ver sigue pendiente');
+  fake.calls.length = 0;
+  assert.equal((await read(base, { upTo: 'x' })).status, 400);
+  assert.deepEqual(fake.calls, []);
 });

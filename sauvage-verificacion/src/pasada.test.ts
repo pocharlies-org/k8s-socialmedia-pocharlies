@@ -67,16 +67,18 @@ test('barrido: recorre TODAS las paginas (200 + 146) y la linea barrido cuadra (
     'guardado un veredicto por identidad del grupo entero'
   );
 
-  // Sin foto (404) todo es dudoso: auditado, nunca no_auditar (spec).
-  assert.equal(resultado.auditados, TOTAL_REAL);
-  assert.equal(resultado.noAuditados, 0);
+  // Sin foto (404) en las dos cuentas no hay juicio: no_auditar (INFRA-1950).
+  assert.equal(resultado.auditados, 0);
+  assert.equal(resultado.noAuditados, TOTAL_REAL);
 });
 
 test('barrido: pide paginas hasta la corta y no una sola peticion de 1000', async () => {
   const llamadas: string[] = [];
   const db = dbFalsa();
   await ejecutarConLogsSilenciados(configBase(), db, fetchTelegram({ ids, llamadas }));
-  const peticiones = llamadas.filter(l => l.includes('/participants'));
+  const peticiones = llamadas.filter(l => l.startsWith('http://connector.local') && l.includes('/participants'));
+  const calentamiento = llamadas.filter(l => l.startsWith('http://personal.local') && l.includes('/participants'));
+  assert.equal(calentamiento.length, 2, 'la cache de personal se calienta una sola vez por pasada (dos paginas)');
   assert.equal(peticiones.length, 2, 'dos paginas: 200 + 146 (la corta termina el barrido)');
   assert.ok(peticiones[0].includes('offset=0'), 'primera pagina desde offset=0');
   assert.ok(peticiones[1].includes('offset=200'), 'segunda pagina desde offset=200');
@@ -137,4 +139,86 @@ test('INFRA-1777: el bot @sauvageadminbot (8425738595) no se audita (ni fotos ni
   assert.equal(db.queries.filter(q => q.sql.includes('INSERT INTO savage_verdicts')).length, 1, 'solo el miembro');
   assert.ok(!llamadas.some(u => u.includes('8425738595')), 'ni se piden sus fotos');
   assert.ok(!db.queries.some(q => q.params.includes('8425738595')), 'ni se guarda veredicto');
+});
+
+test('INFRA-1831: un 403 por privacidad no cuenta como «sin fotos visibles» (no_auditar, no dudoso)', async () => {
+  const db = dbFalsa();
+  const fetchImpl = async (url: string) => {
+    if (url.includes('/photos')) return { status: 403, text: async () => '{"error":"Photos not visible (privacy)"}' };
+    if (url.includes('/participants')) {
+      return {
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            participants: [{ id: '1055788859', firstName: 'Cb', lastName: null, username: 'cb2018', isBot: false }],
+            total: 1,
+          }),
+      };
+    }
+    return { status: 404, text: async () => '{}' };
+  };
+  const res = await ejecutarPasada(configBase(), db, fetchImpl as never);
+  assert.equal(res.auditados, 0);
+  assert.equal(res.noAuditados, 1);
+  const fila = db.queries.find(q => q.sql.includes('INSERT INTO savage_verdicts'));
+  assert.equal(fila?.params[2], 'no_auditar');
+  assert.match(String(fila?.params[3]), /privacidad \(403\)/);
+});
+
+// INFRA-1831/INFRA-1950: el 404 del bot se rescata con la cuenta personal, por
+// username o por id (tras listar el grupo, que cachea los peers); lo que ninguna
+// ve queda no_auditar con lo que contesto cada una, nunca dudoso.
+test('INFRA-1950: respaldo personal por username y por id, y la causa real cuando nadie da foto', async () => {
+  const db = dbFalsa();
+  const llamadas: string[] = [];
+  let cacheCaliente = false;
+  const miembro = (id: string, username: string | null) => ({ id, firstName: id, lastName: null, username, isBot: false });
+  const conFoto = { status: 200, text: async () => JSON.stringify({ photos: [{ data: 'Rk9UTw==', size: 4 }] }) };
+  const fetchImpl = async (url: string) => {
+    llamadas.push(url);
+    const personal = url.startsWith('http://personal.local');
+    if (url.includes('/participants')) {
+      if (personal) cacheCaliente = true;
+      return {
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            participants: [
+              miembro('1055788859', 'cb2018'),
+              miembro('6104021713', 'mike'),
+              miembro('5174113415', null),
+              miembro('508303202', null),
+              miembro('1920284865', null),
+            ],
+            total: 5,
+          }),
+      };
+    }
+    if (url.includes('/photos')) {
+      if (!personal) return { status: 404, text: async () => '{"error":"No photos"}' };
+      if (url.includes('/peers/cb2018/')) return conFoto;
+      if (url.includes('/peers/5174113415/')) {
+        return cacheCaliente ? conFoto : { status: 502, text: async () => '{"error":"not found in local cache"}' };
+      }
+      if (url.includes('/peers/1920284865/')) return { status: 502, text: async () => '{"error":"x"}' };
+      return { status: 404, text: async () => '{"error":"No photos"}' };
+    }
+    return {
+      status: 200,
+      text: async () => JSON.stringify({ choices: [{ message: { content: '{"veredicto": "cara"}' } }] }),
+    };
+  };
+  const res = await ejecutarPasada(configBase(), db, fetchImpl as never);
+  assert.equal(res.auditados, 2);
+  assert.equal(res.noAuditados, 3);
+  const inserts = db.queries.filter(q => q.sql.includes('INSERT INTO savage_verdicts'));
+  const porId = new Map(inserts.map(q => [String(q.params[1]), q.params.slice(2)]));
+  assert.equal(porId.get('1055788859')?.[0], 'cara', 'por username');
+  assert.equal(porId.get('5174113415')?.[0], 'cara', 'sin username, por id con la cache caliente');
+  const ninguna = 'bot: sin foto visible (404); personal: sin foto visible (404)';
+  assert.deepEqual(porId.get('508303202'), ['no_auditar', ninguna]);
+  assert.deepEqual(porId.get('6104021713'), ['no_auditar', ninguna], 'el 404 por username vale mas que el del id');
+  assert.deepEqual(porId.get('1920284865'), ['no_auditar', 'bot: sin foto visible (404); personal: descarga de fallo (status=502)']);
+  const listas = llamadas.filter(u => u.startsWith('http://personal.local') && u.includes('/participants'));
+  assert.equal(listas.length, 1, 'una sola lista por pasada');
 });

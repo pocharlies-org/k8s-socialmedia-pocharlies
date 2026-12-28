@@ -68,7 +68,7 @@ try {
   assert.equal(requests.length, 1);
   assert.equal(requests[0][0], 10);
   assert.equal(requests[0][1].id, 'NEXT');
-  assert.equal(requests[0][2], 1790000001000);
+  assert.equal(requests[0][2], 1790000001);
   await client.getMessageInfo('1@g.us', 'M1');
   assert.equal(requests.length, 1);
   const receipt = {

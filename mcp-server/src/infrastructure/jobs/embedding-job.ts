@@ -1,4 +1,5 @@
-import { connect, NatsConnection, JSONCodec, Subscription, ConnectionOptions } from 'nats';
+import { NatsConnection, JSONCodec, Subscription, ConnectionOptions } from 'nats';
+import { connectNats as connect } from '@mcp-socialmedia/shared';
 import { Pool } from 'pg';
 import { EmbeddingService } from '../../application/embedding.service';
 import { EventType } from '@mcp-socialmedia/shared';

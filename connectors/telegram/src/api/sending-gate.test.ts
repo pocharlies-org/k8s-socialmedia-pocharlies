@@ -72,6 +72,7 @@ const call = (base: string, method: string, path: string, body?: unknown) =>
 
 const OUTWARD: Array<[string, string, unknown?]> = [
   ['POST', `/api/v1/messages/${CHAT}`, { text: 'hola' }],
+  ['POST', '/api/v1/contact', { chatId: CHAT, displayName: 'Ana', phone: '+34600111222' }],
   ['POST', '/api/v1/messages/media/send', { chatId: CHAT, filePath: '/tmp/a.jpg' }],
   [
     'POST',

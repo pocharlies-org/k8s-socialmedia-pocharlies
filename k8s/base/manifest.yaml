@@ -18,6 +18,23 @@ imagePullSecrets:
 # Stateful: postgres-shared (pgvector), shared Valkey, nats; media in OVH Object Storage
 # Images: harbor.e-dani.com/homelab/whatsappmcp-* — built by GitHub Actions (ubuntu-latest) → push to harbor.e-dani.com
 
+# INFRA-1758: contraseñas NATS, una por cliente (item 1Password `whatsapp-mcp-nats`).
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: whatsapp-mcp-nats
+  namespace: whatsapp-mcp
+spec:
+  refreshInterval: 24h
+  secretStoreRef: { name: onepassword-connect, kind: ClusterSecretStore }
+  target:
+    name: whatsapp-mcp-nats
+    creationPolicy: Owner
+    deletionPolicy: Retain
+  dataFrom:
+    - extract: { key: whatsapp-mcp-nats }
+
+---
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
@@ -40,7 +57,7 @@ spec:
   # dgx-messages). Antes salia del item whatsapp-mcp (la key `auto-reply-worker`, prestada).
   # `data` gana a `dataFrom` en la misma clave (medido con un ExternalSecret de prueba).
   # Item `litellm`, campo SOCIALMEDIA_KEY: la convencion de keys de servicio
-  # (SKIRMSHOP_RAG_KEY, HERMES_BATCH_KEY).
+  # (SKIRMSHOP_RAG_KEY).
   data:
     - secretKey: LLM_API_KEY
       remoteRef: { key: brain-litellm/api_key }
@@ -115,19 +132,23 @@ spec:
   strategy: { type: Recreate }
   selector: { matchLabels: { app: whatsapp-mcp-nats } }
   template:
-    metadata: { labels: { app: whatsapp-mcp-nats } }
+    metadata:
+      labels: { app: whatsapp-mcp-nats }
+      annotations: { nats-config-rev: "2" }
     spec:
       enableServiceLinks: false
       nodeSelector: { topology: lan, kubernetes.io/arch: amd64 }
       containers:
         - name: nats
           image: nats:2.10-alpine
-          args: ["-js", "-sd", "/data", "-m", "8222"]
+          args: ["-c", "/etc/nats/nats-server.conf", "-js", "-sd", "/data", "-m", "8222"]
+          envFrom: [{ secretRef: { name: whatsapp-mcp-nats } }]
           ports:
             - { name: client, containerPort: 4222 }
             - { name: monitor, containerPort: 8222 }
           volumeMounts:
             - { name: data, mountPath: /data }
+            - { name: config, mountPath: /etc/nats, readOnly: true }
           resources:
             requests: { cpu: 20m, memory: 64Mi }
             limits:   { memory: 512Mi }
@@ -137,6 +158,8 @@ spec:
       volumes:
         - name: data
           persistentVolumeClaim: { claimName: whatsapp-mcp-nats-data }
+        - name: config
+          configMap: { name: whatsapp-mcp-nats-config }
 ---
 apiVersion: v1
 kind: Service
@@ -276,6 +299,8 @@ spec:
           ports: [{ name: http, containerPort: 3003 }]
           env:
             - { name: NATS_URL, value: "nats://whatsapp-mcp-nats.whatsapp-mcp.svc.cluster.local:4222" }
+            - { name: NATS_USER, value: instagram }
+            - { name: NATS_PASSWORD, valueFrom: { secretKeyRef: { name: whatsapp-mcp-nats, key: NATS_PASSWORD_INSTAGRAM } } }
             # SC-1194 P1: per-sub credential store plumbing (code ships dark).
             # CREDENTIAL_STORE_ENABLED stays explicitly false until PR2 of
             # SC-1144 lands the 007 migration + image pin (devops flips the
@@ -333,7 +358,7 @@ spec:
       annotations:
         # Sin reloader: cambiar la key de LiteLLM exige rodar el pod (envFrom).
         litellm.e-dani.com/key-alias: "socialmedia"
-        contracts.e-dani.com/socialmedia-digest: "sha256:9bfbd65cc7e13d4e9da39e821c8521e4deafe072875856bda2302f2526a00b3d"
+        contracts.e-dani.com/socialmedia-digest: "sha256:ba7d5fc32840a360d496b267cb2613df25da5e3a9abda61a5f76d27202ae6209"
     spec:
       enableServiceLinks: false
       nodeSelector: { topology: lan, kubernetes.io/arch: amd64 }
@@ -346,6 +371,8 @@ spec:
           ports: [{ name: http, containerPort: 3000 }]
           env:
             - { name: NATS_URL, value: "nats://whatsapp-mcp-nats.whatsapp-mcp.svc.cluster.local:4222" }
+            - { name: NATS_USER, value: mcp }
+            - { name: NATS_PASSWORD, valueFrom: { secretKeyRef: { name: whatsapp-mcp-nats, key: NATS_PASSWORD_MCP } } }
             - { name: DATABASE_URL, value: "postgresql://$(DB_USER):$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp" }
             - { name: WHATSAPP_PROFESSIONAL_URL, value: "http://whatsapp-connector-professional.whatsapp-mcp.svc.cluster.local:3001" }
             - { name: S3_ENDPOINT, value: "https://s3.sbg.io.cloud.ovh.net" }
@@ -415,7 +442,7 @@ spec:
       annotations:
         # Sin reloader: cambiar la key de LiteLLM exige rodar el pod (envFrom).
         litellm.e-dani.com/key-alias: "socialmedia"
-        contracts.e-dani.com/socialmedia-digest: "sha256:9bfbd65cc7e13d4e9da39e821c8521e4deafe072875856bda2302f2526a00b3d"
+        contracts.e-dani.com/socialmedia-digest: "sha256:ba7d5fc32840a360d496b267cb2613df25da5e3a9abda61a5f76d27202ae6209"
     spec:
       enableServiceLinks: false
       nodeSelector:
@@ -457,6 +484,13 @@ spec:
             # Registro de cuentas: catalogo, enrutado a conectores, health y
             # politica de envio en frio salen de aqui (account-registry.ts).
             - { name: SOCIAL_ACCOUNTS_FILE, value: "/accounts/social-accounts.json" }
+            # INFRA-1921: bots de Telegram que accionan la casa o la ventana de dgx3 (los
+            # mismos ids que empresa.freno.bots_ids de k8s-openclaw-qwen36-pocharlies). Una
+            # cuenta que no esté en SOCIAL_COMPANY_ACCOUNTS es de persona: no les envía ni
+            # les pulsa botones; leerlos sí.
+            # El 1 es el canario: sirve para probar el veto sin tocar la alarma (no es de nadie).
+            - { name: SOCIAL_VETOED_TELEGRAM_BOT_IDS, value: "8900299624,9286730690,1" }
+            - { name: SOCIAL_COMPANY_ACCOUNTS, value: "professional" }
             - { name: TELEGRAM_CONNECTOR_URL, value: "http://telegram-connector.whatsapp-mcp.svc.cluster.local:3002" }
             - { name: INSTAGRAM_CONNECTOR_URL, value: "http://instagram-connector.whatsapp-mcp.svc.cluster.local:3003" }
             - { name: LLM_BASE_URL, value: "http://litellm.litellm.svc.cluster.local:4000/v1" }
@@ -531,7 +565,7 @@ metadata:
   namespace: whatsapp-mcp
   annotations:
     external-dns.alpha.kubernetes.io/hostname: whatsapp.e-dani.com
-    external-dns.alpha.kubernetes.io/target: "57.129.17.172"
+    external-dns.alpha.kubernetes.io/target: "141.94.73.52,141.94.73.50,145.239.194.168,57.129.17.172"
     external-dns.alpha.kubernetes.io/cloudflare-proxied: "true"
 spec:
   entryPoints: [websecure]

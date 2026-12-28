@@ -1,7 +1,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ConnectorClient, descargarFotos, esperaFlood, listarParticipantes, type FetchFn, type FetchResponse } from './connector-client';
+import { ConnectorClient, buscadorFotos, listarParticipantes, type FetchFn, type FetchResponse } from './connector-client';
 import { cargarEstado, auditadosHoy, EXCLUIDOS, guardarVeredicto, registrarPasada, type EstadoDb } from './estado';
+import { configComun } from './config';
 import { veredictoHastaCara, type Veredicto } from './vision';
 
 /**
@@ -25,6 +26,8 @@ export interface ConfigPasada {
   group: string;
   account: string;
   connectorProUrl: string;
+  /** Conector de la cuenta personal: respaldo de las fotos que el bot no ve. */
+  connectorPersonalUrl: string;
   connectorSecret: string;
   litellmUrl: string;
   litellmKey: string;
@@ -46,26 +49,15 @@ export function configDesdeEntorno(env: NodeJS.ProcessEnv): ConfigPasada {
   if (!promptVision.trim()) {
     throw new Error(`criterio de vision vacio o ilegible en ${promptFile}`);
   }
-  const secret = env.CONNECTOR_SHARED_SECRET ?? '';
-  if (!secret) throw new Error('CONNECTOR_SHARED_SECRET vacio');
-  const key = env.OPENAI_API_KEY ?? '';
-  if (!key) throw new Error('OPENAI_API_KEY vacio (clave socialmedia de LiteLLM)');
+  const comun = configComun(env);
+  if (!comun.connectorSecret) throw new Error('CONNECTOR_SHARED_SECRET vacio');
+  if (!comun.litellmKey) throw new Error('OPENAI_API_KEY vacio (clave socialmedia de LiteLLM)');
   if (!env.DATABASE_URL) throw new Error('DATABASE_URL vacio');
   // SKIRM-886: opencode 2 exporta el id de su sesion a cada comando de su
   // herramienta de shell (lo dice la descripcion de la herramienta).
   const sesion = env.OPENCODE_SESSION_ID ?? '';
   return {
-    group: env.SAUVAGE_GROUP_ID ?? '-1003365295248',
-    account: env.SAUVAGE_ACCOUNT ?? 'professional',
-    connectorProUrl:
-      env.SAUVAGE_CONNECTOR_PRO_URL ??
-      'http://telegram-connector-professional.whatsapp-mcp.svc.cluster.local:3002/api/v1',
-    connectorSecret: secret,
-    litellmUrl:
-      env.LITELLM_CHAT_COMPLETIONS_URL ??
-      'http://litellm.litellm.svc.cluster.local:4000/v1/chat/completions',
-    litellmKey: key,
-    visionModel: env.SAUVAGE_VISION_MODEL ?? 'local-flash-uncensored',
+    ...comun,
     promptVision,
     fotosDir: env.SAUVAGE_FOTOS_DIR ?? '/tmp/sauvage-fotos',
     sesionOpencode: /^ses_[A-Za-z0-9]+$/.test(sesion) ? sesion : null,
@@ -90,13 +82,18 @@ export async function ejecutarPasada(
 ): Promise<ResultadoPasada> {
   await cargarEstado(db);
   const pro = new ConnectorClient({ baseUrl: cfg.connectorProUrl, sharedSecret: cfg.connectorSecret, fetchImpl });
+  const personal = new ConnectorClient({
+    baseUrl: cfg.connectorPersonalUrl,
+    sharedSecret: cfg.connectorSecret,
+    fetchImpl,
+  });
 
   // INFRA-1777: los excluidos (el propio bot) ni se auditan ni cuentan en el total.
   const participantes = (await listarParticipantes(pro, cfg.group)).filter(p => !EXCLUIDOS.has(p.id));
   const total = participantes.length;
   const yaHoy = await auditadosHoy(db, cfg.account);
   mkdirSync(cfg.fotosDir, { recursive: true });
-  const espera = esperaFlood();
+  const buscarFotos = buscadorFotos(pro, personal, cfg.group);
 
   let auditados = 0;
   let noAuditados = 0;
@@ -108,20 +105,11 @@ export async function ejecutarPasada(
     }
     let verdict: Veredicto;
     let rawText: string;
-    const fotos = await descargarFotos(pro, p.id, { espera });
+    const fotos = await buscarFotos(p.id, p.username);
     if (!fotos.ok) {
-      if (fotos.clase === 'sin_foto') {
-        // Sin ninguna foto visible para la cuenta (o privacidad) = dudoso (spec).
-        verdict = 'dudoso';
-        rawText = 'sin fotos visibles para la cuenta (404)';
-      } else if (fotos.clase === 'timeout') {
-        // Corte del plazo del conector (SKIRM-101): no auditar hoy, nunca incumplimiento.
-        verdict = 'no_auditar';
-        rawText = 'descarga de fotos cortada por el plazo del conector (504)';
-      } else {
-        verdict = 'no_auditar';
-        rawText = `descarga de fallo (status=${fotos.status})`;
-      }
+      // Sin foto para auditar nunca es un juicio: no_auditar con su causa (INFRA-1950).
+      verdict = 'no_auditar';
+      rawText = fotos.causa;
     } else {
       // INFRA-1655: todas las fotos en disco (evidencia) y vision en orden
       // hasta la primera `cara` — la cara puede estar en cualquier foto.

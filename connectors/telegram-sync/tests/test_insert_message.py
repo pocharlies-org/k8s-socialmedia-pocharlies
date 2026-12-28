@@ -90,3 +90,12 @@ def test_poll_multiple_maps_to_selectable_count_zero():
     conn = Connection(new_id=8)
     _insert_poll(conn, multiple=True)
     assert json.loads(conn.calls[db.INSERT_MESSAGE_SQL][9])["poll"]["selectableCount"] == 0
+
+
+def test_contact_card_of_a_connector_message_reaches_the_insert():
+    """MSG-49: name and phone of a received card are stored in metadata.contact."""
+    card = {"displayName": "Ana", "contacts": [{"displayName": "Ana", "phones": ["+34600111222"], "waids": []}]}
+    kwargs = mapping.to_insert_kwargs({"conversationId": "1", "telegramMessageId": "2",
+                                       "messageType": "CONTACT", "contact": card,
+                                       "telegramTimestamp": "2026-12-27T10:00:00Z"})
+    assert kwargs["contact"] == card

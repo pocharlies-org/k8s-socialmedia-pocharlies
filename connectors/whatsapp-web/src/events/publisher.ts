@@ -8,7 +8,8 @@
  * untouched — consumers (mcp-server ingestion, embedding-job, synapse bridge)
  * keep receiving exactly what they did before.
  */
-import { connect, NatsConnection, JSONCodec, Codec, ConnectionOptions, Events } from 'nats';
+import { NatsConnection, JSONCodec, Codec, ConnectionOptions, Events } from 'nats';
+import { connectNats as connect } from '@mcp-socialmedia/shared';
 import {
   MessageReceivedEvent,
   MessageUpdatedEvent,

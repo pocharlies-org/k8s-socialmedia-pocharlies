@@ -89,7 +89,7 @@ for (const account of ['personal', 'professional']) {
   }
 }
 
-test('history backfill sends bare keys and milliseconds, and stops at an unchanged cursor', async () => {
+test('history backfill sends bare keys and seconds, and stops at an unchanged cursor', async () => {
   const timestamp = 1789250000000;
   const { restore } = stubPoolQuery([
     {
@@ -121,7 +121,7 @@ test('history backfill sends bare keys and milliseconds, and stops at an unchang
     const result = await client.backfillHistory({ maxBatchesPerChat: 3 });
     assert.equal(result.requested, 1);
     assert.equal(sent.length, 1);
-    assert.equal(sent[0][2], timestamp);
+    assert.equal(sent[0][2], Math.floor(timestamp / 1000));
     assert.deepEqual(sent[0][1], {
       id: 'OLD',
       remoteJid: '34600@s.whatsapp.net',

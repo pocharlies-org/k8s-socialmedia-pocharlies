@@ -31,6 +31,12 @@ export interface MessageReceivedEvent {
   /** Owning account: 'personal' | 'professional' | 'leila'. Defaults to 'personal'. */
   account?: string;
   /**
+   * INFRA-1947: written while the connector was disconnected and recovered on
+   * reconnect (not live traffic). It only wakes the shop's desk: the gateway
+   * forward and the push notifications skip it.
+   */
+  offline?: boolean;
+  /**
    * Sender's WhatsApp display name (Baileys `pushName`). Attacker-controlled
    * (the sender sets it) and PII; same trust class as `content`. Optional:
    * omitted when unavailable (e.g. history sync). Lets downstream label

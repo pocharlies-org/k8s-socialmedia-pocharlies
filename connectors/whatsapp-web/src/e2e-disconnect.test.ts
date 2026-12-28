@@ -3,7 +3,7 @@
  * socket drops → a message is missed while down → the reconnect (real
  * scheduleReconnect timer, real reconnectNow, real bindSocketEvents) asks for
  * the bounded window from P1 → the phone replays it → it is ingested as
- * baileys_history_sync without re-publishing to NATS.
+ * baileys_history_sync.
  *
  * No WhatsApp socket and no Postgres: pg.Pool#query is stubbed and the fake
  * sock captures the handlers bindSocketEvents registers, so the
@@ -92,20 +92,16 @@ async function waitUntil(
 test('E2E: socket drops, a message arrives during the outage, the reconnect backfill ingests it as baileys_history_sync', async () => {
   const restoreEnv = useProfessionalBackfillEnv();
 
-  // Phase 1: client with sock A, capturing logger, counting NATS publishes.
+  // Phase 1: client with sock A, capturing logger.
   const fetchCalls: FetchCall[] = [];
   const anchorTsMs = Date.now() - 9 * 60_000;
   let anchorsAvailable = false;
   const { calls, restore } = stubPool(sql =>
     anchorsAvailable && isAnchorSelect(sql) ? singleAnchor(anchorTsMs) : []
   );
-  let messageEvents = 0;
   try {
     const { client, handlers } = makeClientWithSock(fetchCalls);
     const logs = captureLogger(client);
-    client.on('message', () => {
-      messageEvents += 1;
-    });
 
     // Phase 2: connected burst with a freshly-seeded DB (zero anchors) →
     // the open branch asks for nothing.
@@ -149,15 +145,18 @@ test('E2E: socket drops, a message arrives during the outage, the reconnect back
     assert.equal(fetchCalls.length, 0, 'sock A never asked for history');
     assert.equal(priv(client).sock, sockB.sock, 'reconnectNow replaced the socket');
 
-    // Phase 7: sock B opens → the catch-up asks from the chat's own newest
-    // known message (there is no `now - window` start any more).
+    // Phase 7: sock B opens → the catch-up anchors on the RIGHT edge of the
+    // dropped window (DGX-2268: fetchMessageHistory pages backwards).
     await fireOpenAwaitBackfill(client, sockB.handlers);
     assert.equal(fetchCalls.length, 1, 'exactly one fetchMessageHistory burst per reconnect');
     const fetch = fetchCalls[0];
     assert.ok(fetch.count <= 50, `batch stays <= 50 (got ${fetch.count})`);
-    assert.equal(fetch.key.id, 'MSG-OLD', 'wire key is bare, no account prefix');
+    assert.equal(fetch.key.id, '', 'right-edge anchor carries no message key');
     assert.equal(fetch.key.remoteJid, '34600@s.whatsapp.net');
-    assert.equal(fetch.oldestTimestamp, anchorTsMs);
+    assert.ok(
+      Math.abs(fetch.oldestTimestamp - Math.floor(Date.now() / 1000)) <= 5,
+      `right-edge anchor timestamp in seconds (got ${fetch.oldestTimestamp})`
+    );
     const anchorQuery = calls.find(c => isAnchorSelect(c.sql))!;
     assert.equal(anchorQuery.params[0], 'professional', 'anchors scoped to this account');
 
@@ -189,7 +188,6 @@ test('E2E: socket drops, a message arrives during the outage, the reconnect back
     const keyInsert = calls.find(c => /INSERT INTO whatsapp_message_keys/i.test(c.sql))!;
     assert.ok(keyInsert, 'the key is stored so the next outage anchors on it');
     assert.equal(keyInsert.params[0], 'professional:MSG-DROPPED');
-    assert.equal(messageEvents, 0, 'a replay is never re-published to NATS');
     assert.equal(fetchCalls.length, 1, 'one burst for the client lifetime');
   } finally {
     restore();

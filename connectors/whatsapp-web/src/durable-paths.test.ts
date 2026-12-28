@@ -413,6 +413,27 @@ test('markAsRead sends receipts for every unread key and records them as read', 
   }
 });
 
+test('markAsRead with upTo bounds the receipts and never reads past it (MSG-42)', async () => {
+  useAccount('personal');
+  const { calls, restore } = stubPool(sql =>
+    /COUNT\(\*\)::int AS n/.test(sql)
+      ? [{ n: 2 }]
+      : /WITH RECURSIVE hop/.test(sql)
+        ? [{ id: '34600@c.us', external_id: '34600@c.us' }]
+        : []
+  );
+  try {
+    const { client, reads } = makeClient();
+    await client.markAsRead('34600@c.us', 'MID');
+    assert.equal(calls.find(c => /WITH conv AS/.test(c.sql))!.params[3], 'MID');
+    assert.equal(reads.length, 0, 'sin claves hasta MID no se lee la última del chat');
+    const update = calls.find(c => /UPDATE conversations SET\s+unread_count/i.test(c.sql))!;
+    assert.equal(update.params[1], 2, 'lo posterior sigue sin leer');
+  } finally {
+    restore();
+  }
+});
+
 test('markAsRead with nothing pending falls back to the latest message key', async () => {
   useAccount('personal');
   const { restore } = stubPool(sql =>

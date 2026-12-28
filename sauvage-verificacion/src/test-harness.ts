@@ -15,7 +15,7 @@ export const GRUPO = '-1003365295248';
 export const ids = ['1000001', '1000002', '1000003'];
 
 /**
- * Conector falso: participantes todos sin foto (404 => dudoso), con la
+ * Conector falso: participantes todos sin foto (404 => no_auditar), con la
  * semantica REAL de Telegram en el paginador: cada pagina de participantes
  * mide como maximo 200 (el tope por llamada de `channels.getParticipants`),
  * `offset` avanza y la respuesta lleva `total`. Por defecto 3 participantes;
@@ -65,6 +65,7 @@ export function configBase(
     group: GRUPO,
     account: 'professional',
     connectorProUrl: 'http://connector.local:3002/api/v1',
+    connectorPersonalUrl: 'http://personal.local:3002/api/v1',
     connectorSecret: 's3creto',
     litellmUrl: 'http://litellm.local:4000/v1/chat/completions',
     litellmKey: 'k',

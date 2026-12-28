@@ -88,12 +88,15 @@ images:
   # no coge audio personal (502 "Peer not found") ni lo marca failed. Mueve telegram-sync y
   # telegram-sync-professional (mismo nombre de imagen); este bloque es el pinner efectivo, la línea de
   # telegram-sync en patch-image.yaml va al mismo pin. Digest comprobado en Harbor (crane digest).
-  # DGX-2202 12-12: v1.3.241 -> v1.3.263 (Release Production run 49023124327, deploy/prod@203235c, GREEN, #686):
-  # telegram-sync declara el stream JetStream `telegram` y consume con durables telegram-sync-<cuenta>(-edit);
-  # mueve telegram-sync y telegram-sync-professional. Digest comprobado en Harbor (crane digest).
+  # DGX-2452 23-12: v1.3.263 -> v1.3.283 (Release Production run 51212275602, deploy/prod@c550ba39, build GREEN):
+  # telegram-sync escribe metadata.inline_keyboard de los mensajes de bots y consume telegram.MessageKeyboardChanged
+  # (PR #743). Mueve telegram-sync y telegram-sync-professional. Digest comprobado en Harbor (crane digest).
+  # INFRA-1758: v1.3.291 (run 52016151886, deploy/prod@cd3c12c): credencial NATS por cliente.
+  # MSG-34: v1.3.292 (run 52129708855, deploy/prod@16d8f58): acciones de la lista de chats y migración 060.
+  # MSG-49: v1.3.296 (run 52169469059, deploy/prod@77151fa): tarjetas de contacto en Telegram (#775).
   - name: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync
-    newTag: v1.3.263
-    digest: sha256:1b446a85eb068a1e6df4832fe4ee72ef32959fc60851a73c4a3b388e8a124b36
+    newTag: v1.3.296
+    digest: sha256:7e6462e0311573681022de0815c61cbf618b6e3c385a6e9cfa3866384e917d06
   # SC-1214 C4 re-pin: v1.3.55 (run 36075936408, deploy/prod@7d6c030 — after
   # ee71b15, the SC-1143/P1 merge) carries the IG pairing flow + credential
   # resolution (resolveCredential) + the oauth callback route, still dark:
@@ -150,9 +153,10 @@ images:
   # DGX-2032 01-12: v1.3.223 -> v1.3.228 (run 46732458801, deploy/prod@b1ffeb2 = #600):
   # getConversations baja de 50 a 20 — Meta devolvía 500 («reduce the amount of data»)
   # con los campos de perfil y el backfill de fotos no encontraba ningún hilo.
+  # INFRA-1758: v1.3.291 (run 52016151886, deploy/prod@cd3c12c): credencial NATS por cliente.
   - name: harbor.e-dani.com/homelab/whatsappmcp-instagram-connector
-    newTag: v1.3.228
-    digest: sha256:bc594b2c996d9a71bacbfde831b5dca3de9f597d29108371ca3336813b97a72f
+    newTag: v1.3.291
+    digest: sha256:df20d808fe2dc182241a938459ec08b93a5812b3c4d00c8e059482d37a2056fb
   # fase 3: v1.3.64 (run 36568095620) trajo las migraciones 009/010 (#95/#108);
   # v1.3.65 (run 36603533264, deploy/prod@c8cce97) añade PR-3 #110 (social_delete_message
   # por POST /messages/delete); v1.3.66 (run 36612247560, deploy/prod@c36993e) añade la
@@ -363,15 +367,31 @@ images:
   # aviso entregado a Messages+ destino=messages). Mueve también a los demás consumidores del
   # mismo nombre (mcp-sse, social-api, brain-windows, voice-*, notification-digest, migrate);
   # el delta es un log en notification-dispatch y no cambia decisiones. Digest en Harbor (crane digest).
+  # DGX-2452 23-12: v1.3.275 -> v1.3.283 (Release Production run 51212275602, deploy/prod@c550ba39, build GREEN):
+  # el PreSync whatsapp-mcp-migrate aplica la migración 059 (metadata.inline_keyboard sube sync_seq y emite
+  # message_updated en ediciones solo de teclado, PR #743). Mueve también mcp-sse, social-api, brain-windows,
+  # voice-*, notification-digest y migrate. Digest comprobado en Harbor (crane digest).
+  # INFRA-1921 23-12: v1.3.283 -> v1.3.285 (Release Production run 51356756785, deploy/prod@83f836a8, build GREEN):
+  # veto de los bots de la casa a las cuentas de persona (#747) y domutils 4.1.x (#749). Mueve también mcp-sse,
+  # social-api, brain-windows, voice-*, notification-digest y migrate. Digest comprobado en Harbor (crane digest).
+  # INFRA-1949 24-12: v1.3.285 -> v1.3.288 (Release Production run 51539741636, deploy/prod@5534b745, GREEN): lista de baneados de un grupo de Telegram (#755). Digest por crane.
+  # INFRA-1758: v1.3.291 (run 52016151886, deploy/prod@cd3c12c): credencial NATS por cliente.
+  # MSG-34: v1.3.292 (run 52129708855, deploy/prod@16d8f58): acciones de la lista de chats y migración 060.
+  # MSG-42: v1.3.294 (run 52141881590, deploy/prod@9d81468).
+  # INFRA-1947: v1.3.295 (run 52164883471, deploy/prod@ff9ce89): avisa a la mesa lo que un cliente escribe con el conector desconectado (#776).
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.275
-    digest: sha256:2e7133d1f44a956607a5983689d6e407e9962661c7fac84175faa1b26a38b3e6
+    newTag: v1.3.295
+    digest: sha256:fb4cf2a5fbc2000d034c5da771488b77b8c868e1d21b104125411443d8c8fbb4
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).
+  # INFRA-1947 26-12: v1.3.201 -> v1.3.290 (Release Production run 51859354357, deploy/prod@671a724e): el puente
+  # vuelve a despertar a soporte-skirmshop por cada WhatsApp de cliente. Digest por crane.
+  # INFRA-1758: v1.3.291 (run 52016151886, deploy/prod@cd3c12c): credencial NATS por cliente.
+  # INFRA-1947: v1.3.295 (run 52164883471, deploy/prod@ff9ce89): avisa a la mesa lo que un cliente escribe con el conector desconectado (#776).
   - name: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-synapse-bridge
-    newTag: v1.3.201
-    digest: sha256:54bf225ab071afedea73599d3d6706a690a44721e4a1cd6c54022d0334a3e40c
+    newTag: v1.3.295
+    digest: sha256:6598a6b558d3f786d8b45314583afda574120df0ef61fd0c68061e3266ff7685
   # SC-2760: app de WhatsApp del fork de Jordi. El base la deja en :latest (no
   # existe en Harbor: el pod estaba en ImagePullBackOff); este pin la fija. v1.3.126
   # (run 39508533271) lleva el enrutado de media por bucket (skirmshop-drive vs legacy).
@@ -389,9 +409,10 @@ images:
   # INFRA-1501 P3 21-11: v1.3.132 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2 (apps/whatsapp
   # multi-stage, USER numérico DL3066); el tronco del release incluye todo lo fusionado tras ec9e645.
   # Plano de comprimido (+0,03%). Digest comprobado en Harbor (crane digest).
+  # DGX-2519 25-12: v1.3.201 -> v1.3.289 (run 51822709687): la app sin el asistente de Hermes (#760). Digest de Harbor (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-app
-    newTag: v1.3.201
-    digest: sha256:b33e6a25bde09712771eff9e8834357e64a50d8ecd667b7ab723b7accf24680e
+    newTag: v1.3.289
+    digest: sha256:c855885a53214750384c28dfd88157fa88ed7c5f4871e3775687839cb2547e38
   # INFRA-745 (INFRA-125 A): bot diario de verificacion facial del grupo Sauvage (CronJob
   # sauvage-verificacion-diaria). El base lo deja en :latest (no existe en Harbor); este bloque es
   # el sitio de su pin — patch-image.yaml solo parchea kind: Deployment y no haria match con el
@@ -430,6 +451,17 @@ images:
   # informe no cuenta como candidato a quien tiene anulacion_manual (PR #723). Digest con crane.
   # SKIRM-890 20-12: v1.3.276 -> v1.3.277 (run 50653907547, deploy/prod@2815dfcd, build GREEN): la
   # descarga de fotos espera el FLOOD_WAIT de Telegram (429, retryAfter) y repite (PR #726). Digest con crane.
+  # INFRA-1831 21-12: v1.3.277 -> v1.3.278 (run 50924722193, deploy/prod@7f4a469f, build GREEN): el 403 por
+  # privacidad de /peers/:id/photos se registra como no_auditar, no como dudoso «sin fotos visibles» (PR #734). Digest con crane.
+  # INFRA-1831 22-12: v1.3.278 -> v1.3.280 (run 51128518895, deploy/prod@865ac018, build GREEN): el informe
+  # separa fallos tecnicos con causa (pendientes) de ambiguedades reales del modelo (PR #736); incluye el
+  # override parse5 ^8.1.1 que desatasca el gate de Trivy (PR #737). Digest con crane.
+  # INFRA-1831 22-12: v1.3.280 -> v1.3.281 (run 51154287486, build GREEN): respaldo por la cuenta personal
+  # (username) cuando el bot recibe 404/502 en /peers/:id/photos (PR #739). Digest con crane.
+  # INFRA-1831 23-12: v1.3.281 -> v1.3.284 (run 51226927083, build GREEN): troceo del informe (>4000
+  # caracteres) y USER_NOT_MUTUAL_CONTACT como missing en moderacion (PR #744). Digest con crane.
+  # INFRA-1950 24-12: v1.3.284 -> v1.3.286 (run 51472085025, deploy/prod@2db4ab90, build GREEN): respaldo
+  # personal tambien por id y causa real cuando ninguna cuenta da foto (PR #751). Digest con crane.
   - name: harbor.e-dani.com/homelab/whatsappmcp-sauvage-verificacion
-    newTag: v1.3.277
-    digest: sha256:51b4deb6a42b3831edc3839f8d95b7bbc8743d1196c33fa0252ea1ac43dff26d
+    newTag: v1.3.286
+    digest: sha256:2a7bc1ed2d1db545d96e8e6f75280dd173ba3c2bb082c3a53ccb13b45e5d277e

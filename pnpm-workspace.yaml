@@ -15,6 +15,13 @@ packages:
 # HIGH/CRITICAL. Each entry is a transitive dep we cannot bump via a direct
 # dependency; revisit when the parent package ships the fix itself.
 overrides:
+  # CVE-2026-145164 and CVE-2026-145165 (HIGH) are fixed only on 4.1.0, with no 3.x
+  # backport. Reaches us through cheerio (link-preview-js) and htmlparser2 (mtcute),
+  # which still ask for ^3. 4.x is ESM-only: their CommonJS builds load it with
+  # require(esm), on by default from node 22.12. It also dropped the domhandler
+  # re-exports they read (isTag and friends): patches/domutils@4.1.2.patch puts them
+  # back. Drop both when they ship on 4.x.
+  domutils: ^4.1.0
   # CVE-2026-14257 and CVE-2026-69152 are fixed on the 5.x line; CVE-2026-102276 in
   # 5.0.10 and CVE-2026-102278 in 5.0.11. The 5.x line still publishes a CommonJS
   # build and requires node 20 || >=22, so the consumers keep working.
@@ -67,6 +74,10 @@ overrides:
   # and @mtcute/node 0.29.7, which ask for ws ^8 — 8.23.0 is inside that range. Drop this
   # entry when both parents lock 8.23.0 or later.
   ws@8: ^8.23.0
+  # CVE-2026-133245 (HIGH) is fixed in 8.1.1. parse5 is transitive through
+  # link-preview-js -> cheerio 1.0.0-rc.11, which pins ^7.0.0 and has no 7.x fix;
+  # 8.1.1 is ESM-only and the packages importing it run as ESM (Node 22).
+  parse5: ^8.1.1
 
 # pnpm >=10 blocks postinstall scripts unless listed here. Only the ones that
 # genuinely need to run are enabled, so the runtime images stay free of a native
@@ -91,6 +102,7 @@ allowBuilds:
 patchedDependencies:
   '@mtcute/core@0.29.7': patches/@mtcute__core@0.29.7.patch
   '@whiskeysockets/baileys@7.1.0': patches/@whiskeysockets__baileys@7.1.0.patch
+  domutils@4.1.2: patches/domutils@4.1.2.patch
   protococktail@1.1029496320.1: patches/protococktail@1.1029496320.1.patch
 
 # Service Docker builds include only their own workspace packages, so the

@@ -3,8 +3,10 @@ import {
   TelegramClientWrapper,
   TelegramMessageEdit,
   isTelegramDownloadTimeout,
+  isTelegramPhotoPrivacyError,
   telegramRetryAfter,
   telegramDownloadRetryAfter,
+  NotSupergroupError,
 } from '../telegram-client';
 import { MessageMutationError, classifyEditError, sendingDisabledReason } from '../message-edit';
 import {
@@ -17,6 +19,11 @@ import {
 import { generateHMACSignature } from '@mcp-socialmedia/shared';
 import { readIdempotencyKey, sendOnce } from '../send-idempotency';
 import pino from 'pino';
+import {
+  TELEGRAM_CHAT_ACTIONS,
+  writeTelegramChatState,
+  type TelegramChatAction,
+} from '../chat-state';
 
 const logger = pino({
   transport: {
@@ -65,6 +72,27 @@ function downloadRoute(
         });
       } catch (error) {
         respondDownloadError(res, error);
+      }
+    })();
+  };
+}
+
+/**
+ * A paged member listing: `limit`/`offset` from the query; 400 for a chat that
+ * has no such list, 500 for the rest.
+ */
+function memberPageRoute(
+  read: (chatId: string, limit: number, offset: number) => Promise<object>,
+  defaultLimit: number
+): (req: Request, res: Response) => void {
+  return (req, res) => {
+    void (async () => {
+      try {
+        const limit = parseInt(req.query.limit as string) || defaultLimit;
+        const offset = parseInt(req.query.offset as string) || 0;
+        res.json(await read(req.params.id, limit, offset));
+      } catch (e) {
+        res.status(e instanceof NotSupergroupError ? 400 : 500).json({ error: String(e) });
       }
     })();
   };
@@ -136,6 +164,17 @@ export function requireSending(req: Request, res: Response, next: NextFunction):
     return;
   }
   next();
+}
+
+const STICKER_PACK_ID_RE = /^[A-Za-z0-9_]{1,64}$/;
+
+/** WebP (static), gzip (.tgs, animated) or WebM (video): the three sticker formats. */
+function stickerContentType(bytes: Buffer): string {
+  if (bytes.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
+  if (bytes.subarray(0, 2).toString('hex') === '1f8b') return 'application/x-tgsticker';
+  if (bytes.subarray(0, 4).toString('hex') === '1a45dfa3') return 'video/webm';
+  if (bytes.subarray(0, 2).toString('hex') === 'ffd8') return 'image/jpeg';
+  return 'application/octet-stream';
 }
 
 /** Error of a moderation route → status + canonical failureClass (INFRA-218), never an opaque 500. */
@@ -284,6 +323,45 @@ export function createRouter(
   });
 
   /**
+   * POST /chats/modify - archive / pin / mute / read-unread / delete a chat (MSG-34), recorded on the
+   * conversation. Same body and answer as the WhatsApp connector.
+   */
+  // CONTRACT: http.telegram-connector.chats-modify.v1 — body {conversationId, action, durationMs?, actor?}, 200 {modified, action, chatId, persisted, state}
+  router.post('/chats/modify', requireSending, (req: Request, res: Response): void => {
+    void (async () => {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const chatId = String(body.conversationId ?? '');
+      const action = body.action as TelegramChatAction;
+      const duration = body.durationMs === undefined ? null : Number(body.durationMs);
+      if (
+        !TELEGRAM_PEER_RE.test(chatId) ||
+        !TELEGRAM_CHAT_ACTIONS.includes(action) ||
+        (duration !== null && !(duration > 0))
+      ) {
+        res.status(400).json({
+          error: 'invalid conversationId, action or durationMs',
+          failureClass: 'invalid_request',
+        });
+        return;
+      }
+      const muteUntil = action === 'mute' && duration ? new Date(Date.now() + duration) : null;
+      try {
+        await client.modifyChat(chatId, action, muteUntil);
+      } catch (e) {
+        moderationErrorResponse(res, e, action);
+        return;
+      }
+      let state;
+      try {
+        state = await writeTelegramChatState(chatId, action, muteUntil);
+      } catch (e) {
+        logger.error(`${action} of ${chatId} reached Telegram but was not saved: ${String(e)}`);
+      }
+      res.json({ modified: true, action, chatId, persisted: !!state, state: state ?? null });
+    })();
+  });
+
+  /**
    * GET /chats/:id/muted — DGX-2150: whether the chat is muted ON TELEGRAM
    * (the user's own mute, read live from the dialog). The notification
    * dispatch consults it at decision time so the network's mute outranks the
@@ -313,18 +391,22 @@ export function createRouter(
    */
   // CONTRACT: http.telegram-connector.chats-participants.v1
   // CONTRACT: http.telegram-connector.chats-participants.v2
-  router.get('/chats/:id/participants', (req: Request, res: Response): void => {
-    void (async () => {
-      try {
-        const limit = parseInt(req.query.limit as string) || 100;
-        const offset = parseInt(req.query.offset as string) || 0;
-        const { participants, total } = await client.getParticipants(req.params.id, limit, offset);
-        res.json({ participants, total });
-      } catch (e) {
-        res.status(500).json({ error: String(e) });
-      }
-    })();
-  });
+  router.get(
+    '/chats/:id/participants',
+    memberPageRoute((id, limit, offset) => client.getParticipants(id, limit, offset), 100)
+  );
+
+  /**
+   * GET /chats/:id/banned - ONE page of the users removed from a supergroup or
+   * channel (INFRA-1949). Read, ungated like participants. `count` is
+   * Telegram's total; page with `offset` until it is reached.
+   */
+  // CONTRACT: http.telegram-connector.chats-banned.v1
+  router.get(
+    '/chats/:id/banned',
+    chatParam,
+    memberPageRoute((id, limit, offset) => client.getBannedMembers(id, limit, offset), 200)
+  );
 
   /**
    * POST /groups - Create a group, supergroup/forum, or channel.
@@ -1168,6 +1250,36 @@ export function createRouter(
     })();
   });
 
+  // CONTRACT: http.telegram-connector.contact-send.v1 — body {chatId, displayName, phone,
+  //   topicId?} → {sent, messageId}
+  router.post('/contact', requireSending, (req: Request, res: Response): void => {
+    void (async () => {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const chatId = String(body.chatId ?? '');
+      try {
+        const displayName = typeof body.displayName === 'string' ? body.displayName.trim() : '';
+        const phone = typeof body.phone === 'string' ? body.phone.replace(/[\s().-]/g, '') : '';
+        if (!TELEGRAM_PEER_RE.test(chatId) || !displayName || !/^\+?\d{8,15}$/.test(phone)) {
+          res.status(400).json({
+            error: 'chatId, displayName and phone are required',
+            failureClass: 'invalid_request',
+          });
+          return;
+        }
+        const topicId = parseTopicId(body.topicId) ?? undefined;
+        const messageId = await client.sendContact(chatId, displayName, phone, topicId);
+        res.json({ sent: true, messageId });
+      } catch (e) {
+        if (!respondRateLimit(res, e)) {
+          logger.error(`Error sending contact to ${chatId}: ${String(e)}`);
+          res
+            .status(502)
+            .json({ error: 'Failed to send the contact', failureClass: 'connector_error' });
+        }
+      }
+    })();
+  });
+
   // CONTRACT: http.telegram-connector.poll-send.v1 — body {chatId, question, options:[string],
   //   multiple?, topicId?} → {sent, messageId}
   router.post('/poll', requireSending, (req: Request, res: Response): void => {
@@ -1352,7 +1464,9 @@ export function createRouter(
     void (async () => {
       try {
         if (!client.isClientConnected()) {
-          res.status(503).json({ error: 'Not connected to Telegram' });
+          res
+            .status(503)
+            .json({ error: 'Not connected to Telegram', failureClass: 'disconnected' });
           return;
         }
         const { chatId, messageId, data, dataB64, timeoutMs, fireAndForget } = req.body as {
@@ -1394,7 +1508,16 @@ export function createRouter(
         res.json({ clicked: true, answer });
       } catch (e) {
         logger.error(`Error clicking callback button: ${String(e)}`);
-        res.status(500).json({ error: String(e) });
+        const rpcText = String((e as { text?: unknown } | null)?.text ?? '');
+        const timedOut =
+          e instanceof Error
+            ? /timeout/i.test(e.name) ||
+              /timeout/i.test(rpcText) ||
+              /BOT_RESPONSE_TIMEOUT/.test(rpcText)
+            : false;
+        res
+          .status(timedOut ? 504 : 500)
+          .json({ error: String(e), ...(timedOut ? { failureClass: 'provider_timeout' } : {}) });
       }
     })();
   });
@@ -1604,18 +1727,20 @@ export function createRouter(
    */
   // CONTRACT: http.telegram-connector.messages-read.v1
   router.post('/messages/read/:chatId', (req: Request, res: Response): void => {
-    const rawTopic = (req.body as { topicId?: unknown } | undefined)?.topicId;
-    let topicId: number | undefined;
-    if (rawTopic !== undefined && rawTopic !== null) {
-      const parsed = parseTopicId(rawTopic);
+    // Both optional, both a positive message id. upTo reads only up to that message (MSG-42).
+    const ids: { topicId?: number; upTo?: number } = {};
+    for (const field of ['topicId', 'upTo'] as const) {
+      const raw = (req.body as Record<string, unknown> | undefined)?.[field];
+      if (raw === undefined || raw === null) continue;
+      const parsed = parseTopicId(raw);
       if (parsed === null) {
-        res.status(400).json({ error: 'Invalid topicId' });
+        res.status(400).json({ error: `Invalid ${field}` });
         return;
       }
-      topicId = parsed;
+      ids[field] = parsed;
     }
     client
-      .markAsRead(req.params.chatId, topicId)
+      .markAsRead(req.params.chatId, ids.topicId, ids.upTo)
       .then(() => res.json({ markedAsRead: true }))
       .catch(error => res.status(500).json({ error: String(error) }));
   });
@@ -1671,6 +1796,11 @@ export function createRouter(
           contentType: 'image/jpeg',
         });
       } catch (error) {
+        // INFRA-1831: privacy is not "no photo" — the passer must tell them apart.
+        if (isTelegramPhotoPrivacyError(error)) {
+          res.status(403).json({ error: 'Photos not visible (privacy)' });
+          return;
+        }
         respondDownloadError(res, error);
       }
     })();
@@ -1770,6 +1900,95 @@ export function createRouter(
       }
     })();
   });
+
+  // Sticker packs (INFRA-2226, docs/stickers-api.md)
+  const stickerRoute =
+    (handler: (req: Request, res: Response) => Promise<void>) =>
+    (req: Request, res: Response): void => {
+      void (async () => {
+        try {
+          if (!client.isClientConnected()) {
+            res.status(503).json({ error: 'Not connected to Telegram' });
+            return;
+          }
+          if (req.params.id !== undefined && !STICKER_PACK_ID_RE.test(req.params.id)) {
+            res
+              .status(400)
+              .json({ error: 'Invalid sticker pack id', failureClass: 'invalid_request' });
+            return;
+          }
+          await handler(req, res);
+        } catch (e) {
+          if (String(e).includes('STICKERSET_INVALID')) {
+            res.status(404).json({ error: 'Sticker pack not found', failureClass: 'not_found' });
+            return;
+          }
+          moderationErrorResponse(res, e, 'stickers');
+        }
+      })();
+    };
+
+  const sendSticker = (res: Response, bytes: Buffer): void => {
+    res.setHeader('Content-Type', stickerContentType(bytes));
+    res.send(bytes);
+  };
+
+  // CONTRACT: http.telegram-connector.stickers-packs.v1
+  router.get(
+    '/stickers/packs',
+    stickerRoute(async (_req, res) => {
+      res.json({ platform: 'telegram', supported: true, packs: await client.listStickerPacks() });
+    })
+  );
+
+  // CONTRACT: http.telegram-connector.stickers-pack.v1
+  router.get(
+    '/stickers/packs/:id',
+    stickerRoute(async (req, res) => {
+      res.json(await client.getStickerPack(req.params.id));
+    })
+  );
+
+  // CONTRACT: http.telegram-connector.stickers-pack-icon.v1
+  router.get(
+    '/stickers/packs/:id/icon',
+    stickerRoute(async (req, res) => {
+      const bytes = await client.downloadStickerPackIcon(req.params.id);
+      if (!bytes) {
+        res.status(404).json({ error: 'Empty sticker pack', failureClass: 'not_found' });
+        return;
+      }
+      sendSticker(res, bytes);
+    })
+  );
+
+  // CONTRACT: http.telegram-connector.stickers-file.v1
+  router.get(
+    '/stickers/files/:fileId',
+    stickerRoute(async (req, res) => {
+      // Solo file ids: mtcute también aceptaría rutas `file:` y URLs.
+      if (!/^[A-Za-z0-9_-]+$/.test(req.params.fileId)) {
+        res.status(400).json({ error: 'Invalid sticker id', failureClass: 'invalid_request' });
+        return;
+      }
+      sendSticker(res, await client.downloadSticker(req.params.fileId));
+    })
+  );
+
+  // CONTRACT: http.telegram-connector.stickers-pack-install.v1 (POST instala, DELETE desinstala)
+  for (const [method, installed] of [
+    ['post', true],
+    ['delete', false],
+  ] as const) {
+    router[method](
+      '/stickers/packs/:id/install',
+      requireSending,
+      stickerRoute(async (req, res) => {
+        await client.setStickerPackInstalled(req.params.id, installed);
+        res.json({ id: req.params.id, installed });
+      })
+    );
+  }
 
   /**
    * GET /session - Get session string

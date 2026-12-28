@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /*
  * Contrato de navegador aislado: los paneles del rail (biblioteca, comunidades,
- * perfil, ajustes, panel IA) son mutuamente excluyentes con ratón y con teclado,
+ * perfil, ajustes) son mutuamente excluyentes con ratón y con teclado,
  * y Escape cierra el unico dialogo abierto devolviendo el foco a su toggle.
  * Arranca la app real (public/app.js) con todas las rutas /api servidas por fixture.
  */
@@ -76,7 +76,6 @@ const states = () => page.evaluate(() => ({
   communities: !document.querySelector('.communities-shade')?.hidden,
   profile: !document.getElementById('profile-panel')?.hidden,
   settings: Boolean(document.querySelector('.rail-settings')?.open),
-  ai: !document.getElementById('ai-panel')?.hidden,
 }));
 const openPanels = async () => Object.entries(await states()).filter(([, open]) => open).map(([name]) => name);
 // El evento toggle de <details> se despacha como tarea: se espera a que el estado se asiente antes de afirmar.
@@ -116,14 +115,6 @@ await page.keyboard.press('Escape');
 await assertNone();
 assert.equal(await activeId(), 'media-library-toggle', 'Escape debe devolver el foco al toggle de la biblioteca');
 check('Escape cierra la biblioteca y devuelve el foco a su toggle');
-
-await page.click('#ai-toggle');
-await assertOnly('ai');
-await page.click('#media-library-toggle');
-await assertOnly('library');
-check('abrir la biblioteca cierra el panel del asistente');
-await page.keyboard.press('Escape');
-await assertNone();
 
 await page.focus('#communities-toggle');
 await page.keyboard.press('Enter');

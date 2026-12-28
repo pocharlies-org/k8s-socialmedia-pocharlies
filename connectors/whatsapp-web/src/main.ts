@@ -154,6 +154,7 @@ async function main(): Promise<void> {
       // absent values never appear on the wire.
       senderPnE164: message.senderPnE164,
       fromMe: message.fromMe,
+      offline: message.offline,
     };
     eventPublisher.publishMessageReceived(event);
   });

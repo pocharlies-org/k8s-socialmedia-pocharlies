@@ -9,9 +9,11 @@ import {
   Message,
   Peer,
   Chat,
+  StickerSet,
   MtArgumentError,
   MtUnsupportedError,
   MtTimeoutError,
+  getMarkedPeerId,
   tl,
 } from '@mtcute/node';
 import { Long } from '@mtcute/node';
@@ -27,6 +29,7 @@ import {
 } from './bounded-storage';
 import { NodeSqliteStorage } from './mtcute-node-sqlite-storage';
 import { EventEmitter } from 'events';
+import type { TelegramChatAction } from './chat-state';
 import { randomBytes } from 'crypto';
 import pino from 'pino';
 import { notifyDashboard as dashboardNotify, notifyReactionSnapshot } from './dashboard-notifier';
@@ -51,6 +54,14 @@ import {
   isOwnMessage,
   isPeerNotFound,
 } from './message-edit';
+import {
+  KeyboardEditableMessage,
+  RawInlineButton,
+  StoredKeyboard,
+  inlineKeyboardForStorage,
+  isBotAuthored,
+  rawInlineButtonsOf,
+} from './message-keyboard';
 
 const AVATAR_DEADLINE_MS = 20_000;
 
@@ -84,6 +95,44 @@ export class TelegramDownloadTimeoutError extends Error {
 
 export function isTelegramDownloadTimeout(error: unknown): boolean {
   return error instanceof Error && error.name === 'TelegramDownloadTimeoutError';
+}
+
+/** INFRA-1949: only supergroups and channels keep a removed-users list. */
+export class NotSupergroupError extends Error {
+  constructor() {
+    super('Banned members exist only in supergroups and channels');
+    this.name = 'NotSupergroupError';
+  }
+}
+
+/** Telegram refused a user's profile photos by privacy (403 USER_PRIVACY_RESTRICTED). */
+export class TelegramPhotoPrivacyError extends Error {
+  constructor(cause: unknown) {
+    super(`Profile photos not visible (privacy): ${String(cause)}`);
+    this.name = 'TelegramPhotoPrivacyError';
+  }
+}
+
+export function isTelegramPhotoPrivacyError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'TelegramPhotoPrivacyError';
+}
+
+function isPhotoPrivacyError(error: unknown): boolean {
+  if (tl.RpcError.is(error))
+    return /PRIVACY|FORBIDDEN/i.test(String((error as { text?: unknown }).text ?? ''));
+  return false;
+}
+
+function stickerPackSummary(set: StickerSet) {
+  return {
+    id: set.shortName,
+    title: set.title,
+    count: set.count,
+    type: set.type,
+    installed: set.installedDate !== null,
+    archived: set.isArchived,
+    official: set.isOfficial,
+  };
 }
 
 async function withDownloadDeadline<T>(
@@ -219,6 +268,20 @@ export function telegramUpdatesOptions(persistent: boolean): {
   return persistent ? { disableNoDispatch: true, catchUp: true } : { disableNoDispatch: true };
 }
 
+export interface SharedContact {
+  displayName: string;
+  contacts: Array<{ displayName: string; phones: string[]; waids: string[] }>;
+}
+
+function sharedContact(first?: string, last?: string, phone?: string): SharedContact {
+  const displayName = [first, last].filter(Boolean).join(' ').trim() || 'Contacto';
+  const digits = (phone || '').replace(/^\+/, '');
+  return {
+    displayName,
+    contacts: [{ displayName, phones: digits ? [`+${digits}`] : [], waids: [] }],
+  };
+}
+
 export interface TelegramMessage {
   conversationId: string;
   telegramMessageId: string;
@@ -263,6 +326,13 @@ export interface TelegramMessage {
    */
   inlineButtons?: InlineKeyboardButton[][];
   /**
+   * Storage/event shape of the same keyboard (DGX-2452): closed-set button
+   * types (callback | url | unsupported), rows in Telegram order, only the
+   * exact bytes (dataB64). Absent when the message carries no inline keyboard;
+   * left untouched otherwise so `inlineButtons` keeps its shape for the MCP.
+   */
+  inlineKeyboard?: StoredKeyboard;
+  /**
    * Poll definition, when messageType is 'POLL'. Telegram stores a poll in
    * `message.media`, not in `message.text`, so without this the question and
    * its options would be lost on ingest (the row arrived empty and dgx-messages
@@ -276,6 +346,8 @@ export interface TelegramMessage {
    * when Telegram hides them (anonymous poll not yet voted); `pollId` is the
    * poll hash `messages.getPollResults` needs for a live re-read.
    */
+  /** Card of a CONTACT message, same shape the WhatsApp connector stores. */
+  contact?: SharedContact;
   poll?: {
     question: string;
     options: string[];
@@ -298,6 +370,17 @@ export interface InlineKeyboardButton {
   dataB64?: string;
   /** Target for url / web_app buttons. */
   url?: string;
+  /** Callback that requires the account password (2FA SRP): not clickable here. */
+  requiresPassword?: boolean;
+}
+
+/** An inline keyboard change Telegram dispatched for a bot message (DGX-2452). */
+export interface TelegramKeyboardChange {
+  conversationId: string;
+  telegramMessageId: string;
+  inlineKeyboard: StoredKeyboard;
+  editDate: Date;
+  isOutbound: boolean;
 }
 
 /**
@@ -372,6 +455,13 @@ function toMtcutePeer(chatId: string | number): string | number {
   return chatId;
 }
 
+/** MSG-34: end of a dialog's live mute (ISO), null when it is not muted. */
+function muteUntilOf(dialog: unknown): string | null {
+  const until = (dialog as { raw?: { notifySettings?: { muteUntil?: number } } } | undefined)?.raw
+    ?.notifySettings?.muteUntil;
+  return until && until * 1000 > Date.now() ? new Date(until * 1000).toISOString() : null;
+}
+
 function mapChatType(peer: Peer | undefined | null): TelegramMessage['chatType'] {
   if (!peer) return 'private';
   if (peer.type === 'user') return 'private';
@@ -392,40 +482,7 @@ function mapChatType(peer: Peer | undefined | null): TelegramMessage['chatType']
  * the exact bytes.
  */
 function inlineButtonsOf(markup: unknown): InlineKeyboardButton[][] | undefined {
-  const rows = markup as { type?: string; buttons?: unknown[][] } | null;
-  if (!rows || rows.type !== 'inline' || !Array.isArray(rows.buttons)) return undefined;
-
-  const out: InlineKeyboardButton[][] = [];
-  for (const row of rows.buttons) {
-    if (!Array.isArray(row)) continue;
-    const buttons: InlineKeyboardButton[] = [];
-    for (const raw of row) {
-      const btn = raw as {
-        _?: string;
-        text?: string;
-        data?: Uint8Array;
-        url?: string;
-        web_app?: { url?: string };
-      };
-      if (!btn || typeof btn.text !== 'string') continue;
-      const button: InlineKeyboardButton = {
-        text: btn.text,
-        type: (btn._ || '').replace(/^keyboardButton/, '').toLowerCase() || 'unknown',
-      };
-      if (btn.data && btn.data.length > 0) {
-        const bytes = Buffer.from(btn.data);
-        button.dataB64 = bytes.toString('base64');
-        const asText = bytes.toString('utf8');
-        // Only offer the readable form when it survives a re-encode.
-        if (Buffer.from(asText, 'utf8').equals(bytes)) button.data = asText;
-      }
-      const url = btn.url || btn.web_app?.url;
-      if (typeof url === 'string') button.url = url;
-      buttons.push(button);
-    }
-    if (buttons.length > 0) out.push(buttons);
-  }
-  return out.length > 0 ? out : undefined;
+  return rawInlineButtonsOf(markup) as InlineKeyboardButton[][] | undefined;
 }
 
 /** Last path segment of a URL or local path — fallback file name for documents. */
@@ -599,6 +656,8 @@ export class TelegramClientWrapper extends EventEmitter {
       try {
         const edit = this.inboundEdit(message);
         if (edit) this.emit('messageEdited', edit);
+        const keyboard = this.inboundKeyboardEdit(message);
+        if (keyboard) this.emit('messageKeyboardChanged', keyboard);
       } catch (e) {
         this.logger.error(`Error processing edited message: ${e}`);
       }
@@ -654,6 +713,7 @@ export class TelegramClientWrapper extends EventEmitter {
       const media = message.media;
 
       let messageType: TelegramMessage['messageType'] = 'TEXT';
+      let contact: SharedContact | undefined;
       const attachments: TelegramMessage['attachments'] = [];
       let poll: TelegramMessage['poll'] | undefined;
 
@@ -711,9 +771,16 @@ export class TelegramClientWrapper extends EventEmitter {
           case 'live_location':
             messageType = 'LOCATION';
             break;
-          case 'contact':
+          case 'contact': {
             messageType = 'CONTACT';
+            const c = media as unknown as {
+              phoneNumber?: string;
+              firstName?: string;
+              lastName?: string;
+            };
+            contact = sharedContact(c.firstName, c.lastName, c.phoneNumber);
             break;
+          }
           case 'poll': {
             // A poll lives in message.media, not message.text: without this the
             // question and its options are lost and the row ingests empty.
@@ -763,10 +830,11 @@ export class TelegramClientWrapper extends EventEmitter {
         senderTelegramId: senderId,
         senderUsername: senderUser?.username || undefined,
         senderFirstName: senderUser?.firstName || undefined,
-        content: poll ? poll.question : message.text || null,
+        content: poll ? poll.question : message.text || contact?.displayName || null,
         messageType,
         attachments: attachments.length > 0 ? attachments : undefined,
         ...(poll ? { poll } : {}),
+        ...(contact ? { contact } : {}),
         isForwarded: !!message.forward,
         replyToMessageId: message.replyToMessage?.id?.toString(),
         topicId: message.replyToMessage?.threadId?.toString(),
@@ -774,6 +842,10 @@ export class TelegramClientWrapper extends EventEmitter {
         chatType: mapChatType(chat),
         chatTitle: chatTitleOf(chat),
         inlineButtons: inlineButtonsOf(message.markup),
+        ...(() => {
+          const stored = inlineKeyboardForStorage(inlineButtonsOf(message.markup));
+          return stored.length > 0 ? { inlineKeyboard: stored } : {};
+        })(),
       };
     } catch (e) {
       this.logger.error(`Error parsing message: ${e}`);
@@ -814,11 +886,27 @@ export class TelegramClientWrapper extends EventEmitter {
       this.logger.info(
         `Message sent to ${chatId}${topicId ? ` (topic ${topicId})` : ''}${replyTo ? ` (reply to ${replyTo})` : ''}`
       );
+      await this.echoOwnSend(sent, replyTo);
       return sent && (sent as any).id ? String((sent as any).id) : null;
     } catch (e) {
       this.logger.error(`Failed to send message: ${e}`);
       throw e;
     }
+  }
+
+  /**
+   * INFRA-1920: Telegram dispatches no update for what this session sends, so
+   * the send emits its own 'message' (→ NATS → telegram-sync) instead of
+   * leaving the row to the 30-minute backfill. mtcute's `shouldDispatch` does
+   * not cover it: for private chats sendText gets updateShortSentMessage and
+   * returns without dispatching. That answer carries no reply header, hence
+   * `replyTo`. Never throws (parseMessage catches): the message is already out.
+   */
+  private async echoOwnSend(sent: Message, replyTo?: number): Promise<void> {
+    const parsed = await this.parseMessage(sent);
+    if (!parsed) return;
+    if (replyTo) parsed.replyToMessageId ??= String(replyTo);
+    this.emit('message', parsed);
   }
 
   /**
@@ -870,6 +958,9 @@ export class TelegramClientWrapper extends EventEmitter {
       name: string;
       type: 'private' | 'group' | 'supergroup' | 'channel';
       unreadCount: number;
+      unreadMark: boolean;
+      pinned: boolean;
+      muteUntil: string | null;
     }>
   > {
     if (!this.connected) throw new Error('Not connected to Telegram');
@@ -878,6 +969,9 @@ export class TelegramClientWrapper extends EventEmitter {
       name: string;
       type: TelegramMessage['chatType'];
       unreadCount: number;
+      unreadMark: boolean;
+      pinned: boolean;
+      muteUntil: string | null;
     }> = [];
     // SC-1500: one unresolvable peer (PEER_ID_INVALID / missing from the input
     // cache) must not abort the enumeration — telegram-sync's backfill cycle
@@ -894,6 +988,9 @@ export class TelegramClientWrapper extends EventEmitter {
             name: chatTitleOf(peer) || 'Unknown',
             type: mapChatType(peer),
             unreadCount: dialog.unreadCount,
+            unreadMark: !!dialog.isManuallyUnread,
+            pinned: !!dialog.isPinned,
+            muteUntil: muteUntilOf(dialog),
           });
         } catch (e) {
           this.logger.warn(`getDialogs: skipping unresolvable peer: ${String(e)}`);
@@ -1091,6 +1188,23 @@ export class TelegramClientWrapper extends EventEmitter {
    * their index, which is what `votePoll`/`pollResults` map back to the option
    * text. `multiple` = Telegram's multiple-answer flag.
    */
+  /** A contact card to a chat. */
+  async sendContact(
+    chatId: string,
+    displayName: string,
+    phone: string,
+    topicId?: number
+  ): Promise<string | null> {
+    if (!this.connected) throw new Error('Not connected to Telegram');
+    const sent = await this.client.sendMedia(
+      toMtcutePeer(chatId),
+      InputMedia.contact({ phone, firstName: displayName }),
+      topicId ? { replyTo: topicId } : undefined
+    );
+    await this.echoOwnSend(sent);
+    return sent?.id ? String(sent.id) : null;
+  }
+
   async sendPoll(
     chatId: string,
     question: string,
@@ -1363,7 +1477,60 @@ export class TelegramClientWrapper extends EventEmitter {
   async getChatMuted(chatId: string): Promise<boolean> {
     if (!this.connected) throw new Error('Not connected to Telegram');
     const [dialog] = await this.client.getPeerDialogs(toMtcutePeer(chatId));
-    return dialog?.isMuted === true;
+    return dialog?.isMuted === true || !!muteUntilOf(dialog);
+  }
+
+  /**
+   * MSG-34: chat-list actions, on Telegram. `delete` is what the app does: a private chat loses its history
+   * (only for this account); a group or channel is left.
+   */
+  async modifyChat(
+    chatId: string,
+    action: TelegramChatAction,
+    muteUntil: Date | null
+  ): Promise<void> {
+    if (!this.connected) throw new Error('Not connected to Telegram');
+    const peer = await this.client.resolvePeer(toMtcutePeer(chatId));
+    const dialogPeer = { _: 'inputDialogPeer', peer } as const;
+    switch (action) {
+      case 'archive':
+        return this.client.archiveChats(peer);
+      case 'unarchive':
+        return this.client.unarchiveChats(peer);
+      case 'pin':
+      case 'unpin':
+        await this.client.call({
+          _: 'messages.toggleDialogPin',
+          peer: dialogPeer,
+          pinned: action === 'pin',
+        });
+        return;
+      case 'mute':
+      case 'unmute':
+        await this.client.call({
+          _: 'account.updateNotifySettings',
+          peer: { _: 'inputNotifyPeer', peer },
+          settings: {
+            _: 'inputPeerNotifySettings',
+            // 2^31-1 is Telegram's «for ever».
+            muteUntil:
+              action === 'unmute'
+                ? 0
+                : muteUntil
+                  ? Math.floor(muteUntil.getTime() / 1000)
+                  : 2147483647,
+          },
+        });
+        return;
+      case 'markRead':
+        return this.markAsRead(chatId);
+      case 'markUnread':
+        return this.client.markChatUnread(peer);
+      case 'delete':
+        if (peer._.startsWith('inputPeerChannel')) return this.client.leaveChat(peer);
+        if (peer._ === 'inputPeerChat') return this.client.leaveChat(peer, { clear: true });
+        return this.client.deleteHistory(peer, { mode: 'delete' });
+    }
   }
 
   /**
@@ -1400,6 +1567,57 @@ export class TelegramClientWrapper extends EventEmitter {
     });
     const total = (members as unknown as { total?: unknown }).total;
     return { participants, total: typeof total === 'number' ? total : participants.length };
+  }
+
+  /**
+   * INFRA-1949: ONE page (max 200) of the users removed from a supergroup or
+   * channel ("Removed users": channelParticipantsKicked). Current state only —
+   * Telegram gives no author, date or reason. `count` is Telegram's total.
+   * A banned channel (not a user) is listed with its title as `firstName`, so
+   * the pages add up to `count`. Basic groups are refused: mtcute ignores the
+   * filter there and would hand back the members as if they were banned.
+   */
+  async getBannedMembers(
+    chatId: string,
+    limit: number = 200,
+    offset: number = 0
+  ): Promise<{ participants: any[]; count: number }> {
+    if (!this.connected) throw new Error('Not connected');
+    const chat = toMtcutePeer(chatId);
+    const peer = await this.client.resolvePeer(chat);
+    if (peer._ !== 'inputPeerChannel' && peer._ !== 'inputPeerChannelFromMessage') {
+      throw new NotSupergroupError();
+    }
+    const members = await this.client.getChatMembers(chat, {
+      limit: Math.min(Math.max(limit, 1), 200),
+      offset: Math.max(offset, 0),
+      type: 'banned',
+    });
+    const participants = members.map(m => {
+      const banned = (m.raw as tl.RawChannelParticipantBanned).peer;
+      if (banned._ !== 'peerUser') {
+        const channel = m._peers.get(banned) as { title?: string; username?: string };
+        return {
+          id: getMarkedPeerId(banned).toString(),
+          firstName: channel.title ?? '',
+          lastName: null,
+          username: channel.username ?? null,
+          isBot: false,
+          deleted: false,
+        };
+      }
+      const u = m.user;
+      return {
+        id: u.id.toString(),
+        firstName: u.firstName,
+        lastName: u.lastName || null,
+        username: u.username || null,
+        isBot: u.isBot,
+        deleted: u.isDeleted,
+      };
+    });
+    const total = (members as unknown as { total?: unknown }).total;
+    return { participants, count: typeof total === 'number' ? total : participants.length };
   }
 
   /**
@@ -1493,7 +1711,9 @@ export class TelegramClientWrapper extends EventEmitter {
         unreadReactionsCount: topic.unreadReactionsCount,
         lastRead: topic.lastRead,
         lastMessage,
-        iconEmoji: topic.iconCustomEmoji ? emojiById.get(topic.iconCustomEmoji.toString()) ?? null : null,
+        iconEmoji: topic.iconCustomEmoji
+          ? (emojiById.get(topic.iconCustomEmoji.toString()) ?? null)
+          : null,
       };
     });
   }
@@ -1586,7 +1806,7 @@ export class TelegramClientWrapper extends EventEmitter {
       updates?: { _: string; message?: { id?: { toString(): string } } }[];
       update?: { _: string; message?: { id?: { toString(): string } } };
     };
-    const list = res?._ === 'updateShort' && res.update ? [res.update] : res?.updates ?? [];
+    const list = res?._ === 'updateShort' && res.update ? [res.update] : (res?.updates ?? []);
     const id = list.find(
       u => (u._ === 'updateNewMessage' || u._ === 'updateNewChannelMessage') && u.message?.id
     )?.message?.id;
@@ -1626,13 +1846,67 @@ export class TelegramClientWrapper extends EventEmitter {
   }
 
   /**
+   * INFRA-2226: the account's installed sticker packs, brief (no stickers: that
+   * would be one getStickerSet per pack). The pack id is its short name.
+   */
+  async listStickerPacks() {
+    if (!this.connected) throw new Error('Not connected');
+    const sets = await this.client.getInstalledStickers();
+    return sets.map(stickerPackSummary);
+  }
+
+  /** One pack (installed or not) with its stickers. */
+  async getStickerPack(id: string) {
+    if (!this.connected) throw new Error('Not connected');
+    const set = await this.client.getStickerSet(id);
+    return {
+      ...stickerPackSummary(set),
+      stickers: set.stickers.map(({ sticker, emoji }) => ({
+        id: sticker.fileId,
+        emoji,
+        mimeType: sticker.mimeType,
+        width: sticker.width,
+        height: sticker.height,
+        thumbnailId: sticker.getThumbnail('m')?.fileId ?? null,
+      })),
+    };
+  }
+
+  /** Bytes of a sticker (or of its thumbnail) by the id `getStickerPack` gave. */
+  async downloadSticker(fileId: string): Promise<Buffer> {
+    if (!this.connected) throw new Error('Not connected');
+    return withDownloadDeadline(async signal => {
+      const client = telegramReadClient(this.client.withParams({ abortSignal: signal }), signal);
+      return Buffer.from(await client.downloadAsBuffer(fileId, { abortSignal: signal }));
+    }, mediaDeadlineMs());
+  }
+
+  /** Portada of a pack: the thumbnail of its first sticker (the sticker if it has none). */
+  async downloadStickerPackIcon(id: string): Promise<Buffer | null> {
+    const first = (await this.getStickerPack(id)).stickers[0];
+    return first ? this.downloadSticker(first.thumbnailId ?? first.id) : null;
+  }
+
+  async setStickerPackInstalled(id: string, installed: boolean): Promise<void> {
+    if (!this.connected) throw new Error('Not connected');
+    const stickerset = { _: 'inputStickerSetShortName' as const, shortName: id };
+    await this.client.call(
+      installed
+        ? { _: 'messages.installStickerSet', stickerset, archived: false }
+        : { _: 'messages.uninstallStickerSet', stickerset }
+    );
+  }
+
+  /**
    * Custom emojis this account can actually use as forum-topic icons: Telegram's
    * default topic-icon pack plus the account's installed custom-emoji packs
    * (messages.getEmojiStickers). Each entry carries the custom-emoji id (decimal
    * string) accepted by `editForumTopic`'s `iconEmojiId` — the picker is never
    * offered an emoji the account cannot use.
    */
-  async getAvailableCustomEmojis(): Promise<{ emojis: { id: string; emoji: string; pack: string }[] }> {
+  async getAvailableCustomEmojis(): Promise<{
+    emojis: { id: string; emoji: string; pack: string }[];
+  }> {
     if (!this.connected) throw new Error('Not connected');
     const inputs: { label: string; input: { system: 'default_topic_icons' } | string }[] = [
       { label: 'Telegram (por defecto)', input: { system: 'default_topic_icons' } },
@@ -2173,6 +2447,30 @@ export class TelegramClientWrapper extends EventEmitter {
     return edit ? { ...edit, source: 'telegram' } : null;
   }
 
+  /**
+   * Keyboard changes of bot messages (DGX-2452). Telegram dispatches them as
+   * edits; a menu step often keeps the same text and only swaps its buttons,
+   * so this is independent of inboundTextEdit's text deduper. Published for
+   * any edit of a message that carries a keyboard now or is authored by a bot
+   * (or via a bot), which covers removing the keyboard too (empty rows).
+   */
+  private inboundKeyboardEdit(message: Message): TelegramKeyboardChange | null {
+    const view = message as unknown as KeyboardEditableMessage;
+    const editDate = view.editDate;
+    if (!editDate) return null;
+    const inlineKeyboard = inlineKeyboardForStorage(rawInlineButtonsOf(message.markup));
+    if (inlineKeyboard.length === 0 && !isBotAuthored(view)) return null;
+    const isOutbound =
+      !!view.isOutgoing || (!!this.selfId && String(view.chat.id) === this.selfId && !view.forward);
+    return {
+      conversationId: String(view.chat.id),
+      telegramMessageId: String(view.id),
+      inlineKeyboard,
+      editDate,
+      isOutbound,
+    };
+  }
+
   private editApi(): TelegramEditApi {
     return {
       selfId: this.selfId,
@@ -2360,8 +2658,40 @@ export class TelegramClientWrapper extends EventEmitter {
   }
 
   /**
+   * Current avatar of a resolved peer (the same candidates peers-photo.v1
+   * has always tried). All shapes share the operation's deadline.
+   */
+  private async downloadPeerAvatar(
+    client: any,
+    peer: any,
+    signal: AbortSignal
+  ): Promise<Buffer | null> {
+    const photo: any = peer.photo;
+    if (!photo) return null;
+    const candidates: any[] = [photo.big, photo.small, photo, photo.fileId];
+    let shapeError: unknown;
+    for (const c of candidates) {
+      if (!c) continue;
+      signal.throwIfAborted();
+      try {
+        const u8 = await client.downloadAsBuffer(c, { abortSignal: signal });
+        if (u8 && u8.length > 0) return Buffer.from(u8);
+      } catch (e) {
+        signal.throwIfAborted();
+        if (isPhotoPrivacyError(e)) throw new TelegramPhotoPrivacyError(e);
+        // Unsupported shapes can still fall back to the next candidate.
+        if (!(e instanceof MtArgumentError) && !(e instanceof MtUnsupportedError)) throw e;
+        shapeError = e;
+      }
+    }
+    if (shapeError) throw shapeError;
+    return null;
+  }
+
+  /**
    * Download the profile photo (big size) of a peer (user OR chat).
-   * Returns null if the peer has no photo or it's not accessible (privacy).
+   * Returns null if the peer has no photo. Throws TelegramPhotoPrivacyError
+   * when Telegram refuses it by privacy.
    */
   async downloadPeerPhoto(peerId: string): Promise<Buffer | null> {
     if (!this.connected) throw new Error('Not connected');
@@ -2369,36 +2699,22 @@ export class TelegramClientWrapper extends EventEmitter {
       const client = telegramReadClient(this.client.withParams({ abortSignal: signal }), signal);
       const peer: any = await this.peerForPhotos(client, peerId);
       signal.throwIfAborted();
-      const photo: any = peer.photo;
-      if (!photo) return null;
-      // All candidate shapes share the operation's deadline.
-      const candidates: any[] = [photo.big, photo.small, photo, photo.fileId];
-      let shapeError: unknown;
-      for (const c of candidates) {
-        if (!c) continue;
-        signal.throwIfAborted();
-        try {
-          const u8 = await client.downloadAsBuffer(c, { abortSignal: signal });
-          if (u8 && u8.length > 0) return Buffer.from(u8);
-        } catch (e) {
-          signal.throwIfAborted();
-          // Unsupported shapes can still fall back to the next candidate.
-          if (!(e instanceof MtArgumentError) && !(e instanceof MtUnsupportedError)) throw e;
-          shapeError = e;
-        }
-      }
-      if (shapeError) throw shapeError;
-      return null;
+      return this.downloadPeerAvatar(client, peer, signal);
     });
   }
 
   /**
    * Download up to `limit` profile photos of a USER (mtcute
    * `getProfilePhotos`), most recent first: `out[0]` is the current profile
-   * photo. Empty array when the user has no accessible photo (privacy).
-   * Animated avatars are skipped: they are not a still jpeg. Chats throw
-   * (getProfilePhotos is user-only). Shares the operation's deadline with all
-   * downloads, like downloadPeerPhoto.
+   * photo. Animated avatars are downloaded through their static JPEG size
+   * (the Photo location mtcute builds from `sizes`; the MP4 in `videoSizes`
+   * is never requested), so they are audited like any other photo.
+   * INFRA-1831: when the album gives no downloadable photo (empty album or a
+   * photo shape mtcute rejects), fall back to the current avatar exactly as
+   * peers-photo.v1 did — the old route served those members. Chats throw
+   * (getProfilePhotos is user-only). Privacy refusals surface as
+   * TelegramPhotoPrivacyError so the route can answer 403 instead of 404.
+   * Shares the operation's deadline with all downloads, like downloadPeerPhoto.
    */
   async downloadPeerPhotos(peerId: string, limit: number): Promise<Buffer[]> {
     if (!this.connected) throw new Error('Not connected');
@@ -2408,19 +2724,31 @@ export class TelegramClientWrapper extends EventEmitter {
       // peerForPhotos resolves it (rebuilding the cache on a miss), like downloadPeerPhoto.
       const peer: any = await this.peerForPhotos(client, peerId);
       signal.throwIfAborted();
-      const photos: readonly any[] = await client.getProfilePhotos(peer, { limit });
+      let photos: readonly any[] = [];
+      try {
+        photos = await client.getProfilePhotos(peer, { limit });
+      } catch (e) {
+        signal.throwIfAborted();
+        if (isPhotoPrivacyError(e)) throw new TelegramPhotoPrivacyError(e);
+        // An album mtcute cannot even parse still has the current avatar below.
+        if (!(e instanceof MtArgumentError) && !(e instanceof MtUnsupportedError)) throw e;
+      }
       const out: Buffer[] = [];
       for (const photo of photos) {
         signal.throwIfAborted();
-        if (photo?.isAnimatedAvatar) continue;
         try {
           const u8 = await client.downloadAsBuffer(photo, { abortSignal: signal });
           if (u8 && u8.length > 0) out.push(Buffer.from(u8));
         } catch (e) {
           signal.throwIfAborted();
+          if (isPhotoPrivacyError(e)) throw new TelegramPhotoPrivacyError(e);
           // An unsupported photo shape skips this photo, not the whole list.
           if (!(e instanceof MtArgumentError) && !(e instanceof MtUnsupportedError)) throw e;
         }
+      }
+      if (out.length === 0) {
+        const avatar = await this.downloadPeerAvatar(client, peer, signal);
+        if (avatar) out.push(avatar);
       }
       return out;
     });
@@ -2552,22 +2880,40 @@ export class TelegramClientWrapper extends EventEmitter {
    * last message (General is the channel's main history) and clears that
    * topic's unread mentions, reactions and poll votes.
    */
-  async markAsRead(chatId: string, topicId?: number): Promise<void> {
+  async markAsRead(chatId: string, topicId?: number, upTo?: number): Promise<void> {
     if (!this.connected) throw new Error('Not connected');
     const target = toMtcutePeer(chatId);
     if (topicId === undefined) {
-      await this.client.readHistory(target);
+      await this.client.readHistory(target, upTo === undefined ? undefined : { maxId: upTo });
+      // MSG-34: reading does not drop a hand-set «unread» mark, and telegram-sync would bring the badge back.
+      try {
+        const peer = await this.client.resolvePeer(target);
+        await this.client.call({
+          _: 'messages.markDialogUnread',
+          peer: { _: 'inputDialogPeer', peer },
+          unread: false,
+        });
+      } catch (e) {
+        this.logger.warn(`markAsRead: unread mark of ${chatId} not cleared: ${String(e)}`);
+      }
       return;
     }
     const [topic] = await this.client.getForumTopicsById(target, [topicId]);
     if (!topic) throw new Error(`Forum topic ${topicId} not found`);
-    const maxId = topic.raw.topMessage;
+    const maxId = Math.min(upTo ?? topic.raw.topMessage, topic.raw.topMessage);
     const peer = await this.client.resolvePeer(target);
     if (topicId === 1) {
       await this.client.readHistory(target, { maxId });
     } else {
-      await this.client.call({ _: 'messages.readDiscussion', peer, msgId: topicId, readMaxId: maxId });
+      await this.client.call({
+        _: 'messages.readDiscussion',
+        peer,
+        msgId: topicId,
+        readMaxId: maxId,
+      });
     }
+    // MSG-42: a partial read leaves mentions, reactions and votes for when the end is reached.
+    if (maxId < topic.raw.topMessage) return;
     if (topic.unreadMentionsCount > 0) {
       await this.client.call({ _: 'messages.readMentions', peer, topMsgId: topicId });
     }
