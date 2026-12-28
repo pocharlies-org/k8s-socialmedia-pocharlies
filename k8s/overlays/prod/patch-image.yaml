@@ -397,7 +397,8 @@ spec:
           # efectivo es el bloque `images:` de kustomization.yaml; esta línea solo se mantiene igual.
           # DGX-2452 23-12: v1.3.263 -> v1.3.283 (Release Production run 51212275602, deploy/prod@c550ba39, build GREEN): escribe metadata.inline_keyboard de los mensajes de bots y consume telegram.MessageKeyboardChanged; el pinner efectivo es el bloque images de kustomization.yaml (PR #743). Digest por crane.
           # MSG-49: v1.3.296 (run 52169469059, deploy/prod@77151fa): tarjetas de contacto en Telegram (#775).
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync:v1.3.296@sha256:7e6462e0311573681022de0815c61cbf618b6e3c385a6e9cfa3866384e917d06
+          # DGX-2262: v1.3.299 (run 52219647903, deploy/prod@ea6be44): reintento acotado de la transcripción fallida (#732).
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync:v1.3.299@sha256:1344ca3f26e2e80fc2ea3c450b9e639b9a2ccf7869d9d4ad67887e84742c7abd
 ---
 apiVersion: apps/v1
 kind: Deployment
