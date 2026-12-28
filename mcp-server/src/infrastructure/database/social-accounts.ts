@@ -85,8 +85,8 @@ export class ConversationResolver {
   /**
    * Canonical conversation for `ref` within `channel:account`, or null.
    * `ref` may be the opaque id, the external id, or a contact alias.
-   * A row that exists but belongs to ANOTHER account is returned as-is so
-   * callers can refuse it explicitly (see belongsTo).
+   * A row of ANOTHER account is returned only when no alias of this one
+   * matches, so callers can refuse it explicitly (see belongsTo).
    */
   async resolve(
     channel: AccountChannel,
@@ -103,8 +103,9 @@ export class ConversationResolver {
         [ref, accountId]
       )
     ).rows;
-    if (rows.length === 0) {
-      rows = (
+    // Another account's row under the same phone must not hide our own alias.
+    if (rows[0]?.account_id !== accountId) {
+      const aliased = (
         await this.db.query(
           `SELECT c.* FROM social_contact_aliases al
              JOIN conversations c
@@ -114,6 +115,7 @@ export class ConversationResolver {
           [accountId, ref]
         )
       ).rows;
+      if (aliased.length) rows = aliased;
     }
     let row: ConversationRow | undefined = rows[0];
     for (let hop = 0; row?.merged_into && hop < MAX_HOPS; hop++) {
