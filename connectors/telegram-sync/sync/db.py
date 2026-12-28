@@ -153,14 +153,26 @@ UPDATE messages m SET metadata = (
     'transcription_attempts', 0,
     'transcription_stored_requeue', true
   )
+  || CASE WHEN m.metadata->>'transcription_error' LIKE '%Server error ''5%'
+            OR m.metadata->>'transcription_error' LIKE '%Client error ''429%'
+            OR m.metadata->>'transcription_error' LIKE '%timed out%'
+       THEN jsonb_build_object('transcription_stored_requeue_server', true)
+       ELSE '{}'::jsonb END
 )
 WHERE m.platform = 'telegram' AND m.account = $1
   AND (m.metadata->>'needs_transcription')::text = 'true'
   AND m.metadata->>'transcription_status' = 'failed'
   AND COALESCE((m.metadata->>'transcription_attempts')::int, 0) >= $2
-  AND (m.metadata->>'transcription_error' = 'message_deleted'
-       OR m.metadata->>'transcription_error' LIKE 'download:%')
-  AND NOT (m.metadata ? 'transcription_stored_requeue')
+  AND (
+    ((m.metadata->>'transcription_error' = 'message_deleted'
+      OR m.metadata->>'transcription_error' LIKE 'download:%')
+     AND NOT (m.metadata ? 'transcription_stored_requeue'))
+    OR
+    ((m.metadata->>'transcription_error' LIKE '%Server error ''5%'
+      OR m.metadata->>'transcription_error' LIKE '%Client error ''429%'
+      OR m.metadata->>'transcription_error' LIKE '%timed out%')
+     AND NOT (m.metadata ? 'transcription_stored_requeue_server'))
+  )
   AND EXISTS (
     SELECT 1 FROM attachments a WHERE a.message_id = m.id
       AND COALESCE(NULLIF(BTRIM(a.file_url), ''), NULLIF(BTRIM(to_jsonb(a)->>'storage_key'), '')) IS NOT NULL
@@ -169,8 +181,10 @@ WHERE m.platform = 'telegram' AND m.account = $1
 
 
 async def requeue_stored_media_transcriptions(pool: asyncpg.Pool, account: str) -> int:
-    """One-time recovery: rows abandoned as message_deleted/download when their
-    media is already stored can be transcribed from the stored file (DGX-2262)."""
+    """One-time recovery per failure class: rows abandoned as message_deleted/
+    download (connector lost the media) or by a transient STT backend error
+    (HTTP 5xx/429/timeout) when their media is already stored can be transcribed
+    from the stored file (DGX-2262)."""
     async with pool.acquire() as conn:
         result = await conn.execute(REQUEUE_STORED_MEDIA_SQL, account, MAX_TRANSCRIPTION_ATTEMPTS)
     count = int(result.split()[-1]) if result else 0
