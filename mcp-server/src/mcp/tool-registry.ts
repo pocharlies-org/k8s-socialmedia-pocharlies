@@ -393,7 +393,9 @@ export const SOCIAL_TOOL_REGISTRY: readonly SocialToolDefinition[] = [
     description:
       'List the users removed (banned) from a Telegram supergroup or channel, what Telegram ' +
       'shows as "Removed users". Telegram only. Current state: whoever was unbanned or ' +
-      'readmitted is not listed, and Telegram gives no author, date or reason of a ban. ' +
+      'readmitted is not listed. kickedBy (id of the admin who removed them, with kickedByName ' +
+      'and kickedByUsername when known) and date (as Telegram sends it, not guaranteed to be ' +
+      'the time of the ban) may be null; Telegram gives no reason. ' +
       'count is the total; page with offset until it is reached. The account needs the ban ' +
       'permission in the chat.',
     effect: 'read',

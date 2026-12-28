@@ -402,6 +402,7 @@ export function createRouter(
    * Telegram's total; page with `offset` until it is reached.
    */
   // CONTRACT: http.telegram-connector.chats-banned.v1
+  // CONTRACT: http.telegram-connector.chats-banned.v2
   router.get(
     '/chats/:id/banned',
     chatParam,
