@@ -8,7 +8,7 @@ exactly once per sync instance, under the correct account namespace. No second
 Telegram session is opened here.
 
 Caveats (inherent to the connector's NATS contract):
-  - core NATS, at-most-once: events lost while this consumer is down are
+  - core NATS, at-most-once: messages lost while this consumer is down are
     recovered by history.run's periodic backfill, not replayed here.
   - `telegram.MessageDeleted` has no backfill: a delete lost while either side
     is down stays unflagged. Edit/reaction events are not published.

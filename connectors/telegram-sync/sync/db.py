@@ -27,7 +27,7 @@ def account_key(raw_id: str) -> str:
     return raw_id if ACCOUNT == "personal" else f"{ACCOUNT}:{raw_id}"
 
 
-# Only sync_state is owned by telegram-sync; messages/conversations/participants already exist
+# Only the telegram_sync_* tables are owned by telegram-sync; messages/conversations/participants already exist
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS telegram_sync_state (
     chat_id BIGINT PRIMARY KEY,

@@ -10,6 +10,7 @@ class of failures). All Telegram reads/writes go through the connector's HTTP AP
   - media bytes        -> GET  /api/v1/messages/media/:chatId/:msgId      (HMAC)
   - profile photos     -> GET  /api/v1/peers/:id/photo                    (HMAC)
   - identity           -> GET  /api/v1/me                                 (HMAC)
+  - deleted-id check   -> POST /api/v1/messages/deleted                   (HMAC)
   - outbound send      -> POST /api/public/send/:chatId                   (open, in-cluster)
   - liveness           -> GET  /health                                    (open)
 
