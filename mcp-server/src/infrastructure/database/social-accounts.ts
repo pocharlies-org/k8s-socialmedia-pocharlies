@@ -103,8 +103,9 @@ export class ConversationResolver {
         [ref, accountId]
       )
     ).rows;
-    if (rows.length === 0) {
-      rows = (
+    // Another account's row under the same phone must not hide our own alias.
+    if (rows[0]?.account_id !== accountId) {
+      const aliased = (
         await this.db.query(
           `SELECT c.* FROM social_contact_aliases al
              JOIN conversations c
@@ -114,6 +115,7 @@ export class ConversationResolver {
           [accountId, ref]
         )
       ).rows;
+      if (aliased.length) rows = aliased;
     }
     let row: ConversationRow | undefined = rows[0];
     for (let hop = 0; row?.merged_into && hop < MAX_HOPS; hop++) {
