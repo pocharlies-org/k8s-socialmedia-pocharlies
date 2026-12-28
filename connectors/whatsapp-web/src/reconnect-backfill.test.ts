@@ -211,12 +211,24 @@ const probeAnchor: Rows = [
   },
 ];
 
-function silentClient(fetchCalls: FetchCall[], phoneAnswer: 'messages' | 'empty' | 'none') {
+function silentClient(
+  fetchCalls: FetchCall[],
+  phoneAnswer: 'messages' | 'empty' | 'none',
+  serverPing: 'ok' | 'fail' | 'absent' = 'absent',
+  pingCalls: any[] = []
+) {
   const { client } = makeClientWithSock(fetchCalls);
   const reconnects: string[] = [];
   priv(client).reconnectNow = async (reason: string) => {
     reconnects.push(reason);
   };
+  if (serverPing !== 'absent') {
+    priv(client).sock.query = async (node: any) => {
+      pingCalls.push(node);
+      if (serverPing === 'fail') throw new Error('Timed out waiting for response to query');
+      return { tag: 'iq', attrs: { id: node?.attrs?.id, type: 'result' } };
+    };
+  }
   if (phoneAnswer !== 'none') {
     // The phone's messaging-history.set lands through the stream: settle the waiter.
     priv(client).sock.fetchMessageHistory = async (count: number, key: any, ts: number) => {
@@ -235,7 +247,7 @@ function silentClient(fetchCalls: FetchCall[], phoneAnswer: 'messages' | 'empty'
   return { client, reconnects };
 }
 
-test('connected but silent: an answered probe keeps the session, an unanswered one reconnects; one check per window; 0 disables it', async () => {
+test('connected but silent: an answered probe keeps the session; a timeout reconnects only if the server ping also fails; one check per window; 0 disables it', async () => {
   const restoreEnv = useBackfillEnv({
     CONNECTOR_ACCOUNT: 'professional',
     WA_RECONNECT_STALE_MESSAGES_MINUTES: '120',
@@ -263,14 +275,27 @@ test('connected but silent: an answered probe keeps the session, an unanswered o
     assert.deepEqual(kept.reconnects, [], 'an answered probe keeps the session');
     assert.equal(priv(kept.client).forceBackfillOnNextOpen, false, 'and asks for no catch-up');
 
-    // The 01-12 incident: CONNECTED, silent, the probe never comes back.
+    // The 01-12 incident: CONNECTED, silent, the phone does not answer and the
+    // socket is unreachable at the server too.
     const lost: FetchCall[] = [];
-    const dead = silentClient(lost, 'none');
+    const dead = silentClient(lost, 'none', 'fail');
     priv(dead.client).lastLiveMessageAt = Date.now() - 3 * 60 * 60 * 1000;
     await priv(dead.client).runWatchdog();
-    assert.equal(dead.reconnects.length, 1, 'an unanswered probe forces a reconnect');
+    assert.equal(
+      dead.reconnects.length,
+      1,
+      'an unanswered probe plus failed server ping reconnects'
+    );
     assert.match(dead.reconnects[0], /no live messages/);
     assert.equal(priv(dead.client).forceBackfillOnNextOpen, true, 'with its catch-up');
+
+    // A closed websocket forces a reconnect even if the ping stub would answer.
+    const closed: FetchCall[] = [];
+    const down = silentClient(closed, 'none', 'ok');
+    priv(down.client).sock.ws = { isOpen: false };
+    priv(down.client).lastLiveMessageAt = Date.now() - 3 * 60 * 60 * 1000;
+    await priv(down.client).runWatchdog();
+    assert.equal(down.reconnects.length, 1, 'a closed websocket forces a reconnect');
 
     // Bounded: a second tick inside the same stale window neither probes nor loops.
     await priv(dead.client).runWatchdog();
@@ -282,20 +307,24 @@ test('connected but silent: an answered probe keeps the session, an unanswered o
     restoreEnv();
   }
 
-  // A probe that throws (socket gone) is a failed probe, not a crash.
+  // A probe that throws (socket gone) is checked against the server too.
   const restoreThrow = useBackfillEnv({
     CONNECTOR_ACCOUNT: 'professional',
     WA_RECONNECT_STALE_MESSAGES_MINUTES: '120',
   });
   const { restore: restorePool } = stubPool(sql => (isAnchorSelect(sql) ? probeAnchor : []));
   try {
-    const failing = silentClient([], 'none');
+    const failing = silentClient([], 'none', 'fail');
     priv(failing.client).sock.fetchMessageHistory = async () => {
       throw new Error('Connection Closed');
     };
     priv(failing.client).lastLiveMessageAt = Date.now() - 3 * 60 * 60 * 1000;
     await priv(failing.client).runWatchdog();
-    assert.equal(failing.reconnects.length, 1, 'a probe error forces the reconnect');
+    assert.equal(
+      failing.reconnects.length,
+      1,
+      'a probe error with a dead server forces the reconnect'
+    );
   } finally {
     restorePool();
     restoreThrow();
@@ -332,6 +361,33 @@ test('connected but silent: an empty messaging-history.set answer still proves t
     await priv(client).runWatchdog();
     assert.equal(probe.length, 1, 'silence sends the probe');
     assert.deepEqual(reconnects, [], 'an empty answer keeps the session');
+    assert.equal(priv(client).forceBackfillOnNextOpen, false, 'and asks for no catch-up');
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+test('connected but silent: when the phone does not answer history but the server ping answers, the session is kept', async () => {
+  const restoreEnv = useBackfillEnv({
+    CONNECTOR_ACCOUNT: 'professional',
+    WA_RECONNECT_STALE_MESSAGES_MINUTES: '120',
+    WA_RECONNECT_BACKFILL_BATCH_TIMEOUT_MS: '5',
+  });
+  resetDurableStoreStateForTests();
+  const { restore } = stubPool(sql => (isAnchorSelect(sql) ? probeAnchor : []));
+  try {
+    const probe: FetchCall[] = [];
+    const pings: any[] = [];
+    const { client, reconnects } = silentClient(probe, 'none', 'ok', pings);
+    priv(client).lastLiveMessageAt = Date.now() - 3 * 60 * 60 * 1000;
+    await priv(client).runWatchdog();
+    assert.equal(probe.length, 1, 'silence sends the history probe');
+    assert.equal(pings.length, 1, 'the timeout falls back to a server ping');
+    assert.equal(pings[0].attrs.to, 's.whatsapp.net', 'the ping goes to WhatsApp');
+    assert.equal(pings[0].attrs.xmlns, 'w:p', 'same ping stanza as Baileys keepalive');
+    assert.equal(pings[0].content[0].tag, 'ping');
+    assert.deepEqual(reconnects, [], 'a live server keeps the session when the phone is silent');
     assert.equal(priv(client).forceBackfillOnNextOpen, false, 'and asks for no catch-up');
   } finally {
     restore();

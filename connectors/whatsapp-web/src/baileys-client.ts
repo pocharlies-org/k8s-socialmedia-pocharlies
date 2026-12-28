@@ -1731,6 +1731,9 @@ interface HistoryBatchAnswer {
   oldestByChat: Map<string, { key: WAMessageKey; timestampMs: number }>;
 }
 
+/** Outcome of the silent-session probe (INFRA-2201). */
+type StreamProbeResult = 'answered' | 'server-alive' | 'unreachable';
+
 export class BaileysClient extends EventEmitter {
   private sock: WASocket | null = null;
   private archiveSnapshotSync: {
@@ -2862,12 +2865,17 @@ export class BaileysClient extends EventEmitter {
       ) {
         this.lastStaleCheckAt = now;
         const silentMin = Math.round((now - this.lastLiveMessageAt) / 60_000);
-        if (await this.probeLiveStream()) {
-          this.logger.info(`WhatsApp silent for ${silentMin}m but the stream answered — kept`);
+        const probe = await this.probeLiveStream();
+        if (probe !== 'unreachable') {
+          this.logger.info(
+            probe === 'answered'
+              ? `WhatsApp silent for ${silentMin}m but the stream answered — kept`
+              : `WhatsApp silent for ${silentMin}m; history probe got no answer from the phone but the server ping answered — kept`
+          );
           return;
         }
         this.logger.warn(
-          `WhatsApp connected but no live message for ${silentMin}m and the probe got no answer — forcing reconnect`
+          `WhatsApp connected but no live message for ${silentMin}m and neither the probe nor the server ping answered — forcing reconnect`
         );
         // DGX-2122: the hole is the stale window, not the seconds the forced
         // close lasts — the downtime gate would otherwise skip this catch-up.
@@ -9508,26 +9516,59 @@ export class BaileysClient extends EventEmitter {
   }
 
   /**
-   * INFRA-1740: does the message stream still deliver? Ask the phone for ONE
-   * message of the most active chat: the answer comes back through the same
-   * stream that stalled on 01-12 while pings still passed, so an answer proves
-   * delivery and a timeout or an error does not. A catch-up already in flight
-   * is the stream being exercised: leave it alone.
+   * INFRA-1740 / INFRA-2201: does the message stream still deliver? Ask the
+   * phone for ONE message of the most active chat: its answer comes back
+   * through the same stream that stalled on 01-12, so an answer (even an empty
+   * `messaging-history.set`) proves delivery and keeps the session.
+   *
+   * A phone-side history answer depends on the primary phone being online; a
+   * timeout only means the phone did not answer. So on timeout or error the
+   * socket is checked against WhatsApp itself with the same server IQ ping
+   * Baileys sends as keepalive: answered = the connection is alive (the phone
+   * is asleep/offline), failed or websocket closed = the socket is stuck or
+   * down and a reconnect is forced. A catch-up already in flight is the stream
+   * being exercised: leave it alone.
    */
-  private async probeLiveStream(): Promise<boolean> {
-    if (this.reconnectBackfillInFlight || this.pendingHistoryBatch) return true;
+  private async probeLiveStream(): Promise<StreamProbeResult> {
+    if (this.reconnectBackfillInFlight || this.pendingHistoryBatch) return 'answered';
     try {
       const [anchor] = await this.loadRecentChatAnchors(1);
-      if (!anchor) return false;
-      const requestJid = await this.historyRequestJid(anchor.remote_jid, anchor.wa_chat_id);
-      const batch = await this.requestHistoryBatch(
-        this.historyAnchorKey(anchor, requestJid),
-        Math.floor(Number(anchor.message_timestamp_ms) / 1000),
-        1
-      );
-      return batch.answered;
+      if (anchor) {
+        const requestJid = await this.historyRequestJid(anchor.remote_jid, anchor.wa_chat_id);
+        const batch = await this.requestHistoryBatch(
+          this.historyAnchorKey(anchor, requestJid),
+          Math.floor(Number(anchor.message_timestamp_ms) / 1000),
+          1
+        );
+        if (batch.answered) return 'answered';
+      }
     } catch (e: any) {
       this.logger.warn(`stream probe failed: ${e?.message || e}`);
+    }
+    return (await this.pingServer()) ? 'server-alive' : 'unreachable';
+  }
+
+  /**
+   * Round-trip to WhatsApp's own server (same `w:p` ping as Baileys keepalive,
+   * through the same inbound frame dispatcher) so a probe timeout caused by the
+   * phone being offline is not mistaken for a stuck socket.
+   */
+  private async pingServer(): Promise<boolean> {
+    const sock = this.sock as any;
+    if (!sock?.query) return false;
+    if (sock.ws && sock.ws.isOpen === false) return false;
+    try {
+      await sock.query(
+        {
+          tag: 'iq',
+          attrs: { to: 's.whatsapp.net', type: 'get', xmlns: 'w:p' },
+          content: [{ tag: 'ping', attrs: {} }],
+        },
+        this.historyBatchTimeoutMs
+      );
+      return true;
+    } catch (e: any) {
+      this.logger.warn(`stream probe server ping failed: ${e?.message || e}`);
       return false;
     }
   }
