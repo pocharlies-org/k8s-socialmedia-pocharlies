@@ -157,6 +157,7 @@ export class TelegramEventPublisher {
     }
 
     try {
+      // CONTRACT: nats.telegram.message-deleted.v1
       this.nc.publish('telegram.MessageDeleted', this.sc.encode(JSON.stringify(event)));
     } catch (error) {
       this.logger.error(`Failed to publish delete event: ${String(error)}`);

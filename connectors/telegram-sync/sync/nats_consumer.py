@@ -30,6 +30,7 @@ from sync.connector_client import ConnectorClient
 logger = logging.getLogger(__name__)
 
 SUBJECT = "telegram.MessageReceived"
+# CONTRACT: nats.telegram.message-deleted.v1
 DELETED_SUBJECT = "telegram.MessageDeleted"
 
 
