@@ -26,24 +26,28 @@ except ImportError:  # CI installs only asyncpg; history pulls the HTTP client
 class FakePool:
     def __init__(self):
         self.marked = []
-        self.done = False
+        self.done = set()
 
     @asynccontextmanager
     async def acquire(self):
         yield self
 
-    async def fetchval(self, *_):
-        return 1 if self.done else None
-
     async def fetch(self, sql, account, *args):
         if sql == db.LIVE_IDS_SQL:
-            return [{"chat_id": "-1001", "ids": [1, 2, 3]}]
+            return [{"chat_id": c, "ids": [1, 2, 3]}
+                    for c in ("-1001", "-1002") if c not in self.done]
         ids, chat = args
         self.marked.append((account, ids, chat))
         return [{"wa_message_id": f"tg_{chat}_{i}"} for i in ids]
 
-    async def execute(self, *_):
-        self.done = True
+    async def execute(self, _sql, _account, chat_id):
+        self.done.add(chat_id)
+
+
+class Throttled(Exception):
+    class response:
+        status_code = 429
+        headers = {"Retry-After": "0"}
 
 
 class Connector:
@@ -51,6 +55,10 @@ class Connector:
 
     async def deleted_ids(self, chat_id, ids):
         self.calls += 1
+        if self.calls == 1:
+            raise Throttled()
+        if chat_id == "-1002":
+            raise RuntimeError("peer not found")
         return [2]
 
 
@@ -60,13 +68,15 @@ class DeletedMessagesTest(unittest.TestCase):
         asyncio.run(db.mark_deleted(pool, [7], None))
         self.assertEqual(pool.marked, [("personal", ["7"], None)])
 
-    def test_check_marks_only_missing_ids_and_runs_once(self):
+    def test_check_waits_on_rate_limit_and_retries_only_failed_chats(self):
         history.DELAY_BETWEEN_CHATS = 0
         pool, connector = FakePool(), Connector()
         asyncio.run(history.check_deleted_once(connector, pool))
         asyncio.run(history.check_deleted_once(connector, pool))
         self.assertEqual(pool.marked, [("personal", ["2"], "-1001")])
-        self.assertEqual(connector.calls, 1)
+        self.assertEqual(pool.done, {"-1001"})
+        # 429 + retry of -1001, then -1002 in each of the two cycles
+        self.assertEqual(connector.calls, 4)
 
 
 if __name__ == "__main__":

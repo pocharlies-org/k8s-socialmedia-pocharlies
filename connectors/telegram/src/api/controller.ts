@@ -1068,6 +1068,7 @@ export function createRouter(
         }
         res.json({ deleted: await client.findDeletedMessages(chatId, messageIds) });
       } catch (error) {
+        if (respondRateLimit(res, error)) return;
         logger.error(`Error checking deleted messages: ${String(error)}`);
         res.status(500).json({ error: 'Failed to check deleted messages' });
       }

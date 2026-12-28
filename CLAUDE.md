@@ -180,9 +180,9 @@ el servidor lo rechaza, y todo cambio del fichero sube la anotación `nats-confi
 ## Mensajes borrados en Telegram (INFRA-2285)
 
 Telegram solo manda ids. El conector publica `telegram.MessageDeleted` y `telegram-sync` marca
-`is_deleted`/`deleted_at`/`status` (el contenido se conserva). Lo indexado antes se revisa UNA vez por
-cuenta al terminar el primer ciclo de backfill (`POST /api/v1/messages/deleted` del conector; marca en
-`telegram_sync_deleted_check`; borrar la fila repite la pasada). Los ids y el recuento salen en el log
+`is_deleted`/`deleted_at`/`status` (el contenido se conserva). Lo indexado antes se revisa una vez por
+chat al terminar el ciclo de backfill (`POST /api/v1/messages/deleted` del conector, espera el
+`Retry-After` de un 429; marca en `telegram_sync_deleted_chats`; un chat que falla se reintenta). Los ids y el recuento salen en el log
 de `telegram-sync` (`Marked deleted`, `Deleted check:`). Con el conector caído lo recupera `catchUp` (estado mtcute persistido);
 con `telegram-sync` caído lo entrega JetStream al volver.
 

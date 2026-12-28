@@ -52,9 +52,11 @@ CREATE TABLE IF NOT EXISTS telegram_sync_state (
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
-CREATE TABLE IF NOT EXISTS telegram_sync_deleted_check (
-    account TEXT PRIMARY KEY,
-    done_at TIMESTAMPTZ DEFAULT NOW()
+CREATE TABLE IF NOT EXISTS telegram_sync_deleted_chats (
+    account TEXT,
+    chat_id TEXT,
+    done_at TIMESTAMPTZ DEFAULT NOW(),
+    PRIMARY KEY (account, chat_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_messages_tg_transcription
@@ -154,6 +156,8 @@ SELECT metadata->>'telegram_chat_id' AS chat_id,
  WHERE platform = 'telegram' AND account = $1 AND is_deleted IS NOT TRUE
    AND metadata->>'telegram_chat_id' IS NOT NULL
    AND metadata->>'telegram_message_id' IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM telegram_sync_deleted_chats d
+                    WHERE d.account = $1 AND d.chat_id = messages.metadata->>'telegram_chat_id')
  GROUP BY 1
 """
 

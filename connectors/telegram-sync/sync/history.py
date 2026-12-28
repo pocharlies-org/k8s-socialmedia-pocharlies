@@ -123,37 +123,48 @@ async def import_chat(connector: ConnectorClient, pool: asyncpg.Pool, dialog: di
 
 
 async def check_deleted_once(connector: ConnectorClient, pool: asyncpg.Pool) -> None:
-    """One pass per account over what was indexed before delete events existed."""
+    """One pass per chat over what was indexed before delete events existed.
+
+    A chat is recorded only once all its batches answered; failed ones are retried
+    on the next cycle."""
     async with pool.acquire() as conn:
-        if await conn.fetchval(
-            "SELECT 1 FROM telegram_sync_deleted_check WHERE account = $1", db.ACCOUNT
-        ):
-            return
         chats = await conn.fetch(db.LIVE_IDS_SQL, db.ACCOUNT)
+    if not chats:
+        return
 
     checked = deleted = failed = 0
     for row in chats:
         chat_id, ids = row["chat_id"], row["ids"]
         try:
-            for i in range(0, len(ids), BATCH_SIZE):
+            i = 0
+            while i < len(ids):
+                await asyncio.sleep(DELAY_BETWEEN_CHATS)
                 batch = ids[i:i + BATCH_SIZE]
-                gone = await connector.deleted_ids(chat_id, batch)
+                try:
+                    gone = await connector.deleted_ids(chat_id, batch)
+                except Exception as e:
+                    response = getattr(e, "response", None)
+                    if response is None or response.status_code != 429:
+                        raise
+                    wait = float(response.headers.get("Retry-After") or 30)
+                    logger.info("deleted check: Telegram rate limit, waiting %ss", wait)
+                    await asyncio.sleep(wait)
+                    continue
                 checked += len(batch)
                 if gone:
                     deleted += len(await db.mark_deleted(pool, gone, int(chat_id)))
-                await asyncio.sleep(DELAY_BETWEEN_CHATS)
+                i += BATCH_SIZE
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    "INSERT INTO telegram_sync_deleted_chats (account, chat_id) VALUES ($1, $2) "
+                    "ON CONFLICT DO NOTHING", db.ACCOUNT, chat_id,
+                )
         except Exception as e:
             failed += 1
             logger.warning("deleted check failed for chat %s: %s", chat_id, e)
 
     logger.info("Deleted check: %s messages checked, %s marked deleted, %s of %s chats failed",
                 checked, deleted, failed, len(chats))
-    if checked or not failed:
-        async with pool.acquire() as conn:
-            await conn.execute(
-                "INSERT INTO telegram_sync_deleted_check (account) VALUES ($1) "
-                "ON CONFLICT DO NOTHING", db.ACCOUNT,
-            )
 
 
 async def run(pool: asyncpg.Pool, connector: ConnectorClient) -> None:
