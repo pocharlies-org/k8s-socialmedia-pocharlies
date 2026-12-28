@@ -85,8 +85,8 @@ export class ConversationResolver {
   /**
    * Canonical conversation for `ref` within `channel:account`, or null.
    * `ref` may be the opaque id, the external id, or a contact alias.
-   * A row that exists but belongs to ANOTHER account is returned as-is so
-   * callers can refuse it explicitly (see belongsTo).
+   * A row of ANOTHER account is returned only when no alias of this one
+   * matches, so callers can refuse it explicitly (see belongsTo).
    */
   async resolve(
     channel: AccountChannel,
