@@ -530,6 +530,12 @@ async def complete_transcription(pool: asyncpg.Pool, msg_id: MessageId, text: st
         )
 
 
+NEXT_TRANSCRIPTION_ATTEMPTS_SQL = (
+    "SELECT COALESCE((metadata->>'transcription_attempts')::int, 0) + 1 "
+    "FROM messages WHERE id = $1 FOR UPDATE"
+)
+
+
 async def fail_transcription(pool: asyncpg.Pool, msg_id: MessageId, error: str, increment_attempts: bool = True) -> int:
     """Record a failed attempt. Returns the attempts count so far (0 when not counted)."""
     # $2 must be cast explicitly: as a jsonb_build_object value arg its type is
@@ -545,10 +551,7 @@ async def fail_transcription(pool: asyncpg.Pool, msg_id: MessageId, error: str, 
             )
             return 0
         async with conn.transaction():
-            attempts = await conn.fetchval(
-                "SELECT COALESCE((metadata->>'transcription_attempts')::int, 0) + 1 "
-                "FROM messages WHERE id = $1 FOR UPDATE", msg_id
-            )
+            attempts = await conn.fetchval(NEXT_TRANSCRIPTION_ATTEMPTS_SQL, msg_id)
             next_at = None
             if attempts is not None and attempts < MAX_TRANSCRIPTION_ATTEMPTS:
                 next_at = (
