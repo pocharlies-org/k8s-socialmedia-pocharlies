@@ -370,7 +370,12 @@ export function createRouter(
       try {
         const chats = await client.getCommonChats(req.params.id);
         if (!chats) {
-          res.status(422).json({ error: 'Saved Messages has no groups in common', failureClass: 'unsupported_channel' });
+          res
+            .status(422)
+            .json({
+              error: 'Saved Messages has no groups in common',
+              failureClass: 'unsupported_channel',
+            });
           return;
         }
         res.json({ chats, total: chats.length });
