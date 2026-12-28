@@ -10,6 +10,7 @@ class of failures). All Telegram reads/writes go through the connector's HTTP AP
   - media bytes        -> GET  /api/v1/messages/media/:chatId/:msgId      (HMAC)
   - profile photos     -> GET  /api/v1/peers/:id/photo                    (HMAC)
   - identity           -> GET  /api/v1/me                                 (HMAC)
+  - deleted-id check   -> POST /api/v1/messages/deleted                   (HMAC)
   - outbound send      -> POST /api/public/send/:chatId                   (open, in-cluster)
   - liveness           -> GET  /health                                    (open)
 
@@ -166,6 +167,16 @@ class ConnectorClient:
                 or int(message.get("telegramMessageId", 0)) != msg_id):
             raise ValueError("connector returned a different Telegram message")
         return message
+
+    async def deleted_ids(self, chat_id: str, message_ids: list[int]) -> list[int]:
+        body = {"chatId": str(chat_id), "messageIds": message_ids}
+        r = await self._client.post(
+            f"{self.base_url}/api/v1/messages/deleted",
+            content=_compact(body).encode(),
+            headers={**self._sign(body), "content-type": "application/json"},
+        )
+        r.raise_for_status()
+        return r.json()["deleted"]
 
     async def download_media(self, chat_id: str, msg_id: int) -> Optional[bytes]:
         """Raw media bytes for a message, or None if it has no downloadable media."""

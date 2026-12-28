@@ -20,7 +20,9 @@ the connector publishes while this process is down is delivered when it comes
 back; history.run's 30-min backfill stays as the safety net. Without JetStream
 the old core subscription (at-most-once) is used and logged.
 
-Caveat: no delete/reaction events are published, so those are not captured.
+`telegram.MessageDeleted` flags rows deleted (no backfill; a connector with
+persisted state replays missed ones through catchUp). Reaction events are not
+published.
 """
 from __future__ import annotations
 
@@ -44,7 +46,9 @@ SUBJECT = "telegram.MessageReceived"
 EDIT_SUBJECT = "telegram.MessageEdited"
 # CONTRACT: nats.telegram-connector.message-keyboard-changed.v1
 KEYBOARD_SUBJECT = "telegram.MessageKeyboardChanged"
-STREAM_SUBJECTS = [SUBJECT, EDIT_SUBJECT, KEYBOARD_SUBJECT]
+# CONTRACT: nats.telegram.message-deleted.v1
+DELETED_SUBJECT = "telegram.MessageDeleted"
+STREAM_SUBJECTS = [SUBJECT, EDIT_SUBJECT, KEYBOARD_SUBJECT, DELETED_SUBJECT]
 # CONTRACT: nats.telegram-sync.jetstream-stream.v1
 STREAM = "telegram"
 # 72 h / 256 MiB: a sync down for a weekend still catches up; older is the backfill's.
@@ -155,6 +159,13 @@ async def _handle_keyboard(event: dict, pool: asyncpg.Pool, account: str) -> Non
     )
 
 
+async def _handle_deleted(event: dict, pool: asyncpg.Pool, account: str) -> None:
+    if (event.get("account") or "personal") != account:
+        return
+    # A raise is redelivered by JetStream.
+    await db.mark_deleted(pool, event["messageIds"], event.get("channelId"))
+
+
 async def run(pool: asyncpg.Pool, connector: ConnectorClient, account: str) -> None:
     """Connect to NATS and stream realtime events until cancelled. nats-py
     auto-reconnects; we only retry the INITIAL connect."""
@@ -204,6 +215,14 @@ async def run(pool: asyncpg.Pool, connector: ConnectorClient, account: str) -> N
             return
         await _handle_keyboard(event, pool, account)
 
+    async def _deleted_cb(msg):
+        try:
+            event = json.loads(msg.data)
+        except Exception as e:
+            logger.warning("bad NATS delete payload: %s", e)
+            return
+        await _handle_deleted(event, pool, account)
+
     try:
         js = nc.jetstream()
         try:
@@ -243,12 +262,27 @@ async def run(pool: asyncpg.Pool, connector: ConnectorClient, account: str) -> N
         await js.subscribe(KEYBOARD_SUBJECT, durable=f"telegram-sync-{account}-keyboard",
                            stream=STREAM, cb=_keyboard_cb,
                            config=ConsumerConfig(max_deliver=MAX_DELIVER))
+        await js.subscribe(DELETED_SUBJECT, durable=f"telegram-sync-{account}-deleted",
+                           stream=STREAM, cb=_deleted_cb,
+                           config=ConsumerConfig(max_deliver=MAX_DELIVER))
         logger.info("JetStream durable consumers attached for account=%s", account)
     except Exception as e:
         logger.warning("JetStream unavailable (%s): core subscribe, at-most-once", e)
         await nc.subscribe(SUBJECT, cb=_cb)
         await nc.subscribe(EDIT_SUBJECT, cb=_edit_cb)
         await nc.subscribe(KEYBOARD_SUBJECT, cb=_keyboard_cb)
+        await nc.subscribe(DELETED_SUBJECT, cb=_deleted_cb)
+
+    async def _deleted_cb(msg):
+        try:
+            event = json.loads(msg.data)
+            if (event.get("account") or "personal") != account:
+                return
+            await db.mark_deleted(pool, event["messageIds"], event.get("channelId"))
+        except Exception as e:
+            logger.error("delete event failed: %s (%s)", e, msg.data)
+
+    await nc.subscribe(DELETED_SUBJECT, cb=_deleted_cb)
 
     # Keep the task alive forever; nats-py handles reconnects under the hood.
     try:
