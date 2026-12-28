@@ -2,7 +2,7 @@
   "schemaVersion": "2.0",
   "service": "socialmedia",
   "digestAlgorithm": "sha256",
-  "digest": "sha256:ba7d5fc32840a360d496b267cb2613df25da5e3a9abda61a5f76d27202ae6209",
+  "digest": "sha256:362b594a63fe242cee794158ed5bba8447e305251a3cc0af264d4225bce3379f",
   "tools": [
     {
       "name": "social_approve_draft",
@@ -4597,7 +4597,7 @@
     {
       "name": "social_list_banned_members",
       "title": "List banned members",
-      "description": "List the users removed (banned) from a Telegram supergroup or channel, what Telegram shows as \"Removed users\". Telegram only. Current state: whoever was unbanned or readmitted is not listed, and Telegram gives no author, date or reason of a ban. count is the total; page with offset until it is reached. The account needs the ban permission in the chat.",
+      "description": "List the users removed (banned) from a Telegram supergroup or channel, what Telegram shows as \"Removed users\". Telegram only. Current state: whoever was unbanned or readmitted is not listed. kickedBy (id of the admin who removed them, with kickedByName and kickedByUsername when known) and date (as Telegram sends it, not guaranteed to be the time of the ban) may be null; Telegram gives no reason. count is the total; page with offset until it is reached. The account needs the ban permission in the chat.",
       "effect": "read",
       "authScope": "social.read",
       "capability": "participants.banned",

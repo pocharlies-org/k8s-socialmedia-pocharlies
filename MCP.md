@@ -160,8 +160,9 @@ invite_link_unavailable`; nobody invited → `invite_not_sent`.
   WhatsApp's list). `changed: false` means it already was so.
 - `social_list_banned_members` (read, Telegram only; `target`, `limit` ≤ 200,
   `offset`): the users removed from a supergroup or channel ("Removed users"),
-  with the total in `count`. Current state only; Telegram gives no author, date
-  or reason.
+  with the total in `count`. Current state only; each one carries `kickedBy`
+  (plus `kickedByName`/`kickedByUsername` when known) and `date` as Telegram
+  sends it (the exact ban time is only in the admin log), or null; no reason.
 - `social_star_message` (`messageId`, `star: true|false`; `target` optional):
   only this account sees it, in the phone's Starred messages.
   `social_list_starred` (read): the account's starred messages, newest star

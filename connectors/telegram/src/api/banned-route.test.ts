@@ -34,6 +34,8 @@ function banned(id: number, username: string | null) {
   };
 }
 
+const NO_AUTHOR = { kickedBy: null, kickedByName: null, kickedByUsername: null, date: null };
+
 const serve = connectorFixture(SECRET, afterEach);
 const get = (base: string, path: string) => getFirmado(base, path, SECRET);
 
@@ -56,6 +58,7 @@ test('pages with offset up to count; a user with and without username', async ()
     username: null,
     isBot: false,
     deleted: false,
+    ...NO_AUTHOR,
   });
 
   const second = await get(base, `/api/v1/chats/${CHAT}/banned?offset=200`);
@@ -89,8 +92,42 @@ test('a removed channel is listed by its title instead of breaking the page', as
       username: 'spamchan',
       isBot: false,
       deleted: false,
+      ...NO_AUTHOR,
     },
   ]);
+});
+
+test('kicked_by and date come out, with the admin name when the response carries it', async () => {
+  const fake = new FakeMtcute();
+  fake.total = 2;
+  const known = banned(1, null);
+  const unknown = banned(2, null);
+  fake.pages = [
+    [
+      {
+        ...known,
+        raw: { ...known.raw, kickedBy: 77, date: 1_700_000_000 },
+        _peers: { has: () => true, get: () => ({ firstName: 'Eb', username: 'eb' }) },
+      },
+      {
+        ...unknown,
+        raw: { ...unknown.raw, kickedBy: 88, date: 1_700_000_000 },
+        _peers: { has: () => false },
+      },
+    ],
+  ];
+  const base = await serve(fake);
+
+  const r = await get(base, `/api/v1/chats/${CHAT}/banned`);
+  const [first, second] = r.body.participants as Array<Record<string, unknown>>;
+  const pick = (p: Record<string, unknown>) => [
+    p.kickedBy,
+    p.kickedByName,
+    p.kickedByUsername,
+    p.date,
+  ];
+  assert.deepEqual(pick(first), ['77', 'Eb', 'eb', '2023-11-14T22:13:20.000Z']);
+  assert.deepEqual(pick(second), ['88', null, null, '2023-11-14T22:13:20.000Z']);
 });
 
 test('a basic group is refused: mtcute would return its members as banned', async () => {

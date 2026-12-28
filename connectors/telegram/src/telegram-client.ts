@@ -462,6 +462,23 @@ function muteUntilOf(dialog: unknown): string | null {
   return until && until * 1000 > Date.now() ? new Date(until * 1000).toISOString() : null;
 }
 
+/** INFRA-2322: who removed a banned participant, and the record's date. */
+function kickAuthorOf(raw: tl.RawChannelParticipantBanned, peers: unknown) {
+  // The admin's user comes along in the response; `.get` throws if it did not.
+  const index = peers as { has?: (p: tl.TypePeer) => boolean; get: (p: tl.TypePeer) => unknown };
+  const peer: tl.TypePeer = { _: 'peerUser', userId: raw.kickedBy };
+  const admin =
+    raw.kickedBy && index?.has?.(peer)
+      ? (index.get(peer) as { firstName?: string; lastName?: string; username?: string })
+      : null;
+  return {
+    kickedBy: raw.kickedBy ? raw.kickedBy.toString() : null,
+    kickedByName: [admin?.firstName, admin?.lastName].filter(Boolean).join(' ') || null,
+    kickedByUsername: admin?.username ?? null,
+    date: raw.date ? new Date(raw.date * 1000).toISOString() : null,
+  };
+}
+
 function mapChatType(peer: Peer | undefined | null): TelegramMessage['chatType'] {
   if (!peer) return 'private';
   if (peer.type === 'user') return 'private';
@@ -1592,7 +1609,9 @@ export class TelegramClientWrapper extends EventEmitter {
   /**
    * INFRA-1949: ONE page (max 200) of the users removed from a supergroup or
    * channel ("Removed users": channelParticipantsKicked). Current state only —
-   * Telegram gives no author, date or reason. `count` is Telegram's total.
+   * Telegram gives no reason. `kickedBy` and `date` are the record's kicked_by and
+   * date as sent (null when absent); the exact ban time is only in the admin log.
+   * `count` is Telegram's total.
    * A banned channel (not a user) is listed with its title as `firstName`, so
    * the pages add up to `count`. Basic groups are refused: mtcute ignores the
    * filter there and would hand back the members as if they were banned.
@@ -1614,7 +1633,9 @@ export class TelegramClientWrapper extends EventEmitter {
       type: 'banned',
     });
     const participants = members.map(m => {
-      const banned = (m.raw as tl.RawChannelParticipantBanned).peer;
+      const raw = m.raw as tl.RawChannelParticipantBanned;
+      const banned = raw.peer;
+      const author = kickAuthorOf(raw, m._peers);
       if (banned._ !== 'peerUser') {
         const channel = m._peers.get(banned) as { title?: string; username?: string };
         return {
@@ -1624,6 +1645,7 @@ export class TelegramClientWrapper extends EventEmitter {
           username: channel.username ?? null,
           isBot: false,
           deleted: false,
+          ...author,
         };
       }
       const u = m.user;
@@ -1634,6 +1656,7 @@ export class TelegramClientWrapper extends EventEmitter {
         username: u.username || null,
         isBot: u.isBot,
         deleted: u.isDeleted,
+        ...author,
       };
     });
     const total = (members as unknown as { total?: unknown }).total;
