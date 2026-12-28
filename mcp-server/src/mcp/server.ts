@@ -895,10 +895,7 @@ export class MCPServer {
         }
         this.requireChannel(args, 'whatsapp');
         return this.handleListDrafts({
-          chatId: accountKey(
-            normalizeAccount(this.account(args)),
-            this.whatsAppProviderTarget(args)
-          ),
+          chatId: await this.whatsAppDraftChatId(args),
           status: args.status,
         });
       case 'getDigest':
@@ -972,10 +969,7 @@ export class MCPServer {
       case 'createDraft':
         this.requireChannel(args, 'whatsapp');
         return this.handleDraftReply({
-          chatId: accountKey(
-            normalizeAccount(this.account(args)),
-            this.whatsAppProviderTarget(args)
-          ),
+          chatId: await this.whatsAppDraftChatId(args),
           messageId: args.messageId,
           lastN: args.lastN,
           tone: args.tone,
@@ -1326,6 +1320,15 @@ export class MCPServer {
     const accountIdValue = normalizeAccount(this.account(args));
     const raw = this.string(args, field);
     return this.whatsAppProviderJid(raw, accountIdValue, field);
+  }
+
+  /** Drafts are filed under the indexed conversation, not the phone that names it. */
+  private async whatsAppDraftChatId(args: Record<string, any>): Promise<string> {
+    const account = normalizeAccount(this.account(args));
+    return accountKey(
+      account,
+      await this.whatsAppIndexChatId(account, this.whatsAppProviderTarget(args))
+    );
   }
 
   /** Validate the selected namespace, then remove it before calling Baileys. */

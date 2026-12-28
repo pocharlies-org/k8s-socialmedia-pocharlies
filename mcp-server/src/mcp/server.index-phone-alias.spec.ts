@@ -35,14 +35,26 @@ function server() {
     searchService: { searchDetailed: search },
     logger: { error: jest.fn() },
   });
+  const drafts = {
+    listDrafts: jest.fn(async () => []),
+    createDraft: jest.fn(async () => ({ id: 'd1', content: 'x', status: 'DRAFT' })),
+  };
+  Object.assign(instance as unknown as Record<string, unknown>, { draftService: drafts });
   const run = (name: string, args: Record<string, unknown>) =>
     (instance as any).executeCanonicalTool(
       SOCIAL_TOOL_REGISTRY.find(tool => tool.name === name),
-      { channel: 'whatsapp', accountId: 'professional', readSource: 'index', ...args }
+      JSON.parse(
+        JSON.stringify({
+          channel: 'whatsapp',
+          accountId: 'professional',
+          readSource: 'index',
+          ...args,
+        })
+      )
     ) as Promise<{ isError?: boolean; structuredContent: Record<string, any> }>;
   const messageReads = () =>
     db.calls.filter(([sql]) => /FROM messages/.test(sql)).map(([, params]) => params[0]);
-  return { run, search, messageReads };
+  return { run, search, drafts, messageReads };
 }
 
 describe('WhatsApp index reads by phone', () => {
@@ -62,6 +74,15 @@ describe('WhatsApp index reads by phone', () => {
     const { run, search } = server();
     await run('social_search_messages', { query: 'hola', target: '34600000001@c.us' });
     expect(search).toHaveBeenCalledWith('hola', expect.objectContaining({ chatId: lid }));
+  });
+
+  it('lists and creates drafts on that thread', async () => {
+    const { run, drafts } = server();
+    const target = '34600000001@c.us';
+    await run('social_list_drafts', { target });
+    expect(drafts.listDrafts).toHaveBeenCalledWith(lid, undefined);
+    await run('social_create_draft', { target, readSource: undefined });
+    expect(drafts.createDraft).toHaveBeenCalledWith(lid, expect.anything(), undefined, undefined);
   });
 
   it('is not_found for an unknown phone and for another account', async () => {
