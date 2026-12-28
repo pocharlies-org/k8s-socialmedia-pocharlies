@@ -203,7 +203,9 @@ test('action spellings normalise; star is not a chat action', () => {
   assert.equal(normalizeChatModifyAction('unread'), 'markUnread');
   assert.equal(normalizeChatModifyAction(' Archive '), 'archive');
   assert.equal(normalizeChatModifyAction('star'), null);
-  assert.equal(normalizeChatModifyAction('delete'), null);
+  assert.equal(normalizeChatModifyAction('delete'), 'delete');
+  const lastMessages = [{ key: { id: 'M1', remoteJid: '34600000000@c.us' }, messageTimestamp: 1 }];
+  assert.deepEqual(buildChatModification('delete', { lastMessages }), { delete: true, lastMessages });
   assert.equal(normalizeChatModifyAction(3), null);
 });
 

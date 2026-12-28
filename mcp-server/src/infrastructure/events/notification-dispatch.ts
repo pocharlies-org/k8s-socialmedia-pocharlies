@@ -13,7 +13,8 @@
  * ver chat-mute.ts. Las urgentes (`nivel=urgente`, pago-alerta) no pasan por aquí: alertas-client
  * fija siempre `nivel: 'normal'`.
  */
-import { connect, NatsConnection, Subscription, ConnectionOptions } from 'nats';
+import { NatsConnection, Subscription, ConnectionOptions } from 'nats';
+import { connectNats as connect } from '@mcp-socialmedia/shared';
 import { Pool } from 'pg';
 import * as fs from 'fs';
 import pino from 'pino';
@@ -47,6 +48,7 @@ export function parseMensajeEntrante(subject: string, data: Uint8Array): Inbound
   if (!text || typeof event.conversationId !== 'string' || !event.conversationId) return null;
   if (subject === 'whatsapp.MessageReceived') {
     if (event.fromMe) return null; // nuestro propio móvil/operador: no nos avisamos a nosotros mismos
+    if (event.offline) return null; // INFRA-1947: recuperado tras un corte; solo despierta la mesa
     return {
       // El conector publica el jid pelado; la BD lo guarda namespaced por cuenta (migración 002).
       chatId: accountKey(event.account || 'personal', event.conversationId),

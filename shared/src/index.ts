@@ -12,6 +12,7 @@ export * from './utils/idempotency-key';
 export * from './types/events';
 export * from './session-store';
 export * from './utils/account-key';
+export * from './utils/nats-connect';
 export * from './utils/dashboard-notifier';
 
 /** Compatibility facade used by connectors that publish ephemeral dashboard events. */

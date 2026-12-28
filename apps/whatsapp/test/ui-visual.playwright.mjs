@@ -111,9 +111,6 @@ function apiResponse(url, request, requestLog) {
   if (url.pathname === '/api/chats') return { chats: chats[account] || [] };
   if (url.pathname === '/api/chat-actions' && method === 'POST') return { confirmed: true };
   if (url.pathname === '/api/messages') return { messages: messages[chat] || [] };
-  if (url.pathname === '/api/ai/session') return { sessionId: 'fixture-session', messages: [] };
-  if (url.pathname === '/api/ai/proposals') return { proposals: [] };
-  if (url.pathname === '/api/ai/chat') return { text: 'Respuesta IA fixture para revisar.', sessionId: 'fixture-session' };
   if (url.pathname === '/api/send') return { ok: true, messageId: 'fixture-send' };
   if (url.pathname === '/api/upload') return { ok: true, messageId: 'fixture-upload' };
   return { error: `Unexpected fixture route: ${url.pathname}` };
@@ -438,48 +435,20 @@ async function assertMessageSafetyAndMedia(page) {
   return assertMediaPlayback(page);
 }
 
-async function assertComposerAndAi(page, requestLog) {
+async function assertComposer(page, requestLog) {
   const sends = () => requestLog.filter(entry => entry.path === '/api/send').length;
-  const sendCountBeforeAi = sends();
+  const sendCountBefore = sends();
   await page.locator('#message').fill('draft-alpha');
   assert.equal(await page.locator('#message').inputValue(), 'draft-alpha', 'composer did not preserve typed draft');
-
-  await page.locator('#ai-toggle').click();
-  await page.locator('#ai-panel').waitFor({ state: 'visible' });
-  await page.locator('#ai-prompt').waitFor();
-  assert.equal((await page.locator('#ai-panel-title').textContent()).trim(), 'Social Media Agent', 'the agent panel is not titled Social Media Agent');
-  assert.equal(await page.locator('#ai-panel input, #ai-panel select').count(), 0, 'the agent panel exposes configuration controls');
-  assert.equal((await page.locator('#ai-panel').innerText()).includes('Asistente privado'), false, 'the agent panel keeps the private assistant label');
-  await page.locator('#ai-prompt').fill('Resume este fixture');
-  await page.locator('#ai-send').click();
-  await page.locator('.ai-bubble-in').getByText('Respuesta IA fixture').waitFor();
-  const aiRequest = requestLog.findLast(entry => entry.path === '/api/ai/chat');
-  assert.match(aiRequest?.body?.turnId || '', /^[0-9a-f-]{36}$/i);
-  assert.deepEqual(aiRequest?.body, { account: 'alpha', chat: 'alpha-chat', message: 'Resume este fixture', allowPropose: true, allowSend: true, stream: true, turnId: aiRequest.body.turnId });
-  assert.equal(await page.locator('#ai-use-draft').isEnabled(), true, 'AI draft action stayed disabled');
-  await page.locator('#ai-use-draft').click();
-  assert.equal(await page.locator('#message').inputValue(), 'draft-alpha\n\nRespuesta IA fixture para revisar.', 'the draft action did not extend the typed draft');
-  assert.equal(sends(), sendCountBeforeAi, 'AI draft unexpectedly sent a WhatsApp message');
 
   await page.locator('#message').fill('mocked composer send');
   await page.locator('#composer').evaluate(form => form.requestSubmit());
   await page.waitForFunction(() => document.querySelector('#message')?.value === '');
   const sendEntries = requestLog.filter(entry => entry.path === '/api/send');
-  assert.equal(sendEntries.length, sendCountBeforeAi + 1, 'composer did not use the mocked send endpoint');
+  assert.equal(sendEntries.length, sendCountBefore + 1, 'composer did not use the mocked send endpoint');
   assert.equal(sendEntries.at(-1)?.body?.text, 'mocked composer send', 'composer payload changed unexpectedly');
 
-  const sendsBeforeDraft = sends();
-  await page.locator('#suggest').click();
-  await page.waitForFunction(() => document.querySelector('#message')?.value === 'Respuesta IA fixture para revisar.');
-  assert.equal(sends(), sendsBeforeDraft, 'Proponer mensaje sent a WhatsApp message');
-  const draftRequest = requestLog.findLast(entry => entry.path === '/api/ai/chat');
-  assert.equal(draftRequest?.body?.allowPropose, true, 'Proponer mensaje did not request a scoped proposal grant');
-  assert.equal(draftRequest?.body?.allowSend, false, 'Proponer mensaje requested direct sending');
-  assert.match(draftRequest?.body?.message || '', /Propón un mensaje/, 'Proponer mensaje did not ask the agent session');
-
   await page.locator('#message').fill('draft-alpha-restored');
-  if (await page.locator('#ai-panel').isVisible()) await page.locator('#ai-close').click();
-  await page.locator('#ai-panel').waitFor({ state: 'hidden' });
 }
 
 function enableAllAutoDownloads() {
@@ -546,7 +515,6 @@ async function runDesktop(browser, baseUrl) {
   page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url());
-    if (url.pathname === '/api/ai/sessions') await new Promise(resolve => setTimeout(resolve, 40));
     if (url.pathname === '/api/send' && holdNextSend) {
       holdNextSend = false;
       await sendGate;
@@ -564,7 +532,7 @@ async function runDesktop(browser, baseUrl) {
   const pollingMedia = await assertPollingPreservesMedia(page);
   const recorderFailure = await assertRecorderConstructorFailure(page);
   await assertPendingSendAccountSwitch(page, sendControls);
-  await assertComposerAndAi(page, requestLog);
+  await assertComposer(page, requestLog);
   assertNoOverflow(await viewportMetrics(page), 'desktop chat');
   await page.screenshot({ path: path.join(outputDir, 'desktop-chat-1440x675.png') });
 

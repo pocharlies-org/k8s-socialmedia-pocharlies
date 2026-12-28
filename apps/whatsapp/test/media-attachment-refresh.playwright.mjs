@@ -20,7 +20,7 @@ const server = createServer(async (request, response) => {
   const account = url.searchParams.get('account') || 'personal';
   if (request.method !== 'GET') {
     // Opening a chat marks it read; only delivery endpoints indicate a new send.
-    if (['/api/send', '/api/upload', '/api/messages/reply', '/api/messages/compose', '/api/compose', '/api/share', '/api/ai/chat'].includes(url.pathname)) sends += 1;
+    if (['/api/send', '/api/upload', '/api/messages/reply', '/api/messages/compose', '/api/compose', '/api/share'].includes(url.pathname)) sends += 1;
     response.writeHead(200, {'content-type':'application/json'}).end('{}');
     return;
   }

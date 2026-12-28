@@ -1,6 +1,12 @@
 import { ConnectorClient, type Participante } from './connector-client';
 import type { EstadoDb } from './estado';
-import { auditadosDesde, estadoModeracion, reingresosHoy, type EstadoModeracion } from './estado';
+import {
+  auditadosDesde,
+  estadoModeracion,
+  reingresosHoy,
+  type EstadoModeracion,
+  type VeredictoActual,
+} from './estado';
 
 /**
  * Informe diario a Dani (C5), por la cuenta personal.
@@ -9,10 +15,12 @@ import { auditadosDesde, estadoModeracion, reingresosHoy, type EstadoModeracion 
  *   incumplidores — sin_cara de hoy: expulsados por B tras su aviso (C3).
  *   reingresos    — readmisiones CONFIRMADAS hoy por la lista de
  *                   participantes (C4, savage_actions confirmado=true).
- *   pendientes    — no_auditar de hoy: sin veredicto usable (504, modelo, no
- *                   parseable); se reintentan en la proxima pasada.
- *   ambiguedades  — dudoso de hoy: sin foto visible para la cuenta o foto que
- *                   el modelo no pudo decidir.
+ *   pendientes    — fallos tecnicos de hoy, cada uno con su causa: no_auditar
+ *                   (sin foto para el bot ni para personal, 403 privacidad,
+ *                   504 plazo, error de descarga, modelo). No son juicios del
+ *                   modelo y no se presentan como ambiguedad (INFRA-1831).
+ *   ambiguedades  — dudoso real del modelo: la foto existe pero no permite
+ *                   decidir.
  *   candidatos    — INFRA-1756: incumplidores dentro del grupo con user_id y
  *                   motivo, pendientes de la confirmacion de Dani (la pasada
  *                   ya no expulsa por si sola).
@@ -38,6 +46,13 @@ export interface ApartadosInforme {
    * candidato `sin_cara` dentro del grupo sin `dm` ni `ban` sale en `sinAccion`.
    */
   moderacion?: EstadoModeracion;
+}
+
+/** Causa que la pasada guardo con el veredicto (INFRA-1831). */
+function causaTecnica(v: VeredictoActual): string | null {
+  const texto = (v.rawText ?? '').replace(/\s+/g, ' ').trim();
+  if (!texto) return null;
+  return texto.length > 120 ? `${texto.slice(0, 117)}...` : texto;
 }
 
 export function construirInforme(d: ApartadosInforme): string {
@@ -128,8 +143,15 @@ export async function reunirInforme(
         : undefined,
     incumplidores: hoy.filter(v => v.verdict === 'sin_cara').map(v => nombre(v.userId)),
     reingresos: reingresos.map(nombre),
-    pendientes: hoy.filter(v => v.verdict === 'no_auditar').map(v => nombre(v.userId)),
-    ambiguedades: hoy.filter(v => v.verdict === 'dudoso').map(v => nombre(v.userId)),
+    pendientes: hoy
+      .filter(v => v.verdict === 'no_auditar')
+      .map(v => {
+        const causa = causaTecnica(v);
+        return causa ? `${nombre(v.userId)} — ${causa}` : nombre(v.userId);
+      }),
+    ambiguedades: hoy
+      .filter(v => v.verdict === 'dudoso')
+      .map(v => nombre(v.userId)),
     moderacion,
   };
 }
@@ -153,16 +175,50 @@ export async function chatInforme(
   return String(me.id);
 }
 
+/** Telegram rechaza mensajes de mas de 4096 caracteres; margen de 4000. */
+const INFORME_TEXTO_MAX = 4000;
+
+/** Trocea por lineas en partes <= `max`; una linea mas larga se corta en bruto. */
+function trocearTexto(texto: string, max = INFORME_TEXTO_MAX): string[] {
+  if (texto.length <= max) return [texto];
+  const partes: string[] = [];
+  let actual = '';
+  for (const linea of texto.split('\n')) {
+    const pieza = actual ? `${actual}\n${linea}` : linea;
+    if (pieza.length <= max) {
+      actual = pieza;
+      continue;
+    }
+    if (actual) {
+      partes.push(actual);
+      actual = '';
+    }
+    let resto = linea;
+    while (resto.length > max) {
+      partes.push(resto.slice(0, max));
+      resto = resto.slice(max);
+    }
+    actual = resto;
+  }
+  if (actual) partes.push(actual);
+  return partes;
+}
+
 export async function enviarInforme(
   personal: ConnectorClient,
   chatId: string,
   texto: string
 ): Promise<void> {
-  const res = await personal.post(`/messages/${encodeURIComponent(chatId)}`, { text: texto });
-  if (res.status !== 200) {
-    throw new Error(`informe no enviado status=${res.status} ${JSON.stringify(res.json ?? '')}`);
+  const partes = trocearTexto(texto);
+  for (let i = 0; i < partes.length; i++) {
+    const res = await personal.post(`/messages/${encodeURIComponent(chatId)}`, { text: partes[i] });
+    if (res.status !== 200) {
+      throw new Error(`informe no enviado status=${res.status} ${JSON.stringify(res.json ?? '')}`);
+    }
+    console.log(
+      `informe enviado chat=${chatId} parte=${i + 1}/${partes.length} total=${partes[i].length}`
+    );
   }
-  console.log(`informe enviado chat=${chatId} total=${texto.length}`);
 }
 
 /**

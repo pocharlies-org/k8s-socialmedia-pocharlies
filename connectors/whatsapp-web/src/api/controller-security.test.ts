@@ -150,7 +150,7 @@ test('parameterized chat mutations validate input and enforce both sending locks
       { method: 'modify', args: [chat, 'star', true, [{ id: 'S1', fromMe: true }]] },
       { method: 'modify', args: [chat, 'unstar', false, [{ id: 'S1', fromMe: true }]] },
       { method: 'disappearing', args: [chat, 86400, { actor: undefined }] },
-      { method: 'read', args: [chat] },
+      { method: 'read', args: [chat, undefined] },
     ]);
   } finally {
     await app.close();

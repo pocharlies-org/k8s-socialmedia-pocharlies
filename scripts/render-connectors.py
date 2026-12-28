@@ -105,7 +105,9 @@ SYNAPSE_EVENTOS_URL_ENV = _env(
 # reaction-snapshot) there, HMAC-signed with CONNECTOR_SHARED_SECRET (envFrom
 # whatsapp-mcp-secrets, sourced from 1Password Connect). DGX-291 repointed the
 # consumers: the dashboard serves no /api/messages anymore and is not a proxy.
-DASHBOARD_URL_ENV = _env("DASHBOARD_URL", "http://dgx-messages.messages.svc.cluster.local")
+# MSG-16: port 8001, not 80. dgx-messages' NetworkPolicy drops the connectors on the general
+# port (every `/_connector/typing` failed with `fetch failed`); the private listener serves typing.
+DASHBOARD_URL_ENV = _env("DASHBOARD_URL", "http://dgx-messages.messages.svc.cluster.local:8001")
 # DGX-2187: the reaction-snapshot callback goes to dgx-messages' private listener
 # (service dgx-messages, port 8001 — dgx-messages#201), which serves ONLY
 # POST /api/messages/_connector/reaction-snapshot. Only the telegram connectors
@@ -122,6 +124,14 @@ DASHBOARD_REACTION_URL_ENV = _env(
 DASHBOARD_ACCOUNT_STATE_URL_ENV = _env(
     "DASHBOARD_ACCOUNT_STATE_URL", "http://dgx-messages.messages.svc.cluster.local:8001"
 )
+
+
+def _nats_env(user):
+    # INFRA-1758: credencial por cliente (usuarios en k8s/base/nats-server.conf).
+    key = "NATS_PASSWORD_" + user.upper().replace("-", "_")
+    return [_env("NATS_USER", user), _secret_env("NATS_PASSWORD", "whatsapp-mcp-nats", key)]
+
+
 DB_ENV = _env(
     "DATABASE_URL",
     "postgresql://$(DB_USER):$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp",
@@ -209,6 +219,7 @@ def render_whatsapp(account):
             "@shared-valkey-master.databases.svc.cluster.local:6379/0",
         ),
         NATS_ENV,
+        *_nats_env("whatsapp"),
         # DGX-291: whatsapp-web forwards typing to the messaging service via
         # shared/notifyDashboard; without DASHBOARD_URL the notifier is a no-op.
         DASHBOARD_URL_ENV,
@@ -387,6 +398,7 @@ def render_telegram(account):
     # a keyed send without it is refused (503), an unkeyed one never opens it.
     c_env = [
         NATS_ENV,
+        *_nats_env("telegram"),
         DASHBOARD_URL_ENV,
         DASHBOARD_REACTION_URL_ENV,
         # DGX-2192 P5: announce connection state to the account-state callback (8001).
@@ -453,7 +465,7 @@ def render_telegram(account):
         },
     }
 
-    s_env = [NATS_ENV, DB_ENV]
+    s_env = [NATS_ENV, *_nats_env("telegram-sync"), DB_ENV]
     if d["connectorAccountEnv"]:
         s_env.append(_env("CONNECTOR_ACCOUNT", aid))
     s_env.append(_env("CONNECTOR_BASE_URL", f"http://{cname}.{SVC}:3002"))

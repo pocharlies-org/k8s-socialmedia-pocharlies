@@ -74,7 +74,7 @@
     border-right: 0;
   }
 
-  .chat-sidebar-header, .conversation-header, .ai-panel-header, .feature-archive-title {
+  .chat-sidebar-header, .conversation-header, .feature-archive-title {
     flex: 0 0 calc(64px + var(--mobile-safe-area-top));
     padding-top: var(--mobile-safe-area-top);
     padding-bottom: 0;
@@ -101,19 +101,12 @@
   }
 
   .composer::before { bottom: max(12px, var(--mobile-viewport-bottom-inset, var(--mobile-safe-area-bottom))); }
-  .ai-composer { padding-bottom: max(10px, var(--mobile-viewport-bottom-inset, var(--mobile-safe-area-bottom))); }
-  .ai-composer::before { bottom: max(10px, var(--mobile-viewport-bottom-inset, var(--mobile-safe-area-bottom))); }
 
   .message-input textarea::placeholder {
     white-space: nowrap;
     text-overflow: ellipsis;
   }
 
-  .ai-panel, body.chat-open .ai-panel {
-    left: 0;
-    width: 100%;
-    max-width: 100%;
-  }
 
   .rail-settings .rail-popover {
     inset: var(--mobile-viewport-top, 0px) var(--mobile-safe-area-right) auto var(--mobile-safe-area-left);

@@ -55,6 +55,18 @@ def _edit(n: int) -> dict:
     }
 
 
+def _keyboard(n: int) -> dict:
+    return {
+        "eventType": "TelegramMessageKeyboardChanged",
+        "account": "personal",
+        "conversationId": "-1001234567890",
+        "telegramMessageId": str(1000 + n),
+        "inlineKeyboard": [[{"type": "callback", "text": "Siguiente", "dataB64": "bXA6Mg=="}]],
+        "editDate": "2026-12-12T10:06:00Z",
+        "isOutbound": False,
+    }
+
+
 async def _run_sync_until(cond, timeout: float = 10.0) -> None:
     task = asyncio.create_task(nats_consumer.run(None, None, "personal"))
     try:
@@ -73,6 +85,7 @@ async def _run_sync_until(cond, timeout: float = 10.0) -> None:
 def test_events_published_while_sync_is_down_are_consumed_when_it_returns(monkeypatch):
     inserted: list[dict] = []
     edited: list[dict] = []
+    keyboarded: list[dict] = []
 
     async def fake_insert(pool, **kwargs):
         inserted.append(kwargs)
@@ -82,8 +95,13 @@ def test_events_published_while_sync_is_down_are_consumed_when_it_returns(monkey
         edited.append(kwargs)
         return 1
 
+    async def fake_keyboard(pool, **kwargs):
+        keyboarded.append(kwargs)
+        return 1
+
     monkeypatch.setattr(db, "insert_message_ex", fake_insert)
     monkeypatch.setattr(db, "mark_message_edited", fake_edit)
+    monkeypatch.setattr(db, "apply_keyboard_change", fake_keyboard)
     monkeypatch.setenv("NATS_URL", NATS_URL)
 
     async def scenario():
@@ -119,12 +137,21 @@ def test_events_published_while_sync_is_down_are_consumed_when_it_returns(monkey
         await nc.publish(nats_consumer.SUBJECT,
                          json.dumps(_event(3, account="professional")).encode())
         await nc.publish(nats_consumer.EDIT_SUBJECT, json.dumps(_edit(1)).encode())
+        await nc.publish(nats_consumer.KEYBOARD_SUBJECT, json.dumps(_keyboard(1)).encode())
         await nc.flush()
         await nc.close()
 
         # 3. The sync comes back and must get what was published in the gap.
-        await _run_sync_until(lambda: len(inserted) >= 2 and len(edited) >= 1)
+        await _run_sync_until(
+            lambda: len(inserted) >= 2 and len(edited) >= 1 and len(keyboarded) >= 1
+        )
 
     asyncio.run(scenario())
     assert sorted(k["content"] for k in inserted) == ["synthetic 1", "synthetic 2"], inserted
     assert [k["content"] for k in edited] == ["synthetic 1 edited"], edited
+    assert keyboarded == [{
+        "chat_id": -1001234567890,
+        "telegram_message_id": 1001,
+        "inline_keyboard": [[{"type": "callback", "text": "Siguiente", "dataB64": "bXA6Mg=="}]],
+        "edited_at": "2026-12-12T10:06:00.000Z",
+    }]

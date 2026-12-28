@@ -33,6 +33,10 @@ export interface BridgeConfig {
   meCacheTtlMs: number;
   /** Health/status HTTP port. */
   port: number;
+  /** INFRA-1947: POST /eventos of the gateway (in-cluster). Empty => no wake. */
+  eventosUrl: string;
+  /** Own key of producer `whatsapp-orca`; optional so the forward never depends on it. */
+  eventosSecret: string;
 }
 
 /**
@@ -44,6 +48,7 @@ export function loadConfig(): BridgeConfig {
   const natsCaCert = optionalEnv('NATS_CA_CERT', '');
   const gatewayWebhookUrl = httpUrl('GATEWAY_WEBHOOK_URL', requireEnv('GATEWAY_WEBHOOK_URL'), true);
   const connectorUrl = httpUrl('CONNECTOR_URL', requireEnv('CONNECTOR_URL'));
+  const eventos = optionalEnv('SYNAPSE_EVENTOS_URL', '');
 
   return {
     natsUrl: optionalEnv('NATS_URL', 'nats://localhost:4222'),
@@ -58,6 +63,8 @@ export function loadConfig(): BridgeConfig {
     dedupMax: intEnv('DEDUP_MAX', 50_000),
     meCacheTtlMs: intEnv('ME_CACHE_TTL_MS', 600_000),
     port: intEnv('PORT', 3006),
+    eventosUrl: eventos ? httpUrl('SYNAPSE_EVENTOS_URL', eventos) : '',
+    eventosSecret: optionalEnv('SYNAPSE_EVENTOS_SECRET', ''),
   };
 }
 

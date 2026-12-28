@@ -10,7 +10,7 @@
 |---|---|---|---|
 | `whatsapp-connector` (Baileys, :3001), `telegram-connector` (gramjs, :3002), `telegram-sync` (telethon, :3080), `instagram-connector` (:3003) | `connectors/*` | imágenes por `tag@digest` (p. ej. instagram `sha-985a199ea567@sha256:38c14176…`; pool `v1.3.57`) | ArgoCD app `socialmedia` |
 | `mcp-server` (:3000) y `mcp-sse` (:3010), superficie en `contracts/socialmedia-tools.json` | `mcp-server/src` | digest del `mcp-server`, compartido con los CronJobs de digest | ídem |
-| Puente Synapse | `connectors/whatsapp-synapse-bridge` | digest | ídem |
+| Puente Synapse (webhook de mensajes y, INFRA-1947, despertar de la mesa `soporte-skirmshop` por `eventos.orca.wake`; lo recuperado tras un corte llega como `whatsapp.MessageReceived` con `offline: true` y solo despierta la mesa) | `connectors/whatsapp-synapse-bridge` | digest | ídem |
 | Workers residentes por evento: `brain-windows` (ventanas → `brain_window.*`, despierta con el `pg_notify('brain_windows_changes')` de la migración 045, SC-5926) y `whatsapp-voice-transcribe` (consume `eventos.whatsapp.voice.pending`, DGX-1640) | `mcp-server/src/jobs/brain-windows.ts`, `voice-transcribe-worker.ts`; `k8s/base/manifest.yaml`, `whatsapp-voice.yaml` | el pin de `mcp-server` | ídem (Deployment `replicas: 1`; nada de CronJob que relea por reloj) |
 | API de emparejamientos por sub: `social-api` (:3020, imagen `mcp-server`), `whatsapp-pairing` (:3001, imagen del conector, `src/pairing/main.ts`), `telegram-pairing` (:3002) | `k8s/base/social-pairing.yaml` | `social-api`: el `images:` del overlay prod (el pin de `mcp-server`); `whatsapp-pairing` y `telegram-pairing`: sus propias secciones de `k8s/overlays/prod/patch-image.yaml`, que no siguen a los conectores de la casa | ídem |
 | `dgx-messages` (consola, ns `messages`) | fuera de este repo | su propia imagen | cliente de `social-api` (`SOCIAL_API_ALLOWED_AZP=dgx-messages,oauth2-proxy`, `networkpolicy-social-pairing.yaml`); lee los adjuntos de `socialmedia-media` (:9000, `networkpolicy.yaml`) |
@@ -113,7 +113,7 @@ Total de casos Jest: **pendiente de medir**.
 
 ## 7. CI/CD y despliegue
 
-- `ci.yml` (`arc-k8s`): render-check del generado, tests de Node/Python (el job de `telegram-sync` levanta un PostgreSQL 16 efímero, `TELEGRAM_SYNC_TEST_DATABASE_URL`, y un `nats-server -js` fijado por sha256, `NATS_TEST_URL`); `release.yml` (`workflow_dispatch`) →
+- `ci.yml` (`ubuntu-latest`, repo público, INFRA-2091; solo el build de imágenes y el aviso de fallo de `standard` siguen en ARC): render-check del generado, tests de Node/Python (el job de `telegram-sync` levanta un PostgreSQL 16 efímero, `TELEGRAM_SYNC_TEST_DATABASE_URL`, y un `nats-server -js` fijado por sha256, `NATS_TEST_URL`); `release.yml` (`workflow_dispatch`) →
   `reusable-release.yml@5cbfd9dd…`; `release-instagram.yml`, `release-telegram-albums.yml`, `promote-telegram-albums.yml`, `deploy-stg.yml`.
 - Promoción a producción (dos trampas del dispatch, DGX-1999, 01-12): hay que pasar SIEMPRE `image_tag` explícito (sin ella el workflow intenta usar `deploy/prod` como tag y muere en «Determine image tag»), y un re-dispatch sobre el MISMO head muere en colisión del tag inmutable `sha-<commit>` (el build no es reproducible: otro digest) — ante un fallo, subir el head con un commit nuevo y pedir el siguiente `image_tag` libre (el siguiente libre se ve con `crane ls harbor.lan.e-dani.com/homelab/whatsappmcp-mcp-server | sort -V | tail`; las sesiones liberan tags en paralelo y el contador se pisa).
 - Despliegue: build de imagen → PR que sube `tag@digest` en `k8s/overlays/prod` → merge a `deploy/prod` → ArgoCD. **Validación en producción**:
@@ -122,6 +122,11 @@ Total de casos Jest: **pendiente de medir**.
 
 ## 8. Decisiones y trampas
 
+- **Bots vetados a las cuentas de persona (INFRA-1921).** `executeCanonicalTool` rechaza toda herramienta de Telegram con efecto
+  `externalWrite`/`destructive` cuyo destino (`target`, `userId`, `members`) sea un bot de `SOCIAL_VETOED_TELEGRAM_BOT_IDS`, salvo que la
+  cuenta esté en `SOCIAL_COMPANY_ACCOUNTS` (`k8s/base/manifest.yaml`, Deployment `mcp-sse`; vacías en el código). Un destino no numérico lo
+  resuelve el conector que lo enviaría y, si no resuelve, se rechaza. Leer no se toca. Un bot nuevo que accione la casa se añade aquí y en
+  `empresa.freno.bots_ids` de Hermes. Una herramienta de escritura nueva que nombre su destino con otro argumento tiene que pasar por el mismo veto.
 - **Idempotencia de envío de Telegram (DGX-1235 B2).** `connectors/telegram/src/send-idempotency.ts`, gemelo del de WhatsApp para texto, sobre
   `telegram_send_attempts` (migración 040), opt-in por `Idempotency-Key` en las dos rutas de envío de texto. A propósito distinto de WhatsApp:
   con clave y sin almacén (tabla inalcanzable o sin `DATABASE_URL`) responde 503 y **no envía**. El `random_id` del mensaje se deriva de
@@ -251,3 +256,7 @@ Total de casos Jest: **pendiente de medir**.
 - [DECISION: k8s-socialmedia-pocharlies: el componente canónico de búsqueda semántica de mensajes es mcp-server/src/application/search.service.ts]
 
 Última verificación contra el código: 2026-10-10 · 523a9e8 (origin/deploy/prod)
+- **Acciones de la lista de chats (MSG-34)**: los dos conectores sirven `POST /api/v1/chats/modify` (la consola no
+  escribe el estado). «Eliminar» borra en la red (Telegram: en privados solo el historial propio; de grupos y canales se
+  sale) y en la base solo marca `conversations.chat_deleted_at` (migración 060): el archivo de mensajes queda y el chat
+  vuelve si entra un mensaje posterior. `telegram-sync` copia de Telegram no leído, fijado y silenciado.

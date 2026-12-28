@@ -162,6 +162,8 @@ async def insert_message_ex(
     topic_id: int | None = None,
     needs_transcription: bool = False,
     poll: dict | None = None,
+    inline_keyboard: list | None = None,
+    contact: dict | None = None,
 ) -> tuple[MessageId | None, bool]:
     """Insert a message into the unified table.
 
@@ -169,6 +171,9 @@ async def insert_message_ex(
     row, False when it already existed (ON CONFLICT). Callers gate one-shot side
     effects (avatar/media pulls) on is_new to stay idempotent
     when realtime + history backfill see the same message."""
+    # Storage timestamp of the keyboard snapshot (DGX-2452); compared as ISO text
+    # with later keyboard edits so an older edit never overwrites a newer one.
+    kb_at = mapping.iso_utc(timestamp if timestamp.tzinfo else timestamp.replace(tzinfo=timezone.utc))
     timestamp = utc_timestamp(timestamp)
     raw_conv_id = f"tg_{chat_id}"
     conv_id = account_key(raw_conv_id)
@@ -199,6 +204,14 @@ async def insert_message_ex(
             "options": [o for o in (poll.get("options") or []) if isinstance(o, str)],
             "selectableCount": 0 if poll.get("multiple") else 1,
         }
+    if contact:
+        # Same shape the WhatsApp connector writes (dgx-messages' contact card).
+        metadata["contact"] = contact
+    if inline_keyboard:
+        # DGX-2452: inline keyboard of a bot message, storage shape (rows of
+        # callback/url/unsupported buttons; dataB64 only). Absent = none known.
+        metadata["inline_keyboard"] = inline_keyboard
+        metadata["inline_keyboard_at"] = kb_at
 
     async with pool.acquire() as conn:
         async with conn.transaction():
@@ -257,6 +270,45 @@ UPDATE messages
    AND (metadata->>'edited_at' IS NULL OR metadata->>'edited_at' <= $4::text)
 RETURNING id
 """
+
+
+# Keyboard-only change of a bot message (DGX-2452): Telegram dispatches it as
+# an edit that may keep the same text, so it is not an edit of the row's text.
+# Writes only metadata.inline_keyboard + metadata.inline_keyboard_at: content,
+# is_edited and edit_history are untouched. No write when the snapshot did not
+# change; [] never clears a row that had no keyboard recorded; an edit older
+# than the stored inline_keyboard_at (same ISO form, text compare) is ignored;
+# on equal timestamps the later arrival wins.
+APPLY_KEYBOARD_SQL = """
+UPDATE messages
+   SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object(
+         'inline_keyboard', $3::jsonb,
+         'inline_keyboard_at', $4::text)
+ WHERE wa_message_id = $1::text AND account_id = $2::text AND platform = 'telegram'
+   AND metadata->'inline_keyboard' IS DISTINCT FROM $3::jsonb
+   AND ($3::jsonb <> '[]'::jsonb OR metadata ? 'inline_keyboard')
+   AND (metadata->>'inline_keyboard_at' IS NULL OR metadata->>'inline_keyboard_at' <= $4::text)
+RETURNING id
+"""
+
+
+async def apply_keyboard_change(
+    pool: asyncpg.Pool,
+    chat_id: int,
+    telegram_message_id: int,
+    inline_keyboard: list,
+    edited_at: str,
+) -> MessageId | None:
+    """Record a keyboard snapshot on the row of this account; the messages.id
+    changed, or None when there is nothing to write (unknown row, unchanged,
+    older edit, [] with no keyboard recorded)."""
+    wa_msg_id = account_key(f"tg_{chat_id}_{telegram_message_id}")
+    async with pool.acquire() as conn:
+        row_id = await conn.fetchval(
+            APPLY_KEYBOARD_SQL,
+            wa_msg_id, social_account_id(), json.dumps(inline_keyboard), edited_at,
+        )
+    return row_id if row_id is not None else None
 
 
 async def mark_message_edited(
@@ -555,12 +607,15 @@ async def mark_chat_completed(pool: asyncpg.Pool, chat_id: int):
 async def update_conversation_state(
     pool: asyncpg.Pool, conv_id: str,
     unread_count: int, unread_mentions: int, archived: bool,
+    pinned: bool = False, mute_until: datetime | None = None,
 ):
-    """Persist the real unread badge + archived flag from a Telethon dialog.
-    No-op if the conversation row doesn't exist yet (next message creates it)."""
+    """Persist the real unread badge, archived flag, pin and mute from a Telegram
+    dialog. No-op if the conversation row doesn't exist yet (next message creates it)."""
     async with pool.acquire() as conn:
         await conn.execute(
             "UPDATE conversations SET unread_count = $2, unread_mentions = $3, "
-            "archived = $4, updated_at = NOW() WHERE id = $1",
+            "archived = $4, pinned_at = CASE WHEN $5 THEN COALESCE(pinned_at, NOW()) END, "
+            "muted = $6::timestamptz IS NOT NULL, mute_until = $6, updated_at = NOW() WHERE id = $1",
             conv_id, int(unread_count or 0), int(unread_mentions or 0), bool(archived),
+            bool(pinned), mute_until,
         )

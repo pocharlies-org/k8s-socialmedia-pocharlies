@@ -1,5 +1,6 @@
 import { Pool } from 'pg';
 import { ConnectorClient, barrerParticipantes } from './connector-client';
+import { configComun } from './config';
 import { chatInforme, construirInforme, enviarADestinos, nombresDe, reunirInforme } from './informe';
 
 /**
@@ -11,24 +12,13 @@ import { chatInforme, construirInforme, enviarADestinos, nombresDe, reunirInform
  *   node --import tsx src/main-informe.ts
  */
 async function main(): Promise<void> {
-  const secret = process.env.CONNECTOR_SHARED_SECRET ?? '';
-  if (!secret) throw new Error('CONNECTOR_SHARED_SECRET vacio');
+  const cfg = configComun(process.env);
+  if (!cfg.connectorSecret) throw new Error('CONNECTOR_SHARED_SECRET vacio');
   if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL vacio');
-  const personal = new ConnectorClient({
-    baseUrl:
-      process.env.SAUVAGE_CONNECTOR_PERSONAL_URL ??
-      'http://telegram-connector.whatsapp-mcp.svc.cluster.local:3002/api/v1',
-    sharedSecret: secret,
-  });
-  const pro = new ConnectorClient({
-    baseUrl:
-      process.env.SAUVAGE_CONNECTOR_PRO_URL ??
-      'http://telegram-connector-professional.whatsapp-mcp.svc.cluster.local:3002/api/v1',
-    sharedSecret: secret,
-  });
+  const personal = new ConnectorClient({ baseUrl: cfg.connectorPersonalUrl, sharedSecret: cfg.connectorSecret });
+  const pro = new ConnectorClient({ baseUrl: cfg.connectorProUrl, sharedSecret: cfg.connectorSecret });
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
   try {
-    const account = process.env.SAUVAGE_ACCOUNT ?? 'professional';
     // Recuento de moderacion (INFRA-1561 C3): quien sigue dentro del grupo. Se
     // pide al conector `professional` (el del grupo); si falla, el informe sale
     // sin el apartado (fallo blando: no tumba el envio a Dani).
@@ -37,14 +27,14 @@ async function main(): Promise<void> {
     let nombres = new Map<string, string>();
     let totalDeclarado: number | undefined;
     try {
-      const barrido = await barrerParticipantes(pro, process.env.SAUVAGE_GROUP_ID ?? '-1003365295248');
+      const barrido = await barrerParticipantes(pro, cfg.group);
       enGrupo = new Set(barrido.participantes.map(p => p.id));
       nombres = nombresDe(barrido.participantes);
       totalDeclarado = barrido.total;
     } catch (e) {
       console.log(`informe: recuento de moderacion omitido (${String(e)})`);
     }
-    const datos = await reunirInforme(pool, account, nombres, enGrupo, totalDeclarado);
+    const datos = await reunirInforme(pool, cfg.account, nombres, enGrupo, totalDeclarado);
     const dani = process.env.SAUVAGE_REPORT_DANI_CHAT_ID?.trim();
     await enviarADestinos(
       [

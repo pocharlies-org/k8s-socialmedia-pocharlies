@@ -1799,3 +1799,25 @@ describe('new WhatsApp writes and the identity binding', () => {
     expect(connectorCall).not.toHaveBeenCalled();
   });
 });
+
+describe('social_list_banned_members', () => {
+  const tg = { channel: 'telegram', accountId: 'professional', target: '-1003365295248' };
+
+  it('reads one page from the Telegram connector', async () => {
+    const { run, connectorCall } = serverWith();
+    connectorCall.mockResolvedValueOnce({ participants: [], count: 0 });
+    await run('social_list_banned_members', { ...tg, offset: 200 });
+    expect(connectorCall).toHaveBeenCalledWith(
+      expect.any(String),
+      'GET',
+      '/api/v1/chats/-1003365295248/banned?limit=200&offset=200'
+    );
+  });
+
+  it('is Telegram only', async () => {
+    const { run, connectorCall } = serverWith();
+    const out = await run('social_list_banned_members', { ...tg, channel: 'whatsapp' });
+    expect(out.structuredContent.error).toMatchObject({ code: 'unsupported_capability' });
+    expect(connectorCall).not.toHaveBeenCalled();
+  });
+});

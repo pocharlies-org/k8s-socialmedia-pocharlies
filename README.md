@@ -34,9 +34,10 @@ Tool inventory (49 tools across the 3 platforms): see [MCP.md](./MCP.md).
 
 ### Reconnect backfill (WhatsApp) and NATS retention/reconnect — INFRA-112
 
-On WhatsApp reconnect the Baileys connector catches up chat by chat: it starts from
-each chat's newest known message (freshest chats first) and keeps paging forward until
-a batch brings nothing newer, so no fixed lookback window leaves a hole. A connected
+On WhatsApp reconnect the Baileys connector catches up chat by chat: it anchors at the
+right edge of the dropped window (freshest chats first) and pages backwards until it
+reaches the outage start (or the newest stored message when there is no downtime
+start), so no fixed lookback window leaves a hole. A connected
 socket that receives no live message for the stale window is probed with a one-message
 history request to its most active chat (INFRA-1740): an answer means the stream still
 delivers and nothing happens; no answer forces a reconnect with its catch-up.

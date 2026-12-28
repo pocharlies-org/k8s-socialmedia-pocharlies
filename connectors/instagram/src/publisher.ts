@@ -9,7 +9,8 @@
  * id. Subject and payload format are unchanged.
  */
 
-import { connect, NatsConnection, JSONCodec, ConnectionOptions, Events } from 'nats';
+import { NatsConnection, JSONCodec, ConnectionOptions, Events } from 'nats';
+import { connectNats as connect } from '@mcp-socialmedia/shared';
 import pino from 'pino';
 import type { WebhookEvent } from './webhook';
 

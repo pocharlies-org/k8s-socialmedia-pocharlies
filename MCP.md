@@ -158,6 +158,10 @@ invite_link_unavailable`; nobody invited → `invite_not_sent`.
   the 1:1 conversation — or `phone`, `confirm: true` required by the schema;
   groups are refused) and `social_list_blocked` (read; `fresh: true` re-reads
   WhatsApp's list). `changed: false` means it already was so.
+- `social_list_banned_members` (read, Telegram only; `target`, `limit` ≤ 200,
+  `offset`): the users removed from a supergroup or channel ("Removed users"),
+  with the total in `count`. Current state only; Telegram gives no author, date
+  or reason.
 - `social_star_message` (`messageId`, `star: true|false`; `target` optional):
   only this account sees it, in the phone's Starred messages.
   `social_list_starred` (read): the account's starred messages, newest star

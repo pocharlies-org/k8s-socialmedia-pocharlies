@@ -20,6 +20,10 @@
 #    That placement is now the renderer default for every telegram-sync (syncNodeSelector /
 #    syncTolerations in scripts/render-connectors.py), so it is no longer patched here.
 #
+# MOVED 2026-12-22 to ks5-nvme (INFRA-1746): whatsapp-app (web app, its Longhorn volume already
+# lives in OVH) and whatsapp-voice-transcribe (RabbitMQ consumer + LiteLLM client). Neither talks
+# to WhatsApp, and the x86 is not on the UPS.
+#
 # MOVED to node-pool=ks5-nvme (no IP-bound session): instagram-connector (Graph API tokens),
 # mcp-server, mcp-sse, brain-windows (INFRA-364; it replaces brain-ingest, whose CronJob was
 # retired with the per-message ingest), and the nats backend. nats carries an RWO
@@ -78,6 +82,30 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: brain-windows
+  namespace: whatsapp-mcp
+spec:
+  template:
+    spec:
+      nodeSelector:
+        topology: null
+        node-pool: ks5-nvme
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: whatsapp-app
+  namespace: whatsapp-mcp
+spec:
+  template:
+    spec:
+      nodeSelector:
+        topology: null
+        node-pool: ks5-nvme
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: whatsapp-voice-transcribe
   namespace: whatsapp-mcp
 spec:
   template:

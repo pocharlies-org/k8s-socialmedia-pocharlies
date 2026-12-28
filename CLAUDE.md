@@ -83,7 +83,7 @@ Sin evento NATS nuevo. Tools MCP: `social_start_chat`, `social_send_sticker` (ta
 
 ### Arreglos de la auditoría QA del 02-10 (migración 020)
 
-- **Media que enviamos** (consola/MCP: foto, documento, sticker, GIF, nota de voz): Baileys devuelve el eco de nuestro envío como `messages.upsert` tipo `append` (el mismo tipo que lo entregado estando desconectados), que se ingiere como historia (`metadata.source = baileys_history_sync`, sin evento NATS) y por eso nunca se bajaba a MinIO ni a `attachments`. Ahora un `append` de menos de `WA_APPEND_MEDIA_MAX_AGE_HOURS` (24 por defecto) guarda su media como uno en vivo (`ingest-extras.ts appendMediaEligible`); el history sync sigue sin descargar.
+- **Media que enviamos** (consola/MCP: foto, documento, sticker, GIF, nota de voz): Baileys devuelve el eco de nuestro envío como `messages.upsert` tipo `append` (el mismo tipo que lo entregado estando desconectados), que se ingiere como historia (`metadata.source = baileys_history_sync`, sin evento NATS; desde INFRA-1947 el entrante reciente sí sale, con `offline: true`, y solo despierta la mesa) y por eso nunca se bajaba a MinIO ni a `attachments`. Ahora un `append` de menos de `WA_APPEND_MEDIA_MAX_AGE_HOURS` (24 por defecto) guarda su media como uno en vivo (`ingest-extras.ts appendMediaEligible`); el history sync sigue sin descargar.
 - **Nombre del documento**: `/messages/media/send` acepta `fileName` (contrato `messages-media-send-filename.v1`); sin él, el último segmento de la URL **sin** la query del presigned (`attachment` si es una URL `data:`). Con o sin él, solo cuenta el último segmento del nombre (`../informe.pdf` → `informe.pdf`). El MCP pasa el `name` del adjunto.
 - **Citas**: toda respuesta (también de media) guarda `reply_to_message_id` y en `metadata` `reply_preview`, `reply_type`, `reply_from_id`, `reply_from` ("Tú" = la cuenta) — contrato `schema.whatsapp-connector.messages-metadata-reply.v1`. Las filas anteriores no tienen nada: se resuelven por `reply_to_message_id` = `messages.wa_message_id` (98 % en WhatsApp). En Telegram un mensaje de un tema "responde" a la raíz del tema (`reply_to` = `metadata.topic_id`): no es una cita.
 - **Chats 1:1 con el nombre de la propia cuenta** ("Skirmshop Spain"): el conector enlazaba en `conversation_participants` al remitente de cada mensaje, nosotros incluidos, y dgx-messages nombra un 1:1 (cuyo `conversations.name` es solo el jid) por su mejor participante. Ya no se enlaza la propia cuenta en un chat directo (grupos, estados y canales igual que antes); la 020 quitó los ~221 enlaces viejos y los guarda en `conversation_participants_removed` (reversible, ver la cabecera del fichero). `0@s.whatsapp.net` es la cuenta oficial de WhatsApp (avisos de WhatsApp Business), no basura: se llama "WhatsApp".
@@ -137,7 +137,9 @@ Tres piezas, todas por GitOps (rama `feat/infra-112-p6-integration` → PR → `
   muda, `WA_RECONNECT_STALE_MESSAGES_MINUTES` (prod: `120`; conectado sin ningún `messages.upsert` en
   directo durante ese tiempo → sonda: pide 1 mensaje de historial del chat más activo (INFRA-1740); si el
   móvil contesta, la sesión entrega y no se toca; sin respuesta en `WA_RECONNECT_BACKFILL_BATCH_TIMEOUT_MS`
-  → reconexión forzada, que relanza el catch-up; 0/negativo = OFF).
+  → reconexión forzada, que relanza el catch-up; 0/negativo = OFF). INFRA-2201: «contesta» es cualquier
+  `messaging-history.set` dentro del timeout, aunque venga vacío (0 chats, 0 mensajes); solo el timeout o
+  un error de la petición cuentan como sin respuesta.
   **Gate de downtime (DGX-2122)**: `WA_RECONNECT_BACKFILL_MIN_DOWNTIME_MINUTES` (prod: `15`; techo
   defensivo 120; 0/negativo = sin gate) — un `open` solo pide catch-up si el socket llevaba caído
   ese tiempo: WhatsApp reentrega los microcortes de segundos al reenganchar, y pedir 2000 mensajes
@@ -153,7 +155,7 @@ Tres piezas, todas por GitOps (rama `feat/infra-112-p6-integration` → PR → `
   (renderizado por `scripts/render-connectors.py`; CI falla si está obsoleto con `--check`).
   `WA_HISTORY_SYNC_ON_LOGIN` global sigue SIN activarse: todo histórico queda acotado por estos env.
   Test: `src/reconnect-backfill.test.ts` (topes, orden por actividad, corte de 20 h que llega a "ahora",
-  sesión muda que sondea y solo reconecta si la sonda no contesta, y el gate de downtime: blip de 30 s no pide nada, corte de 20 min
+  sesión muda que sondea y solo reconecta si la sonda no contesta (una respuesta vacía también prueba que el flujo está vivo, INFRA-2201), y el gate de downtime: blip de 30 s no pide nada, corte de 20 min
   sí, `0` apaga el gate y la reconexión muda del watchdog conserva su catch-up).
 - **Retén NATS acotado (whatsapp-web + instagram)**: si el publish contra NATS falla, los publishers
   (`connectors/whatsapp-web/src/events/publisher.ts`, `connectors/instagram/src/publisher.ts`) ya NO
@@ -167,6 +169,13 @@ Tres piezas, todas por GitOps (rama `feat/infra-112-p6-integration` → PR → `
   Test: `connectors/telegram/src/events/publisher.test.ts`.
 
 Subjects NATS y formato de evento: INTACTOS (los consumen mcp-server/telegram-sync).
+
+## NATS: credencial por cliente (INFRA-1758)
+
+Usuarios y permisos por subject en `k8s/base/nats-server.conf`; contraseñas en el item 1Password
+`whatsapp-mcp-nats` (ExternalSecret del mismo nombre). Cada cliente lleva `NATS_USER`/`NATS_PASSWORD`
+y en TypeScript conecta con `connectNats` de `shared/`. Un subject nuevo se declara en ese fichero o
+el servidor lo rechaza, y todo cambio del fichero sube la anotación `nats-config-rev` del Deployment.
 
 ## Release Production (norma del tronco, 2026-09-29)
 
@@ -216,6 +225,12 @@ Tras el refactor del 2026-05-07 (commit `6791fae`), todo bajo carpetas dedicadas
 | telegram-pairing (SC-1197) | 3002 | ⏸ inerte (`replicas: 0`) | imagen telegram-connector; pool mtcute por `sub`, `Recreate`, `emptyDir` de memoria; solo lo alcanza social-api |
 
 > **WhatsApp Cloud API eliminado (2026-05-27).** Se sustituyó por una segunda cuenta Baileys. Motivo: coste cero (no Meta) y poder contestar a mano desde el móvil.
+
+## Packs de stickers (INFRA-2226)
+
+Telegram lista, muestra, instala y desinstala packs (`/api/v1/stickers/...` del conector); WhatsApp no
+lo permite a un dispositivo vinculado y responde `supported: false` / 501. Contrato y errores:
+`docs/stickers-api.md`.
 
 ## Instagram — DMs bloqueados, resto OK
 

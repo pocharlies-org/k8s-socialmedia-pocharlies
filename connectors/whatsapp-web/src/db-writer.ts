@@ -1044,7 +1044,8 @@ export interface StoredMessageKey {
  */
 export async function getUnreadMessageKeysForChat(
   chatId: string,
-  limit: number = MARK_READ_MAX_KEYS
+  limit: number = MARK_READ_MAX_KEYS,
+  upTo?: string
 ): Promise<StoredMessageKey[]> {
   const pool = getPool();
   const result = await pool.query(
@@ -1067,9 +1068,16 @@ export async function getUnreadMessageKeysForChat(
         AND m.status IS DISTINCT FROM 'read'
         AND NOT COALESCE(m.is_deleted, FALSE)
         AND (mark.ts IS NULL OR m.wa_timestamp > mark.ts)
+        AND ($4::text IS NULL OR m.wa_timestamp <=
+             (SELECT u.wa_timestamp FROM messages u WHERE u.wa_message_id = $4 AND u.account = $2 LIMIT 1))
       ORDER BY k.message_timestamp_ms DESC
       LIMIT $3`,
-    [accountKey(chatId), connectorAccount(), Math.max(1, Math.min(limit, 1000))]
+    [
+      accountKey(chatId),
+      connectorAccount(),
+      Math.max(1, Math.min(limit, 1000)),
+      upTo ? accountKey(upTo) : null,
+    ]
   );
   return result.rows.map(row => ({
     id: stripAccountKey(String(row.wa_message_id)),
@@ -1077,6 +1085,22 @@ export async function getUnreadMessageKeysForChat(
     fromMe: !!row.from_me,
     participant: row.participant_jid || undefined,
   }));
+}
+
+/** MSG-42: inbound messages of the chat newer than `upTo`: what is still unread after a partial read. */
+export async function countInboundAfter(chatId: string, upTo: string): Promise<number> {
+  const result = await getPool().query(
+    `SELECT COUNT(*)::int AS n
+       FROM messages m
+      WHERE m.conversation_id = COALESCE((SELECT merged_into FROM conversations WHERE id = $1), $1)
+        AND m.account = $2
+        AND m.direction = 'INBOUND'
+        AND NOT COALESCE(m.is_deleted, FALSE)
+        AND m.wa_timestamp >
+            (SELECT u.wa_timestamp FROM messages u WHERE u.wa_message_id = $3 AND u.account = $2 LIMIT 1)`,
+    [accountKey(chatId), connectorAccount(), accountKey(upTo)]
+  );
+  return Number(result.rows[0]?.n) || 0;
 }
 
 /** Record that read receipts went out for these (bare) message ids. */

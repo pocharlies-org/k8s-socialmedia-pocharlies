@@ -93,7 +93,7 @@ test('INFRA-1777: una pagina corta no termina el barrido si falta llegar al tota
   assert.equal(pide.length, 2, 'para al llegar al total, sin pedir una pagina vacia');
 });
 
-test('fotos (INFRA-1655): 200 con fotos = lista en orden; 404 = sin_foto (dudoso); 504 = timeout; el resto error', async () => {
+test('fotos (INFRA-1655): 200 con fotos = lista en orden; 404 = sin_foto; 504 = timeout; el resto error', async () => {
   const llamadas: Llamada[] = [];
   const fotos = async (status: number, body: string, limite?: number) =>
     descargarFotos(
@@ -114,6 +114,7 @@ test('fotos (INFRA-1655): 200 con fotos = lista en orden; 404 = sin_foto (dudoso
   assert.deepEqual(await fotos(200, '{"photos":[],"contentType":"image/jpeg"}'), { ok: false, clase: 'sin_foto' }, '200 sin fotos = sin foto visible');
   assert.deepEqual(await fotos(200, '{"photos":[{"data":""}]}'), { ok: false, clase: 'sin_foto' }, 'una foto vacia no es foto');
   assert.deepEqual(await fotos(404, '{"error":"No photos"}'), { ok: false, clase: 'sin_foto' });
+  assert.deepEqual(await fotos(403, '{"error":"Photos not visible (privacy)"}'), { ok: false, clase: 'privacidad' });
   assert.deepEqual(await fotos(504, '{"error":"timeout"}'), { ok: false, clase: 'timeout' });
   assert.deepEqual(await fotos(503, '{"error":"Not connected"}'), { ok: false, clase: 'error', status: 503 });
   await fotos(200, '{"photos":[{"data":"QUJD"}]}', 2);

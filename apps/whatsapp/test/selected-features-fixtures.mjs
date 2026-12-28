@@ -188,11 +188,6 @@ export const gallery = {
   'alpha-group': [],
 };
 
-export const aiSessions = [
-  { id: 'alpha-session', account: 'alpha', chat: 'alpha-direct', title: 'Consulta Alpha' },
-  { id: 'beta-session', account: 'beta', chat: 'beta-direct', title: 'Consulta Beta' },
-];
-
 export const newChatResults = {
   alpha: [{ id: 'alpha-direct', name: 'Ana Fixture', phone: '+34100000001' }],
   beta: [{ id: 'beta-direct', name: 'Bruno Fixture', phone: '+34200000002' }],

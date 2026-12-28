@@ -62,6 +62,13 @@ function isObject(value: unknown): value is Record<string, any> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+function csvEnv(value: string | undefined): string[] {
+  return (value || '')
+    .split(',')
+    .map(item => item.trim())
+    .filter(Boolean);
+}
+
 function asObject(value: unknown): Record<string, any> {
   return isObject(value) ? value : {};
 }
@@ -506,6 +513,7 @@ export class MCPServer {
     ) {
       return this.errorResponse('unsupported_capability', 'External writes are disabled');
     }
+    await this.rejectVetoedDestination(definition, args);
 
     const execute = async () => {
       try {
@@ -605,6 +613,92 @@ export class MCPServer {
       }
     }
     return response;
+  }
+
+  /**
+   * INFRA-1921 — no agent drives the house's bots through a person's account.
+   * SOCIAL_VETOED_TELEGRAM_BOT_IDS (numeric ids, empty by default) lists the
+   * bots; every account not named in SOCIAL_COMPANY_ACCOUNTS is a person's.
+   * Reads are untouched: only externalWrite/destructive Telegram tools pass here.
+   */
+  private async rejectVetoedDestination(
+    definition: SocialToolDefinition,
+    args: Record<string, any>
+  ): Promise<void> {
+    if (definition.effect !== 'externalWrite' && definition.effect !== 'destructive') return;
+    if (args.channel !== 'telegram') return;
+    const vetoed = new Set(csvEnv(process.env.SOCIAL_VETOED_TELEGRAM_BOT_IDS));
+    if (!vetoed.size) return;
+    if (csvEnv(process.env.SOCIAL_COMPANY_ACCOUNTS).includes(args.accountId)) return;
+
+    const members = Array.isArray(args.members) ? args.members : [];
+    for (const value of [args.target, args.userId, ...members]) {
+      const destination = String(value ?? '').trim();
+      if (!destination) continue;
+      const ids = await this.telegramPeerIds(destination, args.accountId);
+      if (ids.some(id => vetoed.has(id))) {
+        throw this.canonicalError(
+          'forbidden',
+          `'${destination}' is a vetoed bot: a person's account ('${args.accountId}') cannot send to it or press its buttons. Reading it is allowed.`
+        );
+      }
+    }
+    if (definition.handler === 'clickInteraction') await this.requireMessageInTarget(args);
+  }
+
+  /**
+   * A private chat's message ids are account-wide: a vetoed bot's button must
+   * not be tappable by naming another chat. The connector answers 404 when the
+   * message is not in the chat.
+   */
+  private async requireMessageInTarget(args: Record<string, any>): Promise<void> {
+    const { chatId } = this.telegramTopicTarget(args.target);
+    const messageId = requiredPositiveInteger(args.messageId, 'messageId');
+    try {
+      await this.connectorCall(
+        this.tgUrl(args.accountId),
+        'GET',
+        `/api/v1/messages/single/${encodeURIComponent(chatId)}/${messageId}`
+      );
+    } catch (error) {
+      this.logger.warn({ error: safeError(error) }, 'Button message not found in its chat');
+      throw this.canonicalError(
+        'forbidden',
+        `Message ${messageId} could not be confirmed in chat '${args.target}', so its button is not pressed`
+      );
+    }
+  }
+
+  /**
+   * Numeric ids a Telegram destination stands for. A number is compared as is
+   * (leading zeros removed) without calling the connector; anything else is
+   * resolved by the connector that would send it, and refused if it cannot be.
+   */
+  private async telegramPeerIds(destination: string, account: string): Promise<string[]> {
+    const { chatId } = this.telegramTopicTarget(destination);
+    if (/^-?\d+$/.test(chatId)) return [BigInt(chatId).toString()];
+
+    // Some handlers send the raw value and others the normalised one.
+    const ids: string[] = [];
+    for (const candidate of new Set([destination, chatId])) {
+      try {
+        const info = await this.connectorCall(
+          this.tgUrl(account),
+          'GET',
+          `/api/v1/chats/${encodeURIComponent(candidate)}/info`
+        );
+        if (info?.id) ids.push(String(info.id));
+      } catch (error) {
+        this.logger.warn({ error: safeError(error) }, 'Telegram destination did not resolve');
+      }
+    }
+    if (!ids.length) {
+      throw this.canonicalError(
+        'forbidden',
+        `'${destination}' could not be resolved to a numeric Telegram id, so it cannot be checked against the vetoed bots; use the numeric id`
+      );
+    }
+    return ids;
   }
 
   private validateCanonicalArguments(
@@ -767,6 +861,21 @@ export class MCPServer {
         return this.canonicalGetConversation(args);
       case 'listParticipants':
         return this.canonicalListParticipants(args);
+      case 'listBannedMembers': {
+        this.requireChannel(args, 'telegram');
+        this.providerOnlyRead(args, 'Telegram banned members');
+        const query = new URLSearchParams({
+          limit: String(args.limit || 200),
+          offset: String(args.offset || 0),
+        });
+        return this.jsonResponse(
+          await this.connectorCall(
+            this.tgUrl(this.account(args)),
+            'GET',
+            `/api/v1/chats/${encodeURIComponent(this.target(args))}/banned?${query}`
+          )
+        );
+      }
       case 'listMessages':
         return this.canonicalListMessages(args);
       case 'searchMessages':
@@ -1575,12 +1684,7 @@ export class MCPServer {
     account: Account,
     refs: string[]
   ): Promise<Record<string, unknown> | null> {
-    let row: Awaited<ReturnType<ConversationResolver['resolve']>> = null;
-    for (const ref of refs) {
-      row = await this.conversations().resolve('whatsapp', account, ref);
-      if (row && ConversationResolver.belongsTo(row, 'whatsapp', account)) break;
-      row = null;
-    }
+    const row = await this.findWhatsAppConversation(account, refs);
     if (!row) return null;
     const externalId = String(row.external_id || bareWhatsAppJid(row.id));
     const isGroup = row.is_group === true || externalId.endsWith('@g.us');
@@ -1668,7 +1772,10 @@ export class MCPServer {
         );
       }
       return this.handleWhatsAppGetMessages({
-        chatId: conversationTarget,
+        chatId: await this.whatsAppIndexChatId(
+          normalizeAccount(accountIdValue),
+          conversationTarget
+        ),
         account: accountIdValue,
         limit: args.limit,
         before: args.before === undefined ? undefined : String(args.before),
@@ -1774,7 +1881,10 @@ export class MCPServer {
           );
     return this.handleSearchMessages({
       query: this.string(args, 'query'),
-      chatId: args.target,
+      chatId:
+        account && args.target
+          ? await this.whatsAppIndexChatId(account, String(args.target))
+          : args.target,
       account,
       platform: args.channel,
       from: args.from,
@@ -1946,7 +2056,7 @@ export class MCPServer {
     const rawTarget = this.target(args);
     const chatId =
       channelName === 'whatsapp'
-        ? accountKey(account, bareWhatsAppJid(rawTarget))
+        ? accountKey(account, await this.whatsAppIndexChatId(account, bareWhatsAppJid(rawTarget)))
         : await this.resolveTelegramChatId(rawTarget, account);
     if (!chatId) {
       throw this.canonicalError(
@@ -3916,15 +4026,35 @@ export class MCPServer {
     return this.conversationResolver;
   }
 
+  /** The first of these spellings of a chat that the index holds for this account. */
+  private async findWhatsAppConversation(account: Account, refs: string[]) {
+    for (const ref of refs) {
+      const row = await this.conversations().resolve('whatsapp', account, ref);
+      if (row && ConversationResolver.belongsTo(row, 'whatsapp', account)) return row;
+    }
+    return null;
+  }
+
+  /**
+   * The conversation an index read must filter by: a phone jid may name a chat
+   * stored under its @lid. Unknown (or another account's) refs stay as given.
+   */
+  private async whatsAppIndexChatId(account: Account, ref: string): Promise<string> {
+    const parsed = stripAccount(ref);
+    if (parsed.id !== ref && parsed.account !== account) return ref;
+    const row = await this.findWhatsAppConversation(account, whatsAppChatKeys(ref));
+    return row ? row.id : ref;
+  }
+
   private async handleGetChat(args: { chatId: string; account?: string }) {
     const account = normalizeAccount(args.account, 'whatsapp');
     const parsed = stripAccount(args.chatId);
     if (parsed.id !== args.chatId && parsed.account !== account) {
       throw this.canonicalError('invalid_request', 'Conversation belongs to another account');
     }
-    const row = await this.conversations().resolve('whatsapp', account, parsed.id);
+    const row = await this.findWhatsAppConversation(account, whatsAppChatKeys(parsed.id));
 
-    if (!row || !ConversationResolver.belongsTo(row, 'whatsapp', account)) {
+    if (!row) {
       throw this.canonicalError(
         'not_found',
         `Conversation '${args.chatId}' was not found in the WhatsApp index for account '${account}'`
@@ -5569,7 +5699,7 @@ export class MCPServer {
     const data = await this.classifiedConnectorCall(
       this.tgUrl(args.account),
       'DELETE',
-      `/api/v1/messages/${args.chatId}/${args.messageId}`
+      `/api/v1/messages/${encodeURIComponent(args.chatId)}/${encodeURIComponent(args.messageId)}`
     );
     const id = await this.resolveTelegramChatId(args.chatId, account);
     if (id && data?.deleted === true) {
@@ -5691,7 +5821,7 @@ export class MCPServer {
     const data = await this.connectorCall(
       this.tgUrl(args.account),
       'POST',
-      `/api/v1/messages/read/${args.chatId}`
+      `/api/v1/messages/read/${encodeURIComponent(args.chatId)}`
     );
     return this.jsonResponse(data);
   }

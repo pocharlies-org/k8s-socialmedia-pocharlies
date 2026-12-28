@@ -1,4 +1,5 @@
-import { connect, NatsConnection, JSONCodec, Codec, Subscription, ConnectionOptions } from 'nats';
+import { NatsConnection, JSONCodec, Codec, Subscription, ConnectionOptions } from 'nats';
+import { connectNats as connect } from '@mcp-socialmedia/shared';
 import {
   MessageReceivedEvent,
   MessageUpdatedEvent,

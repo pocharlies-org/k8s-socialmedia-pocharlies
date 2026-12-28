@@ -75,8 +75,7 @@ for (const type of ['uuid', 'bigint']) {
       statements.push({sql,args});
       return client.query(sql,args);
     }};
-    app = await createApp({db, env: {DATA_DIR:dir, APP_REALTIME_ENABLED:'false', HERMES_RUNS_ENABLED:'false',
-      UI_AUTH_USERNAME:'operator', UI_AUTH_PASSWORD:'password', APP_PUBLIC_URL:'https://wa.example',
+    app = await createApp({db, env: {DATA_DIR:dir, APP_REALTIME_ENABLED:'false', UI_AUTH_USERNAME:'operator', UI_AUTH_PASSWORD:'password', APP_PUBLIC_URL:'https://wa.example',
       APP_ENABLE_SENDING:'true', PERSONAL_SECRET:'fixture-only', MEDIA_ALLOWED_ORIGINS:'https://media.example'},
     registry:[{channel:'whatsapp', accountId:'personal', connectorUrl:'http://connector', secretEnv:'PERSONAL_SECRET'}],
     fetchImpl: async url => String(url).startsWith('https://media.example/') ? new Response('stored-media') : Response.json({ok:true})});
