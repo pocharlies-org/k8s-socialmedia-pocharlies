@@ -895,10 +895,7 @@ export class MCPServer {
         }
         this.requireChannel(args, 'whatsapp');
         return this.handleListDrafts({
-          chatId: accountKey(
-            normalizeAccount(this.account(args)),
-            this.whatsAppProviderTarget(args)
-          ),
+          chatId: await this.whatsAppDraftChatId(args),
           status: args.status,
         });
       case 'getDigest':
@@ -972,10 +969,7 @@ export class MCPServer {
       case 'createDraft':
         this.requireChannel(args, 'whatsapp');
         return this.handleDraftReply({
-          chatId: accountKey(
-            normalizeAccount(this.account(args)),
-            this.whatsAppProviderTarget(args)
-          ),
+          chatId: await this.whatsAppDraftChatId(args),
           messageId: args.messageId,
           lastN: args.lastN,
           tone: args.tone,
@@ -1326,6 +1320,15 @@ export class MCPServer {
     const accountIdValue = normalizeAccount(this.account(args));
     const raw = this.string(args, field);
     return this.whatsAppProviderJid(raw, accountIdValue, field);
+  }
+
+  /** Drafts are filed under the indexed conversation, not the phone that names it. */
+  private async whatsAppDraftChatId(args: Record<string, any>): Promise<string> {
+    const account = normalizeAccount(this.account(args));
+    return accountKey(
+      account,
+      await this.whatsAppIndexChatId(account, this.whatsAppProviderTarget(args))
+    );
   }
 
   /** Validate the selected namespace, then remove it before calling Baileys. */
@@ -1684,12 +1687,7 @@ export class MCPServer {
     account: Account,
     refs: string[]
   ): Promise<Record<string, unknown> | null> {
-    let row: Awaited<ReturnType<ConversationResolver['resolve']>> = null;
-    for (const ref of refs) {
-      row = await this.conversations().resolve('whatsapp', account, ref);
-      if (row && ConversationResolver.belongsTo(row, 'whatsapp', account)) break;
-      row = null;
-    }
+    const row = await this.findWhatsAppConversation(account, refs);
     if (!row) return null;
     const externalId = String(row.external_id || bareWhatsAppJid(row.id));
     const isGroup = row.is_group === true || externalId.endsWith('@g.us');
@@ -1777,7 +1775,10 @@ export class MCPServer {
         );
       }
       return this.handleWhatsAppGetMessages({
-        chatId: conversationTarget,
+        chatId: await this.whatsAppIndexChatId(
+          normalizeAccount(accountIdValue),
+          conversationTarget
+        ),
         account: accountIdValue,
         limit: args.limit,
         before: args.before === undefined ? undefined : String(args.before),
@@ -1883,7 +1884,10 @@ export class MCPServer {
           );
     return this.handleSearchMessages({
       query: this.string(args, 'query'),
-      chatId: args.target,
+      chatId:
+        account && args.target
+          ? await this.whatsAppIndexChatId(account, String(args.target))
+          : args.target,
       account,
       platform: args.channel,
       from: args.from,
@@ -2055,7 +2059,7 @@ export class MCPServer {
     const rawTarget = this.target(args);
     const chatId =
       channelName === 'whatsapp'
-        ? accountKey(account, bareWhatsAppJid(rawTarget))
+        ? accountKey(account, await this.whatsAppIndexChatId(account, bareWhatsAppJid(rawTarget)))
         : await this.resolveTelegramChatId(rawTarget, account);
     if (!chatId) {
       throw this.canonicalError(
@@ -4025,15 +4029,35 @@ export class MCPServer {
     return this.conversationResolver;
   }
 
+  /** The first of these spellings of a chat that the index holds for this account. */
+  private async findWhatsAppConversation(account: Account, refs: string[]) {
+    for (const ref of refs) {
+      const row = await this.conversations().resolve('whatsapp', account, ref);
+      if (row && ConversationResolver.belongsTo(row, 'whatsapp', account)) return row;
+    }
+    return null;
+  }
+
+  /**
+   * The conversation an index read must filter by: a phone jid may name a chat
+   * stored under its @lid. Unknown (or another account's) refs stay as given.
+   */
+  private async whatsAppIndexChatId(account: Account, ref: string): Promise<string> {
+    const parsed = stripAccount(ref);
+    if (parsed.id !== ref && parsed.account !== account) return ref;
+    const row = await this.findWhatsAppConversation(account, whatsAppChatKeys(ref));
+    return row ? row.id : ref;
+  }
+
   private async handleGetChat(args: { chatId: string; account?: string }) {
     const account = normalizeAccount(args.account, 'whatsapp');
     const parsed = stripAccount(args.chatId);
     if (parsed.id !== args.chatId && parsed.account !== account) {
       throw this.canonicalError('invalid_request', 'Conversation belongs to another account');
     }
-    const row = await this.conversations().resolve('whatsapp', account, parsed.id);
+    const row = await this.findWhatsAppConversation(account, whatsAppChatKeys(parsed.id));
 
-    if (!row || !ConversationResolver.belongsTo(row, 'whatsapp', account)) {
+    if (!row) {
       throw this.canonicalError(
         'not_found',
         `Conversation '${args.chatId}' was not found in the WhatsApp index for account '${account}'`

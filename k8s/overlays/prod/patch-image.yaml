@@ -135,7 +135,9 @@ spec:
         # INFRA-2201 27-12: v1.3.292 -> v1.3.293 (Release Production run 52141386918, deploy/prod@e0a1e72 = #770): la sonda de sesión muda cuenta como respuesta el messaging-history.set vacío (0 chats, 0 mensajes) y solo el timeout o un error fuerza la reconexión; deja de reconectar cada 2 h. Solo las dos casas (personal y professional). Digest por crane.
         - name: whatsapp-connector
           # MSG-42: v1.3.294 (run 52141881590, deploy/prod@9d81468): /messages/read acepta upTo (#771).
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.294@sha256:f43569c435f162f0ad35353d22f30665e7cb97e06b2f63d30f53175d7dcc7ea3
+          # INFRA-1947: v1.3.295 (run 52164883471, deploy/prod@ff9ce89): avisa a la mesa lo que un cliente escribe con el conector desconectado (#776).
+          # INFRA-2226: v1.3.297 (run 52172429192, deploy/prod@612bbe1): packs de stickers (#777). Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.297@sha256:59faa189a1d5adb691cc6dc3545506730357742fe9bd1331da6105f0abfc87df
 ---
 # SKIRM-103 10-10: whatsapp-connector-professional advances v1.3.103 -> v1.3.109 (run 38008072969,
 # deploy/prod@3cdf251: F4a-F4d and the signed /api/public/* and /api/v1/history/* doors).
@@ -174,7 +176,9 @@ spec:
         # INFRA-2201 27-12: v1.3.292 -> v1.3.293 (Release Production run 52141386918, deploy/prod@e0a1e72 = #770): igual que la casa personal (mismo run y digest): la sonda de sesión muda cuenta como respuesta el messaging-history.set vacío; solo timeout o error reconecta. Digest por crane.
         - name: whatsapp-connector-professional
           # MSG-42: v1.3.294 (run 52141881590, deploy/prod@9d81468): /messages/read acepta upTo (#771).
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.294@sha256:f43569c435f162f0ad35353d22f30665e7cb97e06b2f63d30f53175d7dcc7ea3
+          # INFRA-1947: v1.3.295 (run 52164883471, deploy/prod@ff9ce89): avisa a la mesa lo que un cliente escribe con el conector desconectado (#776).
+          # INFRA-2226: v1.3.297 (run 52172429192, deploy/prod@612bbe1): packs de stickers (#777). Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.297@sha256:59faa189a1d5adb691cc6dc3545506730357742fe9bd1331da6105f0abfc87df
 ---
 # SC-4613 04-11: instagram-connector advances v1.3.106 -> instagram-33e39d5
 # (release-instagram run 41927395010, deploy/prod@33e39d5: #436 strips the Graph
@@ -285,7 +289,9 @@ spec:
           # INFRA-1920 24-12: v1.3.283 -> v1.3.287 (Release Production run 51532903381, deploy/prod@40e6eb5a, GREEN): un envío del conector emite su mensaje al momento (#754); arrastra #749 y #751. Digest por crane.
           # INFRA-1949 24-12: v1.3.287 -> v1.3.288 (Release Production run 51539741636, deploy/prod@5534b745, GREEN): lista de baneados de un grupo de Telegram (#755). Digest por crane.
           # MSG-42: v1.3.294 (run 52141881590, deploy/prod@9d81468): /messages/read acepta upTo (#771).
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.294@sha256:88e55ea06fc492e1aef9f1795993adf5b1cd83bf43bdbc8002b3811f9c041e3b
+          # MSG-49: v1.3.296 (run 52169469059, deploy/prod@77151fa): tarjetas de contacto en Telegram (#775).
+          # INFRA-2226: v1.3.297 (run 52172429192, deploy/prod@612bbe1): packs de stickers (#777). Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.297@sha256:dc84236f2cefddd5aaad4be69b11292093b19a80d5b6b3443c201efc76e681ab
 ---
 # telegram-connector-professional was pinned ONLY by the `images:` block
 # (generated/connectors.yaml ships it `:latest`); explicit pin, same digest
@@ -329,7 +335,9 @@ spec:
           # INFRA-1920 24-12: v1.3.283 -> v1.3.287 (Release Production run 51532903381, deploy/prod@40e6eb5a, GREEN): un envío del conector emite su mensaje al momento (#754); arrastra #749 y #751. Digest por crane.
           # INFRA-1949 24-12: v1.3.287 -> v1.3.288 (Release Production run 51539741636, deploy/prod@5534b745, GREEN): lista de baneados de un grupo de Telegram (#755). Digest por crane.
           # MSG-42: v1.3.294 (run 52141881590, deploy/prod@9d81468): /messages/read acepta upTo (#771).
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.294@sha256:88e55ea06fc492e1aef9f1795993adf5b1cd83bf43bdbc8002b3811f9c041e3b
+          # MSG-49: v1.3.296 (run 52169469059, deploy/prod@77151fa): tarjetas de contacto en Telegram (#775).
+          # INFRA-2226: v1.3.297 (run 52172429192, deploy/prod@612bbe1): packs de stickers (#777). Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.297@sha256:dc84236f2cefddd5aaad4be69b11292093b19a80d5b6b3443c201efc76e681ab
 ---
 # SC-1197 encendido — the pairing pools ran v1.3.57 (run 36135670213,
 # deploy/prod@115c066, the tip carrying #70..#85: the pairing entrypoints
@@ -392,7 +400,9 @@ spec:
           # DGX-2080 06-12: v1.3.230 -> v1.3.241 (run 47647681013, deploy/prod@54ab844 = #619). El pinner
           # efectivo es el bloque `images:` de kustomization.yaml; esta línea solo se mantiene igual.
           # DGX-2452 23-12: v1.3.263 -> v1.3.283 (Release Production run 51212275602, deploy/prod@c550ba39, build GREEN): escribe metadata.inline_keyboard de los mensajes de bots y consume telegram.MessageKeyboardChanged; el pinner efectivo es el bloque images de kustomization.yaml (PR #743). Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync:v1.3.292@sha256:952766ffb3a7c6dbcec24e44069c460ae613fa6ebb40b6f8006fc67dc1cbb4d8
+          # MSG-49: v1.3.296 (run 52169469059, deploy/prod@77151fa): tarjetas de contacto en Telegram (#775).
+          # DGX-2262: v1.3.299 (run 52219647903, deploy/prod@ea6be44): reintento acotado de la transcripción fallida (#732).
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync:v1.3.301@sha256:707975d20b62fcecd2dffd96c41d23a997500ba6b772a7548b150635cfffaf5d
 ---
 apiVersion: apps/v1
 kind: Deployment
