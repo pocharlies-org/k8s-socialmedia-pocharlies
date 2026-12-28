@@ -93,9 +93,14 @@ images:
   # (PR #743). Mueve telegram-sync y telegram-sync-professional. Digest comprobado en Harbor (crane digest).
   # INFRA-1758: v1.3.291 (run 52016151886, deploy/prod@cd3c12c): credencial NATS por cliente.
   # MSG-34: v1.3.292 (run 52129708855, deploy/prod@16d8f58): acciones de la lista de chats y migración 060.
+  # MSG-49: v1.3.296 (run 52169469059, deploy/prod@77151fa): tarjetas de contacto en Telegram (#775).
+  # DGX-2262: v1.3.299 (run 52219647903, deploy/prod@ea6be44): reintento acotado de la transcripción
+  # fallida en el barrido de 30 s (#732). Mueve telegram-sync y telegram-sync-professional. Digest por crane.
+  # DGX-2262 (785): v1.3.301 (run 52245778237, deploy/prod@b0aefcf): transcripción desde la media
+  # almacenada (attachments.file_url) y recuperación de abandonadas con media en S3. Digest por crane.
   - name: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync
-    newTag: v1.3.292
-    digest: sha256:952766ffb3a7c6dbcec24e44069c460ae613fa6ebb40b6f8006fc67dc1cbb4d8
+    newTag: v1.3.301
+    digest: sha256:707975d20b62fcecd2dffd96c41d23a997500ba6b772a7548b150635cfffaf5d
   # SC-1214 C4 re-pin: v1.3.55 (run 36075936408, deploy/prod@7d6c030 — after
   # ee71b15, the SC-1143/P1 merge) carries the IG pairing flow + credential
   # resolution (resolveCredential) + the oauth callback route, still dark:
@@ -377,18 +382,22 @@ images:
   # INFRA-1758: v1.3.291 (run 52016151886, deploy/prod@cd3c12c): credencial NATS por cliente.
   # MSG-34: v1.3.292 (run 52129708855, deploy/prod@16d8f58): acciones de la lista de chats y migración 060.
   # MSG-42: v1.3.294 (run 52141881590, deploy/prod@9d81468).
+  # INFRA-1947: v1.3.295 (run 52164883471, deploy/prod@ff9ce89): avisa a la mesa lo que un cliente escribe con el conector desconectado (#776).
+  # INFRA-2246: v1.3.298 (run 52209145825, deploy/prod@18c2873): las lecturas del índice resuelven un teléfono guardado por @lid (#780). Digest por crane.
+  # INFRA-2246: v1.3.300 (run 52231086605, deploy/prod@e1580cc): borradores por teléfono en el chat @lid (#782); incluye DGX-2373 (#729).
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.294
-    digest: sha256:7838d4b3ef0a47ee3c27bc2c12d32613e388d3d9df28c9485f45602df5e2cf3e
+    newTag: v1.3.300
+    digest: sha256:4592c91d4361e74be532ae23a53d5220a12c65df5ad2b91302c384c15301ffb9
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).
   # INFRA-1947 26-12: v1.3.201 -> v1.3.290 (Release Production run 51859354357, deploy/prod@671a724e): el puente
   # vuelve a despertar a soporte-skirmshop por cada WhatsApp de cliente. Digest por crane.
   # INFRA-1758: v1.3.291 (run 52016151886, deploy/prod@cd3c12c): credencial NATS por cliente.
+  # INFRA-1947: v1.3.295 (run 52164883471, deploy/prod@ff9ce89): avisa a la mesa lo que un cliente escribe con el conector desconectado (#776).
   - name: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-synapse-bridge
-    newTag: v1.3.291
-    digest: sha256:586321e349b52ea335c0b17b23c85f960240f425df296a863bfd616690599ba2
+    newTag: v1.3.295
+    digest: sha256:6598a6b558d3f786d8b45314583afda574120df0ef61fd0c68061e3266ff7685
   # SC-2760: app de WhatsApp del fork de Jordi. El base la deja en :latest (no
   # existe en Harbor: el pod estaba en ImagePullBackOff); este pin la fija. v1.3.126
   # (run 39508533271) lleva el enrutado de media por bucket (skirmshop-drive vs legacy).

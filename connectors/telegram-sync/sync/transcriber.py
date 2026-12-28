@@ -14,7 +14,7 @@ import shutil
 import asyncpg
 import httpx
 
-from sync import db
+from sync import db, media_storage
 from sync.connector_client import ConnectorClient
 
 logger = logging.getLogger(__name__)
@@ -89,10 +89,22 @@ def _transcribe(model, file_path: str) -> str:
     return full_text
 
 
-async def _download_audio(connector: ConnectorClient, chat_id: int, message_id: int) -> str | None:
-    """Fetch audio bytes from the connector and write to a temp file. Returns the
-    path, or None if the message has no downloadable media (e.g. deleted)."""
-    data = await connector.download_media(str(chat_id), message_id)
+async def _download_audio(connector: ConnectorClient, chat_id: int, message_id: int,
+                           stored_ref: str | None = None) -> str | None:
+    """Fetch audio bytes — from the stored media when the attachment already has
+    file_url (retries do not re-download it), else from the connector — and write
+    to a temp file. Returns None if the message has no downloadable media."""
+    data = None
+    if stored_ref:
+        try:
+            data = await asyncio.to_thread(media_storage.download_media, stored_ref)
+            if data:
+                logger.info(f"Transcribing msg {message_id} from stored media")
+        except Exception as e:
+            logger.warning(f"Stored media for {message_id} unavailable ({e}); trying connector")
+            data = None
+    if not data:
+        data = await connector.download_media(str(chat_id), message_id)
     if not data:
         return None
     os.makedirs(DOWNLOADS_DIR, exist_ok=True)
@@ -100,6 +112,18 @@ async def _download_audio(connector: ConnectorClient, chat_id: int, message_id: 
     with open(path, "wb") as f:
         f.write(data)
     return path
+
+
+def _log_failure(tg_msg_id: int, attempts: int, reason: str):
+    if attempts >= db.MAX_TRANSCRIPTION_ATTEMPTS:
+        logger.error(
+            f"Transcription abandoned for {tg_msg_id} after {attempts} attempts: {reason}"
+        )
+    else:
+        logger.warning(
+            f"Transcription attempt {attempts}/{db.MAX_TRANSCRIPTION_ATTEMPTS} failed "
+            f"for {tg_msg_id} ({reason}); retry scheduled"
+        )
 
 
 async def run(pool: asyncpg.Pool, connector: ConnectorClient):
@@ -119,8 +143,9 @@ async def run(pool: asyncpg.Pool, connector: ConnectorClient):
             tg_msg_id = row["telegram_message_id"]
             chat_id = row["chat_id"]
             chat_title = row.get("chat_title", "unknown")
+            attempts = int(row.get("attempts", 0)) + 1
 
-            logger.info(f"Transcribing msg {tg_msg_id} from {chat_title}")
+            logger.info(f"Transcribing msg {tg_msg_id} from {chat_title} (attempt {attempts})")
             await db.mark_transcription_processing(pool, msg_id)
 
             if not _check_disk_space():
@@ -131,19 +156,18 @@ async def run(pool: asyncpg.Pool, connector: ConnectorClient):
 
             file_path = None
             try:
-                file_path = await _download_audio(connector, chat_id, tg_msg_id)
+                stored_ref = await db.transcription_audio_ref(pool, msg_id)
+                file_path = await _download_audio(connector, chat_id, tg_msg_id, stored_ref)
             except TRANSIENT_ERRORS as e:
-                # Increment attempts: some chats' media consistently 500s from the
-                # connector. Without incrementing, get_pending_transcription would
-                # re-pick the same failing message every cycle and block the queue.
-                # After 3 attempts it drops out (attempts<3 filter) and the worker
-                # moves on.
-                logger.warning(f"Download error for {tg_msg_id}: {e}")
-                await db.fail_transcription(pool, msg_id, f"download:{e}", increment_attempts=True)
+                # Some chats' media consistently 500s from the connector; the
+                # attempt counter plus the sweep's schedule stop it blocking the queue.
+                _log_failure(tg_msg_id, await db.fail_transcription(
+                    pool, msg_id, f"download:{e}", increment_attempts=True), f"download:{e}")
                 continue
 
             if file_path is None:
-                await db.fail_transcription(pool, msg_id, "message_deleted", increment_attempts=True)
+                _log_failure(tg_msg_id, await db.fail_transcription(
+                    pool, msg_id, "message_deleted", increment_attempts=True), "message_deleted")
                 continue
 
             try:
@@ -152,12 +176,17 @@ async def run(pool: asyncpg.Pool, connector: ConnectorClient):
                 )
                 if text:
                     await db.complete_transcription(pool, msg_id, text)
-                    logger.info(f"Transcription complete for {tg_msg_id}: {len(text)} chars")
+                    logger.info(
+                        f"Transcription complete for {tg_msg_id}: {len(text)} chars "
+                        f"(attempt {attempts}/{db.MAX_TRANSCRIPTION_ATTEMPTS})"
+                    )
                 else:
-                    await db.fail_transcription(pool, msg_id, "empty_transcription", increment_attempts=True)
+                    _log_failure(tg_msg_id, await db.fail_transcription(
+                        pool, msg_id, "empty_transcription", increment_attempts=True), "empty_transcription")
             except Exception as e:
                 logger.error(f"Transcription failed for {tg_msg_id}: {e}")
-                await db.fail_transcription(pool, msg_id, str(e)[:500], increment_attempts=True)
+                _log_failure(tg_msg_id, await db.fail_transcription(
+                    pool, msg_id, str(e)[:500], increment_attempts=True), str(e)[:500])
             finally:
                 if file_path and os.path.exists(file_path):
                     try:

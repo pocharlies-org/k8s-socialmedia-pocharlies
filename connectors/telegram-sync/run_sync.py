@@ -30,6 +30,7 @@ async def main():
     pool = await db.create_pool()
     await db.init_schema(pool)
     await db.recover_stuck_transcriptions(pool, account)
+    await db.requeue_stored_media_transcriptions(pool, account)
 
     bridge.set_connector(connector)
     bridge.set_db_pool(pool)

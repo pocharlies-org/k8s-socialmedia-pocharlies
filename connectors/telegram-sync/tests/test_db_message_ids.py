@@ -44,6 +44,8 @@ class Connection:
             return None if self.existing else self.message_id
         if sql == db.GET_MESSAGE_ID_SQL:
             return self.message_id
+        if sql == db.NEXT_TRANSCRIPTION_ATTEMPTS_SQL:
+            return 1
         raise AssertionError(sql)
 
     async def fetchrow(self, sql, *args):
