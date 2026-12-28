@@ -237,7 +237,8 @@ export class NotificationDispatcher {
     mensaje = ''
   ): Promise<void> {
     return new Promise(resolve => {
-      const abierto = count > 0 ? this.cola.find(a => a.chatId === chatId && a.count > 0) : undefined;
+      const abierto =
+        count > 0 ? this.cola.find(a => a.chatId === chatId && a.count > 0) : undefined;
       if (abierto) {
         abierto.count += count;
         abierto.ultimo = ultimo;
@@ -262,7 +263,12 @@ export class NotificationDispatcher {
             ? aviso.ultimo
             : `${aviso.count} mensajes nuevos · último: ${aviso.ultimo}`);
         // DGX-2144: el aviso de mensajes nuevos es de Messages+ (destino=messages); la urgente de pago sigue a la app DGX.
-        const res = await enviarAlertaNormal({ titulo: aviso.titulo, mensaje, origen: ORIGEN, destino: 'messages' });
+        const res = await enviarAlertaNormal({
+          titulo: aviso.titulo,
+          mensaje,
+          origen: ORIGEN,
+          destino: 'messages',
+        });
         if (res.ok) {
           this.logger.info(
             `aviso entregado a Messages+ (destino=messages, ${res.status}): ${chatSafe(aviso.titulo)}` +
@@ -282,7 +288,9 @@ export class NotificationDispatcher {
           );
           await this.esperar(ms);
         } else {
-          this.logger.warn(`alerta ${res.status} no entregada (${chatSafe(aviso.titulo)}): ${res.detalle}`);
+          this.logger.warn(
+            `alerta ${res.status} no entregada (${chatSafe(aviso.titulo)}): ${res.detalle}`
+          );
           this.terminar(aviso);
         }
       }
