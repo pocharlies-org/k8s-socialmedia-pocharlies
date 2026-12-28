@@ -136,7 +136,8 @@ spec:
         - name: whatsapp-connector
           # MSG-42: v1.3.294 (run 52141881590, deploy/prod@9d81468): /messages/read acepta upTo (#771).
           # INFRA-1947: v1.3.295 (run 52164883471, deploy/prod@ff9ce89): avisa a la mesa lo que un cliente escribe con el conector desconectado (#776).
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.295@sha256:5bb414b1d28cce6beb35822be1b08f09e2d8799024f6da72914f438fd224351d
+          # INFRA-2226: v1.3.297 (run 52172429192, deploy/prod@612bbe1): packs de stickers (#777). Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.297@sha256:59faa189a1d5adb691cc6dc3545506730357742fe9bd1331da6105f0abfc87df
 ---
 # SKIRM-103 10-10: whatsapp-connector-professional advances v1.3.103 -> v1.3.109 (run 38008072969,
 # deploy/prod@3cdf251: F4a-F4d and the signed /api/public/* and /api/v1/history/* doors).
@@ -176,7 +177,8 @@ spec:
         - name: whatsapp-connector-professional
           # MSG-42: v1.3.294 (run 52141881590, deploy/prod@9d81468): /messages/read acepta upTo (#771).
           # INFRA-1947: v1.3.295 (run 52164883471, deploy/prod@ff9ce89): avisa a la mesa lo que un cliente escribe con el conector desconectado (#776).
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.295@sha256:5bb414b1d28cce6beb35822be1b08f09e2d8799024f6da72914f438fd224351d
+          # INFRA-2226: v1.3.297 (run 52172429192, deploy/prod@612bbe1): packs de stickers (#777). Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.297@sha256:59faa189a1d5adb691cc6dc3545506730357742fe9bd1331da6105f0abfc87df
 ---
 # SC-4613 04-11: instagram-connector advances v1.3.106 -> instagram-33e39d5
 # (release-instagram run 41927395010, deploy/prod@33e39d5: #436 strips the Graph
@@ -288,7 +290,8 @@ spec:
           # INFRA-1949 24-12: v1.3.287 -> v1.3.288 (Release Production run 51539741636, deploy/prod@5534b745, GREEN): lista de baneados de un grupo de Telegram (#755). Digest por crane.
           # MSG-42: v1.3.294 (run 52141881590, deploy/prod@9d81468): /messages/read acepta upTo (#771).
           # MSG-49: v1.3.296 (run 52169469059, deploy/prod@77151fa): tarjetas de contacto en Telegram (#775).
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.296@sha256:324fe782a8bb8b7e4fa43a4062440fcd3d5ca76cf79ba92ddc05d860dca6c71b
+          # INFRA-2226: v1.3.297 (run 52172429192, deploy/prod@612bbe1): packs de stickers (#777). Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.297@sha256:dc84236f2cefddd5aaad4be69b11292093b19a80d5b6b3443c201efc76e681ab
 ---
 # telegram-connector-professional was pinned ONLY by the `images:` block
 # (generated/connectors.yaml ships it `:latest`); explicit pin, same digest
@@ -333,7 +336,8 @@ spec:
           # INFRA-1949 24-12: v1.3.287 -> v1.3.288 (Release Production run 51539741636, deploy/prod@5534b745, GREEN): lista de baneados de un grupo de Telegram (#755). Digest por crane.
           # MSG-42: v1.3.294 (run 52141881590, deploy/prod@9d81468): /messages/read acepta upTo (#771).
           # MSG-49: v1.3.296 (run 52169469059, deploy/prod@77151fa): tarjetas de contacto en Telegram (#775).
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.296@sha256:324fe782a8bb8b7e4fa43a4062440fcd3d5ca76cf79ba92ddc05d860dca6c71b
+          # INFRA-2226: v1.3.297 (run 52172429192, deploy/prod@612bbe1): packs de stickers (#777). Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.297@sha256:dc84236f2cefddd5aaad4be69b11292093b19a80d5b6b3443c201efc76e681ab
 ---
 # SC-1197 encendido — the pairing pools ran v1.3.57 (run 36135670213,
 # deploy/prod@115c066, the tip carrying #70..#85: the pairing entrypoints
