@@ -142,7 +142,11 @@ Tres piezas, todas por GitOps (rama `feat/infra-112-p6-integration` → PR → `
   offline: si la sonda no recibe respuesta (timeout o error), no reconecta sola; hace un ping IQ al
   servidor de WhatsApp (`w:p` `<ping/>`, el mismo del keepalive de Baileys) y si el servidor contesta la
   sesión se da por viva (`history probe got no answer from the phone but the server ping answered —
-  kept`). Solo si el websocket está cerrado o el ping al servidor falla se fuerza la reconexión, con su
+  kept`). Si la sesión lleva ≥ `WA_RECONNECT_SAFETY_MINUTES` (prod: `720` = 12 h; 0/negativo = OFF;
+  medido desde el último mensaje en vivo y se reinicia al conectar) sin tráfico en vivo y la sonda solo
+  obtiene el ping del servidor, se fuerza la reconexión con su catch-up (`WhatsApp silent for Xm, phone
+  unanswered for Yh — forcing safety reconnect`); si el móvil contesta a la sonda, kept aunque pasen las
+  12 h. Solo si el websocket está cerrado o el ping al servidor falla se fuerza la reconexión, con su
   catch-up (`neither the probe nor the server ping answered — forcing reconnect`).
   **Gate de downtime (DGX-2122)**: `WA_RECONNECT_BACKFILL_MIN_DOWNTIME_MINUTES` (prod: `15`; techo
   defensivo 120; 0/negativo = sin gate) — un `open` solo pide catch-up si el socket llevaba caído
@@ -159,7 +163,7 @@ Tres piezas, todas por GitOps (rama `feat/infra-112-p6-integration` → PR → `
   (renderizado por `scripts/render-connectors.py`; CI falla si está obsoleto con `--check`).
   `WA_HISTORY_SYNC_ON_LOGIN` global sigue SIN activarse: todo histórico queda acotado por estos env.
   Test: `src/reconnect-backfill.test.ts` (topes, orden por actividad, corte de 20 h que llega a "ahora",
-  sesión muda que sondea; con respuesta (aunque vacía) o con el servidor contestando al ping no reconecta, y con la sonda y el ping sin respuesta o el websocket cerrado sí (INFRA-2201), y el gate de downtime: blip de 30 s no pide nada, corte de 20 min
+  sesión muda que sondea; con respuesta (aunque vacía) o con el servidor contestando al ping no reconecta, y con la sonda y el ping sin respuesta o el websocket cerrado sí; la red de seguridad de 12 h con ping vivo reconecta una vez al alcanzar el umbral y antes lo mantiene, `0` la apaga (INFRA-2201), y el gate de downtime: blip de 30 s no pide nada, corte de 20 min
   sí, `0` apaga el gate y la reconexión muda del watchdog conserva su catch-up).
 - **Retén NATS acotado (whatsapp-web + instagram)**: si el publish contra NATS falla, los publishers
   (`connectors/whatsapp-web/src/events/publisher.ts`, `connectors/instagram/src/publisher.ts`) ya NO

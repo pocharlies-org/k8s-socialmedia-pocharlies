@@ -1816,6 +1816,12 @@ export class BaileysClient extends EventEmitter {
   // (whose open branch re-runs the catch-up). 0/negative = off.
   private readonly staleMessagesMs =
     Math.max(0, parseInt(process.env.WA_RECONNECT_STALE_MESSAGES_MINUTES || '120', 10)) * 60_000;
+  // INFRA-2201: a socket that answers server pings but delivers nothing can stay
+  // "connected" with the phone silent forever; after this long without live
+  // traffic, force a reconnect with its catch-up even if the ping still answers.
+  // 0/negative turns the safety net off.
+  private readonly safetyReconnectMs =
+    Math.max(0, parseInt(process.env.WA_RECONNECT_SAFETY_MINUTES || '720', 10)) * 60_000;
   private lastLiveMessageAt = 0;
   private lastStaleCheckAt = 0;
   // DGX-2237: a received message whose store has not finished within this window
@@ -2869,6 +2875,19 @@ export class BaileysClient extends EventEmitter {
         const silentMin = Math.round((now - this.lastLiveMessageAt) / 60_000);
         const probe = await this.probeLiveStream();
         if (probe !== 'unreachable') {
+          if (
+            probe === 'server-alive' &&
+            this.safetyReconnectMs > 0 &&
+            now - this.lastLiveMessageAt >= this.safetyReconnectMs
+          ) {
+            const silentHours = Math.round((now - this.lastLiveMessageAt) / 3_600_000);
+            this.logger.warn(
+              `WhatsApp silent for ${silentMin}m, phone unanswered for ${silentHours}h — forcing safety reconnect`
+            );
+            this.forceBackfillOnNextOpen = true;
+            await this.reconnectNow('safety reconnect: phone unanswered');
+            return;
+          }
           this.logger.info(
             probe === 'answered'
               ? `WhatsApp silent for ${silentMin}m but the stream answered — kept`

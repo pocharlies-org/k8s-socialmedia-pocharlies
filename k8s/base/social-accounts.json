@@ -28,6 +28,10 @@
         {
           "name": "WA_RECONNECT_STALE_MESSAGES_MINUTES",
           "value": "120"
+        },
+        {
+          "name": "WA_RECONNECT_SAFETY_MINUTES",
+          "value": "720"
         }
       ]
     },
@@ -61,6 +65,10 @@
         {
           "name": "WA_RECONNECT_STALE_MESSAGES_MINUTES",
           "value": "120"
+        },
+        {
+          "name": "WA_RECONNECT_SAFETY_MINUTES",
+          "value": "720"
         }
       ]
     },
@@ -91,6 +99,10 @@
         {
           "name": "WA_RECONNECT_STALE_MESSAGES_MINUTES",
           "value": "120"
+        },
+        {
+          "name": "WA_RECONNECT_SAFETY_MINUTES",
+          "value": "720"
         }
       ]
     },

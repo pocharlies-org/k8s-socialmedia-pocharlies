@@ -395,6 +395,98 @@ test('connected but silent: when the phone does not answer history but the serve
   }
 });
 
+test('connected but silent: after 12h with the phone still unanswered the watchdog forces a safety reconnect with catch-up; before that, answered or ping-failing keep their behaviour', async () => {
+  const restoreEnv = useBackfillEnv({
+    CONNECTOR_ACCOUNT: 'professional',
+    WA_RECONNECT_STALE_MESSAGES_MINUTES: '120',
+    WA_RECONNECT_SAFETY_MINUTES: undefined,
+    WA_RECONNECT_BACKFILL_BATCH_TIMEOUT_MS: '5',
+  });
+  resetDurableStoreStateForTests();
+  const { restore } = stubPool(sql => (isAnchorSelect(sql) ? probeAnchor : []));
+  try {
+    // Between 2h and 12h of silence, phone silent, server ping alive: kept.
+    for (const ageMin of [120, 11 * 60]) {
+      const probe: FetchCall[] = [];
+      const { client, reconnects } = silentClient(probe, 'none', 'ok');
+      priv(client).lastLiveMessageAt = Date.now() - ageMin * 60_000;
+      await priv(client).runWatchdog();
+      assert.equal(probe.length, 1, `a probe runs at ${ageMin}m`);
+      assert.deepEqual(reconnects, [], `kept before the 12h safety threshold (${ageMin}m)`);
+      assert.equal(priv(client).forceBackfillOnNextOpen, false);
+    }
+
+    // 12h reached: one warning and one safety reconnect with its catch-up.
+    const overdue: FetchCall[] = [];
+    const pings: any[] = [];
+    const warns: string[] = [];
+    const safety = silentClient(overdue, 'none', 'ok', pings);
+    priv(safety.client).logger = {
+      info() {},
+      warn(m: string) {
+        warns.push(m);
+      },
+      error() {},
+      debug() {},
+    };
+    priv(safety.client).lastLiveMessageAt = Date.now() - 12 * 60 * 60 * 1000 - 60_000;
+    await priv(safety.client).runWatchdog();
+    assert.equal(pings.length, 1, 'the phone is probed before the safety reconnect');
+    assert.equal(safety.reconnects.length, 1, '12h silent with the phone unanswered forces a reconnect');
+    assert.match(safety.reconnects[0], /safety reconnect/);
+    assert.equal(priv(safety.client).forceBackfillOnNextOpen, true, 'with its catch-up');
+    assert.equal(
+      warns.filter(w => /forcing safety reconnect/.test(w)).length,
+      1,
+      'a clear warning names the safety reconnect'
+    );
+    // A second tick inside the same stale window does not reconnect again.
+    await priv(safety.client).runWatchdog();
+    assert.equal(safety.reconnects.length, 1, 'one safety reconnect per window');
+
+    // The phone answering keeps the session even past 12h.
+    const answered: FetchCall[] = [];
+    const alive = silentClient(answered, 'empty');
+    priv(alive.client).lastLiveMessageAt = Date.now() - 13 * 60 * 60 * 1000;
+    await priv(alive.client).runWatchdog();
+    assert.deepEqual(alive.reconnects, [], 'an answered probe keeps the session past 12h');
+    assert.equal(priv(alive.client).forceBackfillOnNextOpen, false);
+
+    // Server unreachable at 13h: the existing forced reconnect path.
+    const lost: FetchCall[] = [];
+    const dead = silentClient(lost, 'none', 'fail');
+    priv(dead.client).lastLiveMessageAt = Date.now() - 13 * 60 * 60 * 1000;
+    await priv(dead.client).runWatchdog();
+    assert.equal(dead.reconnects.length, 1, 'a dead server still reconnects');
+    assert.match(dead.reconnects[0], /no live messages/);
+    assert.equal(priv(dead.client).forceBackfillOnNextOpen, true);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+
+  const restoreOff = useBackfillEnv({
+    CONNECTOR_ACCOUNT: 'professional',
+    WA_RECONNECT_STALE_MESSAGES_MINUTES: '120',
+    WA_RECONNECT_SAFETY_MINUTES: '0',
+    WA_RECONNECT_BACKFILL_BATCH_TIMEOUT_MS: '5',
+  });
+  resetDurableStoreStateForTests();
+  const { restore: restorePool } = stubPool(sql => (isAnchorSelect(sql) ? probeAnchor : []));
+  try {
+    const probe: FetchCall[] = [];
+    const { client, reconnects } = silentClient(probe, 'none', 'ok');
+    priv(client).lastLiveMessageAt = Date.now() - 13 * 60 * 60 * 1000;
+    await priv(client).runWatchdog();
+    assert.equal(probe.length, 1, 'the probe still runs with the safety net off');
+    assert.deepEqual(reconnects, [], '0 disables the 12h safety reconnect');
+    assert.equal(priv(client).forceBackfillOnNextOpen, false);
+  } finally {
+    restorePool();
+    restoreOff();
+  }
+});
+
 // ---------------------------------------------------------------------------
 // B. Defaults, ceilings and OFF
 // ---------------------------------------------------------------------------

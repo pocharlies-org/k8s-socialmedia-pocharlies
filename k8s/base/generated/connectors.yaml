@@ -127,6 +127,8 @@ spec:
           value: '15'
         - name: WA_RECONNECT_STALE_MESSAGES_MINUTES
           value: '120'
+        - name: WA_RECONNECT_SAFETY_MINUTES
+          value: '720'
         envFrom:
         - secretRef:
             name: whatsapp-mcp-secrets
@@ -346,6 +348,8 @@ spec:
           value: '15'
         - name: WA_RECONNECT_STALE_MESSAGES_MINUTES
           value: '120'
+        - name: WA_RECONNECT_SAFETY_MINUTES
+          value: '720'
         envFrom:
         - secretRef:
             name: whatsapp-mcp-secrets
