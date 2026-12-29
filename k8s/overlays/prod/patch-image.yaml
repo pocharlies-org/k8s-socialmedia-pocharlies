@@ -138,7 +138,7 @@ spec:
           # INFRA-1947: v1.3.295 (run 52164883471, deploy/prod@ff9ce89): avisa a la mesa lo que un cliente escribe con el conector desconectado (#776).
           # INFRA-2226: v1.3.297 (run 52172429192, deploy/prod@612bbe1): packs de stickers (#777). Digest por crane.
           # INFRA-2201: v1.3.306 (run 52404880898, deploy/prod@725ac51): un timeout de la sonda de sesión muda con el móvil offline ya no reconecta; ping al servidor de WhatsApp antes de reconectar (#797). Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.306@sha256:b346f698c26b66ca3869c7ec012fa716783905bdf16f265270ce92c63930dfc6
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.307@sha256:81abf968b8b73bc49cece99476a5718f1637d9f6ccf4b0449785f95c6d2776d6
 ---
 # SKIRM-103 10-10: whatsapp-connector-professional advances v1.3.103 -> v1.3.109 (run 38008072969,
 # deploy/prod@3cdf251: F4a-F4d and the signed /api/public/* and /api/v1/history/* doors).
@@ -180,7 +180,7 @@ spec:
           # INFRA-1947: v1.3.295 (run 52164883471, deploy/prod@ff9ce89): avisa a la mesa lo que un cliente escribe con el conector desconectado (#776).
           # INFRA-2226: v1.3.297 (run 52172429192, deploy/prod@612bbe1): packs de stickers (#777). Digest por crane.
           # INFRA-2201: v1.3.306 (run 52404880898, deploy/prod@725ac51): igual que la casa personal (mismo run y digest): un timeout de la sonda con el móvil offline no reconecta; ping al servidor de WhatsApp antes de reconectar (#797). Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.306@sha256:b346f698c26b66ca3869c7ec012fa716783905bdf16f265270ce92c63930dfc6
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.307@sha256:81abf968b8b73bc49cece99476a5718f1637d9f6ccf4b0449785f95c6d2776d6
 ---
 # SC-4613 04-11: instagram-connector advances v1.3.106 -> instagram-33e39d5
 # (release-instagram run 41927395010, deploy/prod@33e39d5: #436 strips the Graph
@@ -295,7 +295,7 @@ spec:
           # INFRA-2226: v1.3.297 (run 52172429192, deploy/prod@612bbe1): packs de stickers (#777). Digest por crane.
           # INFRA-2285: v1.3.304 (run 52317173859, deploy/prod@09ccdf2): publica telegram.MessageDeleted; la revisión de borrados respeta FLOOD_WAIT (#794). Digest por crane.
           # INFRA-2322: v1.3.306 (run 52404880898, deploy/prod@725ac51): los baneados devuelven kickedBy y date (#796). Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.306@sha256:839cbc0b5bea2786a4e8f8acde6d0392cf2cd98c6ba885006b6b02585e6bf233
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.307@sha256:3711527d07624d2fc3026fdfdee3865e2d86e87d2bf7033a1cbf0a5213dbd8a9
 ---
 # telegram-connector-professional was pinned ONLY by the `images:` block
 # (generated/connectors.yaml ships it `:latest`); explicit pin, same digest
@@ -343,7 +343,7 @@ spec:
           # INFRA-2226: v1.3.297 (run 52172429192, deploy/prod@612bbe1): packs de stickers (#777). Digest por crane.
           # INFRA-2285: v1.3.304 (run 52317173859, deploy/prod@09ccdf2): publica telegram.MessageDeleted; la revisión de borrados respeta FLOOD_WAIT (#794). Digest por crane.
           # INFRA-2322: v1.3.306 (run 52404880898, deploy/prod@725ac51): los baneados devuelven kickedBy y date (#796). Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.306@sha256:839cbc0b5bea2786a4e8f8acde6d0392cf2cd98c6ba885006b6b02585e6bf233
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.307@sha256:3711527d07624d2fc3026fdfdee3865e2d86e87d2bf7033a1cbf0a5213dbd8a9
 ---
 # SC-1197 encendido — the pairing pools ran v1.3.57 (run 36135670213,
 # deploy/prod@115c066, the tip carrying #70..#85: the pairing entrypoints
