@@ -4,8 +4,10 @@ import type { TelegramMessageReceivedEvent as SharedTelegramMessageReceivedEvent
 
 // The connector always stamps its account and carries topicId; the shared
 // contract keeps both looser for older consumers.
-export interface TelegramMessageReceivedEvent
-  extends Omit<SharedTelegramMessageReceivedEvent, 'eventType' | 'account' | 'chatType' | 'topicId'> {
+export interface TelegramMessageReceivedEvent extends Omit<
+  SharedTelegramMessageReceivedEvent,
+  'eventType' | 'account' | 'chatType' | 'topicId'
+> {
   eventType: 'TelegramMessageReceived';
   account: string;
   topicId?: string;
