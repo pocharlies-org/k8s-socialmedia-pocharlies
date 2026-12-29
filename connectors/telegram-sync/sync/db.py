@@ -27,7 +27,7 @@ def account_key(raw_id: str) -> str:
     return raw_id if ACCOUNT == "personal" else f"{ACCOUNT}:{raw_id}"
 
 
-# Only sync_state is owned by telegram-sync; messages/conversations/participants already exist
+# Only the telegram_sync_* tables are owned by telegram-sync; messages/conversations/participants already exist
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS telegram_sync_state (
     chat_id BIGINT PRIMARY KEY,
@@ -36,6 +36,11 @@ CREATE TABLE IF NOT EXISTS telegram_sync_state (
     total_imported BIGINT DEFAULT 0,
     completed BOOLEAN DEFAULT FALSE,
     updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS telegram_sync_deleted_check (
+    account TEXT PRIMARY KEY,
+    done_at TIMESTAMPTZ DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_messages_tg_transcription
@@ -109,6 +114,42 @@ async def init_schema(pool: asyncpg.Pool):
     async with pool.acquire() as conn:
         await conn.execute(SCHEMA_SQL)
     logger.info("Database schema initialized")
+
+
+# Flags only: content stays. $3 NULL = a delete without channel id, i.e. a private
+# chat or basic group (channel ids are below -10^12).
+MARK_DELETED_SQL = """
+UPDATE messages
+   SET is_deleted = TRUE, deleted_at = NOW(), status = 'deleted', status_at = NOW()
+ WHERE platform = 'telegram' AND account = $1 AND is_deleted IS NOT TRUE
+   AND metadata->>'telegram_message_id' = ANY($2::text[])
+   AND CASE WHEN $3::text IS NULL
+            THEN (metadata->>'telegram_chat_id')::bigint > -1000000000000
+            ELSE metadata->>'telegram_chat_id' = $3::text END
+RETURNING wa_message_id
+"""
+
+LIVE_IDS_SQL = """
+SELECT metadata->>'telegram_chat_id' AS chat_id,
+       array_agg((metadata->>'telegram_message_id')::bigint) AS ids
+  FROM messages
+ WHERE platform = 'telegram' AND account = $1 AND is_deleted IS NOT TRUE
+   AND metadata->>'telegram_chat_id' IS NOT NULL
+   AND metadata->>'telegram_message_id' IS NOT NULL
+ GROUP BY 1
+"""
+
+
+async def mark_deleted(pool: asyncpg.Pool, message_ids: list[int], chat_id: int | None) -> list[str]:
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            MARK_DELETED_SQL, ACCOUNT, [str(i) for i in message_ids],
+            None if chat_id is None else str(chat_id),
+        )
+    marked = [r["wa_message_id"] for r in rows]
+    if marked:
+        logger.info("Marked deleted (%s): %s", len(marked), " ".join(marked))
+    return marked
 
 
 async def recover_stuck_transcriptions(pool: asyncpg.Pool) -> int:

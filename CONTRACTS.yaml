@@ -316,3 +316,17 @@ contracts:
       the "never read x-user-sub" rule are contract: a second audience is a
       new value, retiring or renaming this one is breaking — a new `.v2`
       entry beside this one.
+  - id: nats.telegram.message-deleted.v1
+    kind: routing-key
+    value: telegram.MessageDeleted
+    role: provider
+    files:
+      - connectors/telegram/src/events/publisher.ts
+      - connectors/telegram-sync/sync/nats_consumer.py
+    status: active
+    note: >-
+      INFRA-2285. Published by each telegram connector, consumed by telegram-sync,
+      which flags the indexed rows is_deleted (content kept). Payload
+      {eventType:"TelegramMessageDeleted", account, channelId, messageIds};
+      channelId is the marked channel/supergroup id, null for private chats and
+      basic groups. Core NATS, at-most-once, no replay.

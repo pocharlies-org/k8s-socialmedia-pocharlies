@@ -284,6 +284,12 @@ export class TelegramClientWrapper extends EventEmitter {
     });
     this.logger.info('NewMessage event handler registered (incoming + outgoing)');
 
+    // Telegram only sends ids. channelId is null for private chats and basic
+    // groups, whose message ids are unique per account.
+    this.client.onDeleteMessage.add(upd => {
+      this.emit('messagesDeleted', { channelId: upd.channelId, messageIds: upd.messageIds });
+    });
+
     // Inbound reactions snapshot — when someone reacts (or un-reacts) to a
     // message, Telegram dispatches an edit_message event whose `reactions`
     // field now contains the updated counts. We forward this snapshot to the
@@ -582,6 +588,13 @@ export class TelegramClientWrapper extends EventEmitter {
       if (p) out.push(p);
     }
     return out;
+  }
+
+  /** Which of these message ids no longer exist in the chat. */
+  async findDeletedMessages(chatId: string, messageIds: number[]): Promise<number[]> {
+    if (!this.connected) throw new Error('Not connected to Telegram');
+    const found = await this.client.getMessages(toMtcutePeer(chatId), messageIds);
+    return messageIds.filter((_, i) => !found[i]);
   }
 
   /**
