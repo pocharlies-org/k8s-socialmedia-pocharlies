@@ -150,6 +150,8 @@ Total de casos Jest: **pendiente de medir**.
 - `auto-reply-worker` personal está deshabilitado (tombstone): las respuestas de WhatsApp Business las lleva Synapse.
 - `leila` no tiene banco en Hindsight (solo `personal`): su búsqueda semántica contesta la de texto con `fallbackReason`; su `brainInstance` (INFRA-554) solo decide el tenant de Synapse de sus ventanas.
 - Envío 1:1 sin tctoken (SKIRM-92): `outbound_history` cuenta cualquier OUTBOUND no fallido de la conversación canónica (enviado desde el móvil del dueño o por el conector tras el guard). Un envío que WhatsApp rechaza con 463 solo deja de contar si `setMessageStatus` (`'failed'`) llega después de que exista la fila; un ack muy temprano la deja contando.
+- Duración de audios de Telegram (DGX-2263): `attachments[].durationSeconds` (entero, solo voz y audio; opcional) viaja en
+  `telegram.MessageReceived` y en el REST del conector; telegram-sync lo guarda en `attachments.duration_seconds`. Lo ingerido antes queda a `null`.
 - Medios de Telegram (SKIRM-101): el estado de reintento vive en `messages.metadata` (`media_status` retry/stored/unavailable/deleted,
   `media_attempts`, `media_next_retry` en epoch), sin tabla ni columna. Cada fallo espera 30 s duplicando por intento hasta 3600 s, o el `Retry-After` de un
   429 si es mayor. La 8.ª falla contada (`MEDIA_RECOVERY_MAX_ATTEMPTS`, 8 por defecto) deja el mensaje `unavailable` y `pending_media` y los elegibles del

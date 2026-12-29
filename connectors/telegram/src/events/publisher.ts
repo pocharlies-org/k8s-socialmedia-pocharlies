@@ -1,9 +1,15 @@
 import { NatsConnection, StringCodec, ConnectionOptions } from 'nats';
 import { connectNats as connect } from '@mcp-socialmedia/shared';
 import pino from 'pino';
+import type { TelegramMessageReceivedEvent as SharedTelegramMessageReceivedEvent } from '@mcp-socialmedia/shared';
 import type { StoredKeyboard } from '../message-keyboard';
 
-export interface TelegramMessageReceivedEvent {
+// The connector always stamps its account and adds topicId; the shared contract
+// leaves account optional for older consumers and has no topicId.
+export interface TelegramMessageReceivedEvent extends Omit<
+  SharedTelegramMessageReceivedEvent,
+  'eventType' | 'account' | 'chatType'
+> {
   eventType: 'TelegramMessageReceived';
   // Which Telegram account (connector instance) emitted this event, from
   // CONNECTOR_ACCOUNT ('personal' | 'professional'). Both connectors publish to
@@ -11,27 +17,8 @@ export interface TelegramMessageReceivedEvent {
   // an account (e.g. the session-less telegram-sync) filter on this field.
   // Backward-compatible: existing consumers ignore it.
   account: string;
-  conversationId: string;
-  telegramMessageId: string;
-  telegramTimestamp: string;
-  senderTelegramId: string;
-  senderUsername?: string;
-  senderFirstName?: string;
-  content: string;
-  messageType: string;
-  attachments?: Array<{
-    type: string;
-    fileId: string;
-    fileName?: string;
-    mimeType?: string;
-    size?: number;
-  }>;
-  isForwarded: boolean;
-  replyToMessageId?: string;
-  topicId?: string;
-  isOutbound: boolean;
   chatType: string;
-  chatTitle?: string;
+  topicId?: string;
   /** Card of a CONTACT message; see TelegramMessage.contact. */
   contact?: {
     displayName: string;
