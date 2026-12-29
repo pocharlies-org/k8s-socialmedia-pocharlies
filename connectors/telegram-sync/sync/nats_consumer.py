@@ -273,17 +273,6 @@ async def run(pool: asyncpg.Pool, connector: ConnectorClient, account: str) -> N
         await nc.subscribe(KEYBOARD_SUBJECT, cb=_keyboard_cb)
         await nc.subscribe(DELETED_SUBJECT, cb=_deleted_cb)
 
-    async def _deleted_cb(msg):
-        try:
-            event = json.loads(msg.data)
-            if (event.get("account") or "personal") != account:
-                return
-            await db.mark_deleted(pool, event["messageIds"], event.get("channelId"))
-        except Exception as e:
-            logger.error("delete event failed: %s (%s)", e, msg.data)
-
-    await nc.subscribe(DELETED_SUBJECT, cb=_deleted_cb)
-
     # Keep the task alive forever; nats-py handles reconnects under the hood.
     try:
         await asyncio.Event().wait()
