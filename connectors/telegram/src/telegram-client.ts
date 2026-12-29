@@ -1505,6 +1505,35 @@ export class TelegramClientWrapper extends EventEmitter {
     };
   }
 
+  /**
+   * MSG-60: this account's Telegram address book, filtered by name, @username or
+   * number (accents ignored). null when Telegram is not connected.
+   */
+  async listContacts(
+    query: string,
+    limit: number
+  ): Promise<{ id: string; name: string; username: string | null; phone: string | null }[] | null> {
+    if (!this.connected) return null;
+    const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+    const q = plain(query.trim());
+    const digits = /^[\d+\s()-]+$/.test(q) ? q.replace(/\D/g, '') : '';
+    return (await this.client.getContacts())
+      .map(u => ({
+        id: u.id.toString(),
+        name: [u.firstName, u.lastName].filter(Boolean).join(' '),
+        username: u.username || null,
+        phone: u.phoneNumber ? `+${u.phoneNumber}` : null,
+      }))
+      .filter(
+        c =>
+          !q ||
+          plain(`${c.name} ${c.username || ''}`).includes(q.replace(/^@/, '')) ||
+          (digits.length >= 3 && (c.phone || '').includes(digits))
+      )
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .slice(0, limit);
+  }
+
   /** MSG-60: the groups shared with a user (Telegram answers at most 100). */
   async getCommonChats(
     userId: string

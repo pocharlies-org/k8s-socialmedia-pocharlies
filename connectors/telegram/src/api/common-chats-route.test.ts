@@ -28,3 +28,18 @@ test('common-chats answers id, title, members and total', async () => {
   assert.equal(chat.membersCount, 12);
   assert.equal(fake.asked.length, 1);
 });
+
+test('contacts: the address book, filtered without accents', async () => {
+  const fake = {
+    getContacts: async (): Promise<unknown[]> => [
+      { id: 7, firstName: 'Lucía', lastName: null, username: null, phoneNumber: '34600000007' },
+      { id: 8, firstName: 'Marta', lastName: null, username: 'marta', phoneNumber: null },
+    ],
+  };
+  const base = await serve(fake);
+  const r = await getFirmado(base, '/api/v1/contacts?q=lucia', SECRET);
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.contacts, [
+    { id: '7', name: 'Lucía', username: null, phone: '+34600000007' },
+  ]);
+});

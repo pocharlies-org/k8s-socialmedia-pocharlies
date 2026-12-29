@@ -423,6 +423,14 @@ contracts:
       - connectors/whatsapp-web/src/api/controller.ts
     status: active
     note: 'MSG-60: signed POST {groupId} -> {groupId, conversationId}; writes the conversation row, sends nothing. Consumed by dgx-messages.'
+  - id: http.telegram-connector.contacts.v1
+    kind: http-route
+    value: /contacts
+    role: provider
+    files:
+      - connectors/telegram/src/api/controller.ts
+    status: active
+    note: 'MSG-60: signed GET ?q&limit -> {contacts: [{id, name, username, phone}]}; 503 disconnected. Consumed by dgx-messages.'
   - id: http.telegram-connector.users-common-chats.v1
     kind: http-route
     value: /users/:id/common-chats
