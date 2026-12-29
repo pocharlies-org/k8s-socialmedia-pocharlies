@@ -615,6 +615,7 @@ describe('config file (ADR 0002 §5)', () => {
         'Skirmshop ES OP',
         'github pocharlies-org',
         'Pocharlies Operations',
+        'BotFather',
       ])
     );
     // Skirmshop Spain Hermes is Dani talking to Hermes: a normal chat, LLM-eligible.
