@@ -6862,7 +6862,11 @@ export class BaileysClient extends EventEmitter {
     const theirs = new Set(await this.withAliases([person]));
     const own = new Set(await this.ownIds());
     if ([...theirs].some(id => own.has(id))) {
-      throw new GroupActionError('The chat with yourself has no groups in common', 422, 'unsupported_channel');
+      throw new GroupActionError(
+        'The chat with yourself has no groups in common',
+        422,
+        'unsupported_channel'
+      );
     }
     return {
       ...commonGroupsOf(snapshot.groups, theirs, own, jid => this.normalizeJid(jid)),
@@ -6872,7 +6876,9 @@ export class BaileysClient extends EventEmitter {
   }
 
   /** MSG-60: write the conversation row of a group we are in, so the console can open it. Sends nothing. */
-  async registerGroup(groupId: string): Promise<{ groupId: string; conversationId: string | null }> {
+  async registerGroup(
+    groupId: string
+  ): Promise<{ groupId: string; conversationId: string | null }> {
     const raw = parseGroupJid(groupId);
     this.connectedSocket();
     const meta = await this.groupMetadataForAction(raw);
