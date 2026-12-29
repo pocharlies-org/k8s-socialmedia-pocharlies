@@ -13,7 +13,7 @@ concurrency:
 jobs:
   manifests:
     if: ${{ github.ref == 'refs/heads/main' }}
-    uses: pocharlies-org/k8s-gitops-pocharlies/.github/workflows/reusable-manifest-release.yml@5cbfd9dda2ce6b59342b9db834691ad5520768fd
+    uses: pocharlies-org/k8s-gitops-pocharlies/.github/workflows/reusable-manifest-release.yml@a60a75d87470d163a9700f55cdf44b9d94873a25
     with:
       runner: arc-k8s
       source_path: k8s/overlays/prod
