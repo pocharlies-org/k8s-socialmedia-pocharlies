@@ -275,8 +275,9 @@ def to_keyboard_kwargs(e: dict) -> Optional[dict]:
 
 def attachment_meta(m: dict) -> dict:
     """Best-effort attachment metadata from the connector attachments[].
-    The connector omits dimensions/duration (lost vs Telethon) and gives no
-    mime/size for PHOTO/STICKER."""
+    The connector gives durationSeconds for VOICE/AUDIO only and dims for none;
+    it gives no mime/size for PHOTO/STICKER. A missing duration (photo,
+    document, older connector) stays None."""
     out = {"mime_type": None, "file_name": None, "file_size": None,
            "duration": None, "width": None, "height": None}
     atts = m.get("attachments") or []
@@ -291,4 +292,5 @@ def attachment_meta(m: dict) -> dict:
     )
     out["file_name"] = a.get("fileName")
     out["file_size"] = a.get("size")
+    out["duration"] = _int_or_none(a.get("durationSeconds"))
     return out

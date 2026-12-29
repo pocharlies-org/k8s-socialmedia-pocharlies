@@ -32,6 +32,7 @@ import { EventEmitter } from 'events';
 import type { TelegramChatAction } from './chat-state';
 import { randomBytes } from 'crypto';
 import pino from 'pino';
+import type { TelegramAttachment } from '@mcp-socialmedia/shared';
 import { notifyDashboard as dashboardNotify, notifyReactionSnapshot } from './dashboard-notifier';
 import { notifyAccountState } from '@mcp-socialmedia/shared';
 import { isSessionInvalidatedError } from './credential-session';
@@ -302,13 +303,7 @@ export interface TelegramMessage {
     | 'VIDEO_NOTE'
     | 'LOCATION'
     | 'CONTACT';
-  attachments?: Array<{
-    type: string;
-    fileId: string;
-    fileName?: string;
-    mimeType?: string;
-    size?: number;
-  }>;
+  attachments?: TelegramAttachment[];
   isForwarded: boolean;
   replyToMessageId?: string;
   topicId?: string;
@@ -766,6 +761,7 @@ export class TelegramClientWrapper extends EventEmitter {
               type: 'voice',
               fileId: media.fileId,
               mimeType: media.mimeType || undefined,
+              durationSeconds: Number.isFinite(media.duration) ? Math.round(media.duration) : undefined,
             });
             break;
           case 'audio':
@@ -774,6 +770,7 @@ export class TelegramClientWrapper extends EventEmitter {
               type: 'audio',
               fileId: media.fileId,
               mimeType: media.mimeType || undefined,
+              durationSeconds: Number.isFinite(media.duration) ? Math.round(media.duration) : undefined,
             });
             break;
           case 'document':

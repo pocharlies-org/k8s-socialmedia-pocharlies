@@ -1,6 +1,7 @@
 import { NatsConnection, StringCodec, ConnectionOptions } from 'nats';
 import { connectNats as connect } from '@mcp-socialmedia/shared';
 import pino from 'pino';
+import type { TelegramAttachment } from '@mcp-socialmedia/shared';
 import type { StoredKeyboard } from '../message-keyboard';
 
 export interface TelegramMessageReceivedEvent {
@@ -19,13 +20,7 @@ export interface TelegramMessageReceivedEvent {
   senderFirstName?: string;
   content: string;
   messageType: string;
-  attachments?: Array<{
-    type: string;
-    fileId: string;
-    fileName?: string;
-    mimeType?: string;
-    size?: number;
-  }>;
+  attachments?: TelegramAttachment[];
   isForwarded: boolean;
   replyToMessageId?: string;
   topicId?: string;
