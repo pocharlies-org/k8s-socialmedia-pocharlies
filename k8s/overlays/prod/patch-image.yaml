@@ -295,7 +295,8 @@ spec:
           # INFRA-2226: v1.3.297 (run 52172429192, deploy/prod@612bbe1): packs de stickers (#777). Digest por crane.
           # INFRA-2285: v1.3.304 (run 52317173859, deploy/prod@09ccdf2): publica telegram.MessageDeleted; la revisión de borrados respeta FLOOD_WAIT (#794). Digest por crane.
           # INFRA-2322: v1.3.306 (run 52404880898, deploy/prod@725ac51): los baneados devuelven kickedBy y date (#796). Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.306@sha256:839cbc0b5bea2786a4e8f8acde6d0392cf2cd98c6ba885006b6b02585e6bf233
+          # DGX-2263: v1.3.306 -> v1.3.308 (Release Production run 52432073908, deploy/prod@e5310665, GREEN): los adjuntos de voz y audio llevan durationSeconds (#801); arrastra MSG-60 (grupos en común). Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.308@sha256:c7e238f7d7854119593c5c9c1d3e8648114db6b797d8247f91c2e5c3c19485c5
 ---
 # telegram-connector-professional was pinned ONLY by the `images:` block
 # (generated/connectors.yaml ships it `:latest`); explicit pin, same digest
@@ -343,7 +344,8 @@ spec:
           # INFRA-2226: v1.3.297 (run 52172429192, deploy/prod@612bbe1): packs de stickers (#777). Digest por crane.
           # INFRA-2285: v1.3.304 (run 52317173859, deploy/prod@09ccdf2): publica telegram.MessageDeleted; la revisión de borrados respeta FLOOD_WAIT (#794). Digest por crane.
           # INFRA-2322: v1.3.306 (run 52404880898, deploy/prod@725ac51): los baneados devuelven kickedBy y date (#796). Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.306@sha256:839cbc0b5bea2786a4e8f8acde6d0392cf2cd98c6ba885006b6b02585e6bf233
+          # DGX-2263: v1.3.306 -> v1.3.308 (Release Production run 52432073908, deploy/prod@e5310665, GREEN): los adjuntos de voz y audio llevan durationSeconds (#801); arrastra MSG-60 (grupos en común). Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.308@sha256:c7e238f7d7854119593c5c9c1d3e8648114db6b797d8247f91c2e5c3c19485c5
 ---
 # SC-1197 encendido — the pairing pools ran v1.3.57 (run 36135670213,
 # deploy/prod@115c066, the tip carrying #70..#85: the pairing entrypoints
@@ -408,7 +410,8 @@ spec:
           # DGX-2452 23-12: v1.3.263 -> v1.3.283 (Release Production run 51212275602, deploy/prod@c550ba39, build GREEN): escribe metadata.inline_keyboard de los mensajes de bots y consume telegram.MessageKeyboardChanged; el pinner efectivo es el bloque images de kustomization.yaml (PR #743). Digest por crane.
           # MSG-49: v1.3.296 (run 52169469059, deploy/prod@77151fa): tarjetas de contacto en Telegram (#775).
           # DGX-2262: v1.3.302 (run 52271234167, deploy/prod@2d7ad56): reencola una vez las transcripciones abandonadas por 5xx/429/timeout del STT (#790).
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync:v1.3.304@sha256:83480eeed33876d50142d7f95c1bd598eca9e900fc4516c599fce065587e849a
+          # DGX-2263: v1.3.304 -> v1.3.308 (run 52432073908, deploy/prod@e5310665): guarda attachments.duration_seconds de voz y audio (#801). Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-sync:v1.3.308@sha256:95398a667eeac3b06bd75fe1e63533803ea6c899c97f2f9c35288c960e458e0f
 ---
 apiVersion: apps/v1
 kind: Deployment
