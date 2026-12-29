@@ -294,7 +294,8 @@ spec:
           # MSG-49: v1.3.296 (run 52169469059, deploy/prod@77151fa): tarjetas de contacto en Telegram (#775).
           # INFRA-2226: v1.3.297 (run 52172429192, deploy/prod@612bbe1): packs de stickers (#777). Digest por crane.
           # INFRA-2285: v1.3.304 (run 52317173859, deploy/prod@09ccdf2): publica telegram.MessageDeleted; la revisión de borrados respeta FLOOD_WAIT (#794). Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.304@sha256:0543a536ef6bb97e7775ff027d9b80e986fe254277a15f3f770990cd1255819d
+          # INFRA-2322: v1.3.306 (run 52404880898, deploy/prod@725ac51): los baneados devuelven kickedBy y date (#796). Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.306@sha256:839cbc0b5bea2786a4e8f8acde6d0392cf2cd98c6ba885006b6b02585e6bf233
 ---
 # telegram-connector-professional was pinned ONLY by the `images:` block
 # (generated/connectors.yaml ships it `:latest`); explicit pin, same digest
@@ -341,7 +342,8 @@ spec:
           # MSG-49: v1.3.296 (run 52169469059, deploy/prod@77151fa): tarjetas de contacto en Telegram (#775).
           # INFRA-2226: v1.3.297 (run 52172429192, deploy/prod@612bbe1): packs de stickers (#777). Digest por crane.
           # INFRA-2285: v1.3.304 (run 52317173859, deploy/prod@09ccdf2): publica telegram.MessageDeleted; la revisión de borrados respeta FLOOD_WAIT (#794). Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.304@sha256:0543a536ef6bb97e7775ff027d9b80e986fe254277a15f3f770990cd1255819d
+          # INFRA-2322: v1.3.306 (run 52404880898, deploy/prod@725ac51): los baneados devuelven kickedBy y date (#796). Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.306@sha256:839cbc0b5bea2786a4e8f8acde6d0392cf2cd98c6ba885006b6b02585e6bf233
 ---
 # SC-1197 encendido — the pairing pools ran v1.3.57 (run 36135670213,
 # deploy/prod@115c066, the tip carrying #70..#85: the pairing entrypoints

@@ -386,9 +386,10 @@ images:
   # INFRA-1947: v1.3.295 (run 52164883471, deploy/prod@ff9ce89): avisa a la mesa lo que un cliente escribe con el conector desconectado (#776).
   # INFRA-2246: v1.3.298 (run 52209145825, deploy/prod@18c2873): las lecturas del índice resuelven un teléfono guardado por @lid (#780). Digest por crane.
   # INFRA-2246: v1.3.300 (run 52231086605, deploy/prod@e1580cc): borradores por teléfono en el chat @lid (#782); incluye DGX-2373 (#729).
+  # INFRA-2322: v1.3.306 (run 52404880898, deploy/prod@725ac51): social_list_banned_members describe kickedBy y date (#796). Digest por crane.
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.300
-    digest: sha256:4592c91d4361e74be532ae23a53d5220a12c65df5ad2b91302c384c15301ffb9
+    newTag: v1.3.306
+    digest: sha256:25850f894d32676a9ec28f360925e27c161cd988610d7aca56834ec30d412700
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).
