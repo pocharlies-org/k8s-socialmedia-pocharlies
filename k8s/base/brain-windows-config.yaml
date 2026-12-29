@@ -49,6 +49,10 @@ bots:
     ids:
       - tg_-1004409526898
       - tg_-5354963698
+  # BotFather manda tokens de bot por chat; como `bot`, sus ventanas no llegan a Hindsight (INFRA-1917).
+  - name: BotFather
+    ids:
+      - tg_93372553
 
 # Broadcast channels by name (type='channel' covers them anyway; measured
 # 30-09: both are personal/telegram rows of type channel).
