@@ -137,7 +137,8 @@ spec:
           # MSG-42: v1.3.294 (run 52141881590, deploy/prod@9d81468): /messages/read acepta upTo (#771).
           # INFRA-1947: v1.3.295 (run 52164883471, deploy/prod@ff9ce89): avisa a la mesa lo que un cliente escribe con el conector desconectado (#776).
           # INFRA-2226: v1.3.297 (run 52172429192, deploy/prod@612bbe1): packs de stickers (#777). Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.297@sha256:59faa189a1d5adb691cc6dc3545506730357742fe9bd1331da6105f0abfc87df
+          # INFRA-2201: v1.3.306 (run 52404880898, deploy/prod@725ac51): un timeout de la sonda de sesión muda con el móvil offline ya no reconecta; ping al servidor de WhatsApp antes de reconectar (#797). Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.306@sha256:b346f698c26b66ca3869c7ec012fa716783905bdf16f265270ce92c63930dfc6
 ---
 # SKIRM-103 10-10: whatsapp-connector-professional advances v1.3.103 -> v1.3.109 (run 38008072969,
 # deploy/prod@3cdf251: F4a-F4d and the signed /api/public/* and /api/v1/history/* doors).
@@ -178,7 +179,8 @@ spec:
           # MSG-42: v1.3.294 (run 52141881590, deploy/prod@9d81468): /messages/read acepta upTo (#771).
           # INFRA-1947: v1.3.295 (run 52164883471, deploy/prod@ff9ce89): avisa a la mesa lo que un cliente escribe con el conector desconectado (#776).
           # INFRA-2226: v1.3.297 (run 52172429192, deploy/prod@612bbe1): packs de stickers (#777). Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.297@sha256:59faa189a1d5adb691cc6dc3545506730357742fe9bd1331da6105f0abfc87df
+          # INFRA-2201: v1.3.306 (run 52404880898, deploy/prod@725ac51): igual que la casa personal (mismo run y digest): un timeout de la sonda con el móvil offline no reconecta; ping al servidor de WhatsApp antes de reconectar (#797). Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.306@sha256:b346f698c26b66ca3869c7ec012fa716783905bdf16f265270ce92c63930dfc6
 ---
 # SC-4613 04-11: instagram-connector advances v1.3.106 -> instagram-33e39d5
 # (release-instagram run 41927395010, deploy/prod@33e39d5: #436 strips the Graph
