@@ -4,8 +4,8 @@ import pino from 'pino';
 import type { TelegramMessageReceivedEvent as SharedTelegramMessageReceivedEvent } from '@mcp-socialmedia/shared';
 import type { StoredKeyboard } from '../message-keyboard';
 
-// The connector always stamps its account and carries topicId; the shared
-// contract keeps both looser for older consumers.
+// The connector always stamps its account and adds topicId; the shared contract
+// leaves account optional for older consumers and has no topicId.
 export interface TelegramMessageReceivedEvent extends Omit<
   SharedTelegramMessageReceivedEvent,
   'eventType' | 'account' | 'chatType'
