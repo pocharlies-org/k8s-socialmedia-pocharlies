@@ -1506,6 +1506,53 @@ export class TelegramClientWrapper extends EventEmitter {
   }
 
   /**
+   * MSG-60: this account's Telegram address book, filtered by name, @username or
+   * number (accents ignored). null when Telegram is not connected.
+   */
+  async listContacts(
+    query: string,
+    limit: number
+  ): Promise<{ id: string; name: string; username: string | null; phone: string | null }[] | null> {
+    if (!this.connected) return null;
+    const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+    const q = plain(query.trim());
+    const digits = /^[\d+\s()-]+$/.test(q) ? q.replace(/\D/g, '') : '';
+    return (await this.client.getContacts())
+      .map(u => ({
+        id: u.id.toString(),
+        name: [u.firstName, u.lastName].filter(Boolean).join(' '),
+        username: u.username || null,
+        phone: u.phoneNumber ? `+${u.phoneNumber}` : null,
+      }))
+      .filter(
+        c =>
+          !q ||
+          plain(`${c.name} ${c.username || ''}`).includes(q.replace(/^@/, '')) ||
+          (digits.length >= 3 && (c.phone || '').includes(digits))
+      )
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .slice(0, limit);
+  }
+
+  /** MSG-60: the groups shared with a user (Telegram answers at most 100). */
+  async getCommonChats(
+    userId: string
+  ): Promise<{ id: string; title: string; type: string; membersCount: number | null }[] | null> {
+    if (!this.connected) throw new Error('Not connected to Telegram');
+    if (userId === this.selfId) return null;
+    const peer = toMtcutePeer(userId);
+    // Warms mtcute's peer cache before resolveUser (SC-1500).
+    await this.client.getPeer(peer);
+    const chats = await this.client.getCommonChats(peer);
+    return chats.map(c => ({
+      id: c.id.toString(),
+      title: c.title,
+      type: mapChatType(c),
+      membersCount: c.membersCount ?? null,
+    }));
+  }
+
+  /**
    * DGX-2150: is the chat muted ON TELEGRAM (the phone's own mute)? Read live
    * from the dialog's notify settings — no cache, no poll — so a mute or an
    * unmute done in the app is seen by the next read. No dialog, or the

@@ -2196,6 +2196,32 @@ export function createRouter(
     })();
   });
 
+  // CONTRACT: http.whatsapp-connector.groups-common.v1 — body {userId}, 200 {groups: [{groupId, name, participantsCount, participants[]}], total, readAt, source}
+  router.post('/groups/common', auth, (req: AuthenticatedRequest, res: Response): void => {
+    void (async () => {
+      try {
+        const body = optionalObject(req.body);
+        res.json(await client.commonGroups(body.userId));
+      } catch (e) {
+        mutationErrorResponse(res, e, 'read common groups');
+      }
+    })();
+  });
+
+  // CONTRACT: http.whatsapp-connector.groups-register.v1 — body {groupId}, 200 {groupId, conversationId}
+  router.post('/groups/register', auth, (req: AuthenticatedRequest, res: Response): void => {
+    void (async () => {
+      try {
+        const body = optionalObject(req.body);
+        const groupId = parseGroupJid(body.groupId);
+        if (rejectWhenDisconnected(client, res)) return;
+        res.json(await client.registerGroup(groupId));
+      } catch (e) {
+        mutationErrorResponse(res, e, 'register group');
+      }
+    })();
+  });
+
   // CONTRACT: http.whatsapp-connector.groups-create.v1 — body {subject, participants[], actor?}, 200 {created, groupId, conversationId, subject, persisted, participants, succeeded, failed, group}
   router.post('/groups/create', auth, (req: AuthenticatedRequest, res: Response): void => {
     void (async () => {

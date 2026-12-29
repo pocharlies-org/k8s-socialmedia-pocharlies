@@ -732,3 +732,54 @@ export async function recordInboundGroup(
     console.warn(`group ${kind} persist failed for ${meta.id}: ${describeError(error)}`);
   }
 }
+
+// ---------------------------------------------------------------------------
+// Groups in common with one person (MSG-60)
+// ---------------------------------------------------------------------------
+
+/** How many member ids a common group carries, for the line under its name. */
+const COMMON_PREVIEW = 6;
+
+interface CommonGroup {
+  groupId: string;
+  name: string;
+  participantsCount: number;
+  /** Member ids other than this account, the person first. */
+  participants: string[];
+}
+
+export interface CommonGroupsView {
+  groups: CommonGroup[];
+  total: number;
+  readAt: string;
+  source: 'network' | 'cache';
+}
+
+/** A participant under every id WhatsApp gave for it (PN, LID). */
+function memberIds(p: GroupParticipant): string[] {
+  const { id, lid, phoneNumber } = p as GroupParticipant & { lid?: string; phoneNumber?: string };
+  return [id, lid, phoneNumber].filter((v): v is string => !!v).map(v => jidNormalizedUser(v));
+}
+
+export function commonGroupsOf(
+  all: GroupMetadata[],
+  person: Set<string>,
+  own: Set<string>,
+  normalize: (jid: string) => string
+): { groups: CommonGroup[]; total: number } {
+  const groups: CommonGroup[] = [];
+  for (const meta of all) {
+    if (meta.isCommunity) continue;
+    const members = meta.participants || [];
+    const theirs = members.find(p => memberIds(p).some(id => person.has(id)));
+    if (!theirs) continue;
+    const others = members.filter(p => p !== theirs && !memberIds(p).some(id => own.has(id)));
+    groups.push({
+      groupId: normalize(meta.id),
+      name: meta.subject || '',
+      participantsCount: meta.size || members.length,
+      participants: [theirs, ...others].slice(0, COMMON_PREVIEW).map(p => normalize(p.id)),
+    });
+  }
+  return { groups, total: groups.length };
+}

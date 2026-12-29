@@ -492,7 +492,11 @@ export async function listAccountContacts(options: {
      SELECT person, jids, name, push_name, conversation_id, last_activity
        FROM people
       WHERE known
-        AND ($3::text = '' OR name ILIKE $4 OR push_name ILIKE $4
+        AND ($3::text = ''
+             OR translate(lower(name), 'áàäâéèëêíìïîóòöôúùüûñç', 'aaaaeeeeiiiioooouuuunc')
+                LIKE translate(lower($4), 'áàäâéèëêíìïîóòöôúùüûñç', 'aaaaeeeeiiiioooouuuunc')
+             OR translate(lower(push_name), 'áàäâéèëêíìïîóòöôúùüûñç', 'aaaaeeeeiiiioooouuuunc')
+                LIKE translate(lower($4), 'áàäâéèëêíìïîóòöôúùüûñç', 'aaaaeeeeiiiioooouuuunc')
              OR ($5::text <> '' AND array_to_string(jids, ' ') LIKE '%' || $5 || '%'))
       ORDER BY last_activity DESC NULLS LAST, person
       LIMIT $6`,

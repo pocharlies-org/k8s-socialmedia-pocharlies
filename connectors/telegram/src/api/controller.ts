@@ -362,6 +362,53 @@ export function createRouter(
   });
 
   /**
+   * GET /contacts?q&limit — MSG-60: the Telegram address book.
+   */
+  // CONTRACT: http.telegram-connector.contacts.v1 — 200 {contacts: [{id, name, username, phone}]}, 503 disconnected
+  router.get('/contacts', (req: Request, res: Response): void => {
+    void (async () => {
+      try {
+        const q = typeof req.query.q === 'string' ? req.query.q.slice(0, 100) : '';
+        const limit = Math.min(Math.max(Number(req.query.limit) || 100, 1), 500);
+        const contacts = await client.listContacts(q, limit);
+        if (!contacts) {
+          res
+            .status(503)
+            .json({ error: 'Not connected to Telegram', failureClass: 'disconnected' });
+          return;
+        }
+        res.json({ contacts });
+      } catch (e) {
+        logger.error(`Error listing contacts: ${String(e)}`);
+        res.status(500).json({ error: String(e) });
+      }
+    })();
+  });
+
+  /**
+   * GET /users/:id/common-chats — MSG-60: the groups this account shares with one person.
+   */
+  // CONTRACT: http.telegram-connector.users-common-chats.v1 — 200 {chats: [{id, title, type, membersCount}], total}
+  router.get('/users/:id/common-chats', (req: Request, res: Response): void => {
+    void (async () => {
+      try {
+        const chats = await client.getCommonChats(req.params.id);
+        if (!chats) {
+          res.status(422).json({
+            error: 'Saved Messages has no groups in common',
+            failureClass: 'unsupported_channel',
+          });
+          return;
+        }
+        res.json({ chats, total: chats.length });
+      } catch (e) {
+        logger.error(`Error getting common chats: ${String(e)}`);
+        res.status(500).json({ error: String(e) });
+      }
+    })();
+  });
+
+  /**
    * GET /chats/:id/muted — DGX-2150: whether the chat is muted ON TELEGRAM
    * (the user's own mute, read live from the dialog). The notification
    * dispatch consults it at decision time so the network's mute outranks the

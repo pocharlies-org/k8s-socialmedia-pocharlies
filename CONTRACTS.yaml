@@ -407,6 +407,38 @@ contracts:
       the body fields, the 200 shape and the failureClass values are contract: changing any is breaking
       — a new `.v2` entry beside this one. Also consumed by the MCP tool social_get_group (mcp-server/src/mcp/server.ts
       canonicalGetGroup; added later, surface unchanged)."
+  - id: http.whatsapp-connector.groups-common.v1
+    kind: http-route
+    value: /groups/common
+    role: provider
+    files:
+      - connectors/whatsapp-web/src/api/controller.ts
+    status: active
+    note: 'MSG-60: signed POST {userId} -> {groups: [{groupId, name, participantsCount, participants}], total, readAt, source: network | cache}. Consumed by dgx-messages.'
+  - id: http.whatsapp-connector.groups-register.v1
+    kind: http-route
+    value: /groups/register
+    role: provider
+    files:
+      - connectors/whatsapp-web/src/api/controller.ts
+    status: active
+    note: 'MSG-60: signed POST {groupId} -> {groupId, conversationId}; writes the conversation row, sends nothing. Consumed by dgx-messages.'
+  - id: http.telegram-connector.contacts.v1
+    kind: http-route
+    value: /contacts
+    role: provider
+    files:
+      - connectors/telegram/src/api/controller.ts
+    status: active
+    note: 'MSG-60: signed GET ?q&limit -> {contacts: [{id, name, username, phone}]}; 503 disconnected. Consumed by dgx-messages.'
+  - id: http.telegram-connector.users-common-chats.v1
+    kind: http-route
+    value: /users/:id/common-chats
+    role: provider
+    files:
+      - connectors/telegram/src/api/controller.ts
+    status: active
+    note: 'MSG-60: signed GET -> {chats: [{id, title, type, membersCount}], total}. Consumed by dgx-messages.'
   - id: http.whatsapp-connector.groups-create.v1
     kind: http-route
     value: /groups/create

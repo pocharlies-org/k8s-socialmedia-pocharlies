@@ -272,6 +272,8 @@ import {
   ownParticipant,
   parseGroupInvite,
   parseGroupJid,
+  commonGroupsOf,
+  CommonGroupsView,
   parseGroupParticipants,
   parseGroupSubject,
   parseGroupUpdate,
@@ -6845,6 +6847,51 @@ export class BaileysClient extends EventEmitter {
       return null;
     });
     return { ...view, groupId: this.normalizeJid(view.groupId) };
+  }
+
+  private groupsSnapshot?: { at: number; groups: GroupMetadata[] };
+
+  /**
+   * MSG-60: the groups this account shares with one person, from WhatsApp's own
+   * group list (`conversation_participants` only knows who has written). The
+   * list is kept a minute; disconnected, the last one read is answered as
+   * `source: cache` (503 when there is none). The person is matched by phone
+   * number and LID. A community's parent is not a chat and is left out.
+   */
+  async commonGroups(user: unknown): Promise<CommonGroupsView> {
+    const person = parseGroupParticipants([user])[0].jid;
+    let snapshot = this.groupsSnapshot;
+    let source: 'network' | 'cache' = 'cache';
+    if (!snapshot || (this.isConnected() && Date.now() - snapshot.at > 60_000)) {
+      const groups = await this.participatingGroups();
+      snapshot = this.groupsSnapshot = { at: Date.now(), groups };
+      source = 'network';
+    }
+    const theirs = new Set(await this.withAliases([person]));
+    const own = new Set(await this.ownIds());
+    if ([...theirs].some(id => own.has(id))) {
+      throw new GroupActionError(
+        'The chat with yourself has no groups in common',
+        422,
+        'unsupported_channel'
+      );
+    }
+    return {
+      ...commonGroupsOf(snapshot.groups, theirs, own, jid => this.normalizeJid(jid)),
+      readAt: new Date(snapshot.at).toISOString(),
+      source,
+    };
+  }
+
+  /** MSG-60: write the conversation row of a group we are in, so the console can open it. Sends nothing. */
+  async registerGroup(
+    groupId: string
+  ): Promise<{ groupId: string; conversationId: string | null }> {
+    const raw = parseGroupJid(groupId);
+    this.connectedSocket();
+    const meta = await this.groupMetadataForAction(raw);
+    const conversationId = this.ingest ? ((await recordGroupConversation(meta)) ?? null) : null;
+    return { groupId: this.normalizeJid(raw), conversationId };
   }
 
   /**
