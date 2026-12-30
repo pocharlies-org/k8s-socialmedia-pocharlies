@@ -35,6 +35,12 @@ import {
   getRequestActor,
 } from '@mcp-socialmedia/shared';
 import { accountKey, normalizeAccount, stripAccount, type Account } from '../domain/account';
+import {
+  hiddenTelegramChatIds,
+  isHiddenTelegramConversationId as isHiddenTelegramConversation,
+  isHiddenTelegramRef as hiddenTelegramRef,
+  telegramNumericChatId,
+} from '../domain/telegram-hidden';
 import { identityBindingEnabled, resolveBoundAccount } from '../domain/identity-bindings';
 import {
   findAccount,
@@ -67,16 +73,6 @@ function csvEnv(value: string | undefined): string[] {
     .split(',')
     .map(item => item.trim())
     .filter(Boolean);
-}
-
-/** Numeric Telegram chat id of a reference ('tg_93372553', 'professional:tg_93372553', '-100123_9068'). */
-function telegramNumericChatId(value: unknown): string | undefined {
-  if (typeof value !== 'string' && typeof value !== 'number') return undefined;
-  let id = stripAccount(String(value).trim()).id;
-  if (id.startsWith('personal:')) id = id.slice('personal:'.length);
-  if (id.startsWith('tg_')) id = id.slice(3);
-  const match = id.match(/^(-?\d+)(?:_\d+)?$/);
-  return match ? BigInt(match[1]).toString() : undefined;
 }
 
 /** INFRA-2374: comma-separated numeric Telegram ids, normalised (BigInt) for comparison. */
@@ -673,7 +669,7 @@ export class MCPServer {
    * lists the numeric ids; empty by default keeps the legacy path untouched.
    */
   private hiddenTelegramChats(): Set<string> {
-    return numericTelegramIdSet(process.env.SOCIAL_HIDDEN_TELEGRAM_CHAT_IDS);
+    return hiddenTelegramChatIds();
   }
 
   private hiddenTelegramConversationIds(account: Account): string[] {
@@ -681,20 +677,12 @@ export class MCPServer {
   }
 
   private isHiddenTelegramConversationId(conversationId: unknown): boolean {
-    const hidden = this.hiddenTelegramChats();
-    if (!hidden.size) return false;
-    const id = stripAccount(String(conversationId ?? '')).id;
-    if (!id.startsWith('tg_')) return false;
-    const numeric = telegramNumericChatId(id);
-    return numeric !== undefined && hidden.has(numeric);
+    return isHiddenTelegramConversation(conversationId);
   }
 
   /** A Telegram chat reference (numeric, tg_<id>, account-prefixed) is hidden. */
   private isHiddenTelegramRef(ref: unknown): boolean {
-    const hidden = this.hiddenTelegramChats();
-    if (!hidden.size) return false;
-    const numeric = telegramNumericChatId(ref);
-    return numeric !== undefined && hidden.has(numeric);
+    return hiddenTelegramRef(ref);
   }
 
   private async rejectHiddenTelegramChat(

@@ -1,4 +1,5 @@
 import { SummarizationService } from '../application/summarization.service';
+import { UnreadDigestService } from '../application/unread-digest.service';
 import { useTestAccounts } from '../domain/test-accounts';
 import { MCPServer } from './server';
 import { SOCIAL_TOOL_REGISTRY } from './tool-registry';
@@ -257,5 +258,58 @@ describe('SummarizationService excludes hidden conversations', () => {
     const [sql, params] = svc.dbClient.query.mock.calls[0];
     expect(sql).toContain('ANY($5::text[])');
     expect(params[4]).toEqual([`tg_${BOTFATHER}`]);
+  });
+});
+
+describe('UnreadDigestService drops hidden chats from persisted sessions', () => {
+  it('filters BotFather out of an old session queue and its counters', async () => {
+    process.env.SOCIAL_HIDDEN_TELEGRAM_CHAT_IDS = BOTFATHER;
+    const svc = Object.create(UnreadDigestService.prototype) as any;
+    svc.schemaReady = true;
+    svc.dbClient = {
+      query: jest.fn(async () => ({
+        rows: [
+          {
+            id: 'd1',
+            account: 'personal',
+            platforms: ['telegram'],
+            chat_queue: [
+              {
+                platform: 'telegram',
+                account: 'personal',
+                chatId: `tg_${BOTFATHER}`,
+                dbConversationId: `tg_${BOTFATHER}`,
+                name: 'BotFather',
+                unreadCount: 2,
+                isGroup: false,
+                source: 'telegram-unread',
+              },
+              {
+                platform: 'telegram',
+                account: 'personal',
+                chatId: 'tg_42',
+                dbConversationId: 'tg_42',
+                name: 'Amiga',
+                unreadCount: 1,
+                isGroup: false,
+                source: 'telegram-unread',
+              },
+            ],
+            next_index: 1,
+            batch_size: 5,
+            message_limit: 30,
+            language: 'es',
+            partial_summaries: [],
+            status: 'in_progress',
+            global_summary: null,
+            warnings: [],
+          },
+        ],
+      })),
+    };
+    const response = await svc.status('d1');
+    expect(response.totalChats).toBe(1);
+    expect(response.processedChats).toBe(0);
+    expect(response.remainingChats).toBe(1);
   });
 });

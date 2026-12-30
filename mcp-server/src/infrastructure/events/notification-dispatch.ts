@@ -20,6 +20,7 @@ import * as fs from 'fs';
 import pino from 'pino';
 import { enviarAlertaNormal, alertasConfigurado } from '../alertas-client';
 import { accountKey } from '../../domain/account';
+import { isHiddenTelegramConversationId } from '../../domain/telegram-hidden';
 import { chatSilenciadoEnLaRed } from '../chat-mute';
 
 const ORIGEN = 'socialmedia-notificaciones';
@@ -162,6 +163,11 @@ export class NotificationDispatcher {
   private async handle(subject: string, data: Uint8Array): Promise<void> {
     const msg = parseMensajeEntrante(subject, data);
     if (!msg) return;
+    // INFRA-2374: hidden Telegram chats (BotFather) never trigger a banner.
+    if (isHiddenTelegramConversationId(msg.chatId)) {
+      this.logger.info(`chat oculto (${chatSafe(msg.chatId)}): sin aviso`);
+      return;
+    }
     const { rows } = await this.pool.query(
       'SELECT mode, coalesce_s FROM notification_policies WHERE chat_id = $1',
       [msg.chatId]
