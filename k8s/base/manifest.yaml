@@ -386,9 +386,10 @@ spec:
             - { name: LEGACY_MINIO_SECRET_KEY, value: "$(AWS_SECRET_ACCESS_KEY)" }
             - { name: LEGACY_MINIO_USE_SSL, value: "true" }
             - { name: LEGACY_MINIO_BUCKET, value: "socialmedia-media" }
-            - { name: EMBEDDING_BASE_URL, value: "http://bge-m3-embedding.llm.svc.cluster.local:8000/v1" }
-            - { name: EMBEDDING_MODEL, value: "bge-m3" }
-            - { name: EMBEDDING_DIMENSION, value: "1024" }
+            # 30-12-2026 (Dani): sin vectores propios. BGE se borra y nadie leía `message_embeddings`: la búsqueda por
+            # significado va a Hindsight (SEMANTIC_PROVIDER en mcp-sse). Vacía aquí, tapa la del Secret y main.ts no
+            # arranca EmbeddingJob; en este pod la clave no tiene otro uso.
+            - { name: OPENAI_API_KEY, value: "" }
             # Registro de cuentas (k8s/base/social-accounts.json -> ConfigMap
             # social-accounts): namespaces validos para la ingesta.
             - { name: SOCIAL_ACCOUNTS_FILE, value: "/accounts/social-accounts.json" }
