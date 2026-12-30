@@ -48,6 +48,7 @@ describe('vetoed Telegram bots', () => {
     process.env.ENABLE_SENDING = 'true';
     process.env.SOCIAL_VETOED_TELEGRAM_BOT_IDS = BOT;
     process.env.SOCIAL_COMPANY_ACCOUNTS = 'professional';
+    delete process.env.SOCIAL_HIDDEN_TELEGRAM_CHAT_IDS;
   });
   afterAll(() => {
     process.env = env;
@@ -59,7 +60,7 @@ describe('vetoed Telegram bots', () => {
     const server = createServer();
     await expect(
       server.executeCanonicalTool(definition('social_send_message'), send(target))
-    ).rejects.toMatchObject({ message: expect.stringContaining('vetoed bot') });
+    ).rejects.toMatchObject({ message: expect.stringContaining('vetoed destination') });
     expect(writes(server)).toEqual([]);
   });
 
@@ -73,7 +74,7 @@ describe('vetoed Telegram bots', () => {
         messageId: 5,
         data: 'disarm',
       })
-    ).rejects.toMatchObject({ message: expect.stringContaining('vetoed bot') });
+    ).rejects.toMatchObject({ message: expect.stringContaining('vetoed destination') });
     expect(writes(server)).toEqual([]);
   });
 
@@ -81,7 +82,7 @@ describe('vetoed Telegram bots', () => {
     const server = createServer();
     await expect(
       server.executeCanonicalTool(definition('social_send_message'), send(`00${BOT}`))
-    ).rejects.toThrow(/vetoed bot/);
+    ).rejects.toThrow(/vetoed destination/);
     expect(server.connectorCall).not.toHaveBeenCalled();
   });
 
@@ -95,7 +96,7 @@ describe('vetoed Telegram bots', () => {
         messageId: '5',
         target: '@casa_bot',
       })
-    ).rejects.toThrow(/vetoed bot/);
+    ).rejects.toThrow(/vetoed destination/);
     await expect(
       server.executeCanonicalTool(definition('social_manage_forum'), {
         channel: 'telegram',
@@ -104,7 +105,7 @@ describe('vetoed Telegram bots', () => {
         title: 'x',
         members: [BOT],
       })
-    ).rejects.toThrow(/vetoed bot/);
+    ).rejects.toThrow(/vetoed destination/);
     expect(writes(server)).toEqual([]);
   });
 
@@ -116,7 +117,7 @@ describe('vetoed Telegram bots', () => {
     expect(writes(server)).toEqual([]);
   });
 
-  it.each(['42', '@amiga', '-1003749364241'])('still writes to %s', async target => {
+  it.each(['42', '@amiga', '-1009998887776'])('still writes to %s', async target => {
     const server = createServer();
     const result = await server.executeCanonicalTool(
       definition('social_send_message'),
@@ -142,6 +143,15 @@ describe('vetoed Telegram bots', () => {
     expect(writes(server)).toHaveLength(1);
   });
 
+  it('refuses a personal write to the Hogar group', async () => {
+    process.env.SOCIAL_VETOED_TELEGRAM_BOT_IDS = `${BOT},-1003749364241`;
+    const server = createServer();
+    await expect(
+      server.executeCanonicalTool(definition('social_send_message'), send('-1003749364241'))
+    ).rejects.toThrow(/vetoed destination/);
+    expect(writes(server)).toEqual([]);
+  });
+
   it('lets a company account through', async () => {
     const server = createServer();
     await server.executeCanonicalTool(definition('social_send_message'), send(BOT, 'professional'));
@@ -153,7 +163,7 @@ describe('vetoed Telegram bots', () => {
     const server = createServer();
     await expect(
       server.executeCanonicalTool(definition('social_send_message'), send(BOT, 'professional'))
-    ).rejects.toThrow(/vetoed bot/);
+    ).rejects.toThrow(/vetoed destination/);
   });
 
   it('still lets a vetoed chat be read', async () => {
@@ -193,8 +203,20 @@ describe('deployed veto list', () => {
 
   it('is filled in the manifest with numeric ids, and only professional is a company', () => {
     const ids = value('SOCIAL_VETOED_TELEGRAM_BOT_IDS').split(',');
-    expect(ids.length).toBeGreaterThanOrEqual(2);
-    ids.forEach(id => expect(id).toMatch(/^[1-9]\d*$/));
+    ids.forEach(id => expect(id).toMatch(/^-?[1-9]\d*$/));
+    for (const id of [
+      '8900299624',
+      '9286730690',
+      '1',
+      '8745520218',
+      '8531709820',
+      '8740178240',
+      '8947399406',
+      '-1003749364241',
+    ]) {
+      expect(ids).toContain(id);
+    }
     expect(value('SOCIAL_COMPANY_ACCOUNTS')).toBe('professional');
+    expect(value('SOCIAL_HIDDEN_TELEGRAM_CHAT_IDS')).toBe('93372553');
   });
 });

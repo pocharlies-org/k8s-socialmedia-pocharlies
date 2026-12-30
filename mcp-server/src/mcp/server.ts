@@ -69,6 +69,26 @@ function csvEnv(value: string | undefined): string[] {
     .filter(Boolean);
 }
 
+/** Numeric Telegram chat id of a reference ('tg_93372553', 'professional:tg_93372553', '-100123_9068'). */
+function telegramNumericChatId(value: unknown): string | undefined {
+  if (typeof value !== 'string' && typeof value !== 'number') return undefined;
+  let id = stripAccount(String(value).trim()).id;
+  if (id.startsWith('personal:')) id = id.slice('personal:'.length);
+  if (id.startsWith('tg_')) id = id.slice(3);
+  const match = id.match(/^(-?\d+)(?:_\d+)?$/);
+  return match ? BigInt(match[1]).toString() : undefined;
+}
+
+/** INFRA-2374: comma-separated numeric Telegram ids, normalised (BigInt) for comparison. */
+function numericTelegramIdSet(value: string | undefined): Set<string> {
+  const ids = new Set<string>();
+  for (const item of csvEnv(value)) {
+    if (!/^-?\d+$/.test(item)) continue;
+    ids.add(BigInt(item).toString());
+  }
+  return ids;
+}
+
 function asObject(value: unknown): Record<string, any> {
   return isObject(value) ? value : {};
 }
@@ -514,6 +534,7 @@ export class MCPServer {
       return this.errorResponse('unsupported_capability', 'External writes are disabled');
     }
     await this.rejectVetoedDestination(definition, args);
+    await this.rejectHiddenTelegramChat(definition, args);
 
     const execute = async () => {
       try {
@@ -618,7 +639,7 @@ export class MCPServer {
   /**
    * INFRA-1921 — no agent drives the house's bots through a person's account.
    * SOCIAL_VETOED_TELEGRAM_BOT_IDS (numeric ids, empty by default) lists the
-   * bots; every account not named in SOCIAL_COMPANY_ACCOUNTS is a person's.
+   * destinations; every account not named in SOCIAL_COMPANY_ACCOUNTS is a person's.
    * Reads are untouched: only externalWrite/destructive Telegram tools pass here.
    */
   private async rejectVetoedDestination(
@@ -627,7 +648,7 @@ export class MCPServer {
   ): Promise<void> {
     if (definition.effect !== 'externalWrite' && definition.effect !== 'destructive') return;
     if (args.channel !== 'telegram') return;
-    const vetoed = new Set(csvEnv(process.env.SOCIAL_VETOED_TELEGRAM_BOT_IDS));
+    const vetoed = numericTelegramIdSet(process.env.SOCIAL_VETOED_TELEGRAM_BOT_IDS);
     if (!vetoed.size) return;
     if (csvEnv(process.env.SOCIAL_COMPANY_ACCOUNTS).includes(args.accountId)) return;
 
@@ -635,15 +656,88 @@ export class MCPServer {
     for (const value of [args.target, args.userId, ...members]) {
       const destination = String(value ?? '').trim();
       if (!destination) continue;
-      const ids = await this.telegramPeerIds(destination, args.accountId);
+      const ids = await this.telegramRefIds(destination, args.accountId);
       if (ids.some(id => vetoed.has(id))) {
         throw this.canonicalError(
           'forbidden',
-          `'${destination}' is a vetoed bot: a person's account ('${args.accountId}') cannot send to it or press its buttons. Reading it is allowed.`
+          `'${destination}' is a vetoed destination: a person's account ('${args.accountId}') cannot send to it or press its buttons. Reading it is allowed.`
         );
       }
     }
     if (definition.handler === 'clickInteraction') await this.requireMessageInTarget(args);
+  }
+
+  /**
+   * INFRA-2374 — chats the MCP neither reads nor writes through any account
+   * (BotFather carries bot tokens in clear). SOCIAL_HIDDEN_TELEGRAM_CHAT_IDS
+   * lists the numeric ids; empty by default keeps the legacy path untouched.
+   */
+  private hiddenTelegramChats(): Set<string> {
+    return numericTelegramIdSet(process.env.SOCIAL_HIDDEN_TELEGRAM_CHAT_IDS);
+  }
+
+  private hiddenTelegramConversationIds(account: Account): string[] {
+    return [...this.hiddenTelegramChats()].map(id => accountKey(account, `tg_${id}`));
+  }
+
+  private isHiddenTelegramConversationId(conversationId: unknown): boolean {
+    const hidden = this.hiddenTelegramChats();
+    if (!hidden.size) return false;
+    const id = stripAccount(String(conversationId ?? '')).id;
+    if (!id.startsWith('tg_')) return false;
+    const numeric = telegramNumericChatId(id);
+    return numeric !== undefined && hidden.has(numeric);
+  }
+
+  /** A Telegram chat reference (numeric, tg_<id>, account-prefixed) is hidden. */
+  private isHiddenTelegramRef(ref: unknown): boolean {
+    const hidden = this.hiddenTelegramChats();
+    if (!hidden.size) return false;
+    const numeric = telegramNumericChatId(ref);
+    return numeric !== undefined && hidden.has(numeric);
+  }
+
+  private async rejectHiddenTelegramChat(
+    _definition: SocialToolDefinition,
+    args: Record<string, any>
+  ): Promise<void> {
+    if (args.channel !== 'telegram') return;
+    const hidden = this.hiddenTelegramChats();
+    if (!hidden.size) return;
+    let account: Account = 'personal';
+    if (typeof args.accountId === 'string' && args.accountId.trim()) {
+      try {
+        account = normalizeAccount(args.accountId, 'telegram');
+      } catch {
+        account = 'personal';
+      }
+    }
+    for (const value of [args.target, args.fromTarget, args.chatId]) {
+      if (typeof value !== 'string' && typeof value !== 'number') continue;
+      const ref = String(value).trim();
+      if (!ref) continue;
+      const ids = await this.telegramRefIds(ref, account);
+      if (ids.some(id => hidden.has(id))) {
+        throw this.canonicalError(
+          'forbidden',
+          `'${ref}' is a hidden Telegram chat: the MCP neither reads it nor writes to it`
+        );
+      }
+    }
+  }
+
+  /** Numeric ids of a Telegram reference: numeric first, then index, then connector. */
+  private async telegramRefIds(destination: string, account: string): Promise<string[]> {
+    const direct = telegramNumericChatId(destination);
+    if (direct) return [direct];
+    const resolved = await this.resolveTelegramChatId(
+      destination,
+      normalizeAccount(account || 'personal')
+    );
+    const resolvedNumeric = telegramNumericChatId(resolved);
+    if (resolvedNumeric) return [resolvedNumeric];
+    const ids = await this.telegramPeerIds(destination, account);
+    return ids.map(id => (/^-?\d+$/.test(id) ? BigInt(id).toString() : id));
   }
 
   /**
@@ -670,13 +764,12 @@ export class MCPServer {
   }
 
   /**
-   * Numeric ids a Telegram destination stands for. A number is compared as is
-   * (leading zeros removed) without calling the connector; anything else is
-   * resolved by the connector that would send it, and refused if it cannot be.
+   * Numeric ids a non-numeric Telegram destination stands for, resolved by the
+   * connector that would send it (numeric references are handled by
+   * telegramRefIds without calling the connector) and refused if it cannot be.
    */
   private async telegramPeerIds(destination: string, account: string): Promise<string[]> {
     const { chatId } = this.telegramTopicTarget(destination);
-    if (/^-?\d+$/.test(chatId)) return [BigInt(chatId).toString()];
 
     // Some handlers send the raw value and others the normalised one.
     const ids: string[] = [];
@@ -695,7 +788,7 @@ export class MCPServer {
     if (!ids.length) {
       throw this.canonicalError(
         'forbidden',
-        `'${destination}' could not be resolved to a numeric Telegram id, so it cannot be checked against the vetoed bots; use the numeric id`
+        `'${destination}' could not be resolved to a numeric Telegram id, so it cannot be checked against the vetoed or hidden Telegram chats; use the numeric id`
       );
     }
     return ids;
@@ -1530,6 +1623,13 @@ export class MCPServer {
             .trim()
             .toLowerCase();
           if (
+            account.channel === 'telegram' &&
+            (this.isHiddenTelegramRef(rawTarget) ||
+              this.isHiddenTelegramRef(conversation.sendTarget))
+          ) {
+            continue;
+          }
+          if (
             !query ||
             [conversation.target, conversation.sendTarget, conversation.name, conversation.handle]
               .join(' ')
@@ -1587,7 +1687,14 @@ export class MCPServer {
     if (channelName === 'telegram') {
       if (source === 'provider') {
         const data = await this.providerGet(this.tgUrl(accountIdValue), '/api/public/dialogs');
-        const dialogs = extractArrayPayload(data, ['dialogs']).slice(0, args.limit || 50);
+        const dialogs = extractArrayPayload(data, ['dialogs'])
+          .filter(
+            item =>
+              !this.isHiddenTelegramRef(
+                pickString(item, ['id', 'chatId', 'peerId', 'target', 'conversationId'])
+              )
+          )
+          .slice(0, args.limit || 50);
         return this.jsonResponse({ ...asObject(data), dialogs, count: dialogs.length });
       }
       return this.handleTelegramGetDialogs({ account: accountIdValue });
@@ -3982,11 +4089,12 @@ export class MCPServer {
         rawIds: args.rawIds,
         mediaType: args.mediaType,
       });
+    const visible = results.filter(r => !this.isHiddenTelegramConversationId(r.conversationId));
 
     return {
       __canonicalResult: {
         data: {
-          results: results.map(r => ({
+          results: visible.map(r => ({
             messageId: r.messageId,
             conversationId: r.conversationId,
             content: r.content,
@@ -4482,14 +4590,11 @@ export class MCPServer {
         : undefined,
     });
 
-    return {
-      content: [
-        {
-          type: 'text',
-          text: summary,
-        },
-      ],
-    };
+    return this.summaryText(summary);
+  }
+
+  private summaryText(summary: string) {
+    return { content: [{ type: 'text' as const, text: summary }] };
   }
 
   private async handleSummarizeDay(args: {
@@ -4503,17 +4608,10 @@ export class MCPServer {
       new Date(args.date),
       args.scope || 'all',
       args.language || 'en',
-      args.account && args.platform ? { account: args.account, platform: args.platform } : undefined
+      args.account && args.platform ? this.summaryFilter(args.account, args.platform) : undefined
     );
 
-    return {
-      content: [
-        {
-          type: 'text',
-          text: summary,
-        },
-      ],
-    };
+    return this.summaryText(summary);
   }
 
   private async handleSummarizeWeek(args: {
@@ -4527,17 +4625,19 @@ export class MCPServer {
       new Date(args.weekStartDate),
       args.scope || 'all',
       args.language || 'en',
-      args.account && args.platform ? { account: args.account, platform: args.platform } : undefined
+      args.account && args.platform ? this.summaryFilter(args.account, args.platform) : undefined
     );
 
-    return {
-      content: [
-        {
-          type: 'text',
-          text: summary,
-        },
-      ],
-    };
+    return this.summaryText(summary);
+  }
+
+  /** INFRA-2374: day/week summaries never include the hidden Telegram chats. */
+  private summaryFilter(account: Account, platform: 'whatsapp' | 'telegram') {
+    if (platform !== 'telegram') return { account, platform };
+    const excludeConversationIds = this.hiddenTelegramConversationIds(account);
+    return excludeConversationIds.length
+      ? { account, platform, excludeConversationIds }
+      : { account, platform };
   }
 
   private async handleDraftReply(args: {
@@ -5831,6 +5931,7 @@ export class MCPServer {
 
   private async handleTelegramGetDialogs(args?: { account?: string }) {
     const account = normalizeAccount(args?.account);
+    const hiddenConversationIds = this.hiddenTelegramConversationIds(account);
     const result = await this.dbClient.query(
       `SELECT c.id, c.external_id, c.name, c.type, c.is_group, c.last_message_at, c.metadata,
               (SELECT count(*)::int FROM messages
@@ -5838,14 +5939,20 @@ export class MCPServer {
                   AND (is_deleted IS NULL OR is_deleted = false)) AS message_count
          FROM conversations c
         WHERE c.account_id = $1 AND c.merged_into IS NULL
+          AND NOT (c.id = ANY($2::text[]))
         ORDER BY c.last_message_at DESC NULLS LAST
         LIMIT 1000`,
-      [socialAccountId('telegram', account)]
+      [socialAccountId('telegram', account), hiddenConversationIds]
+    );
+    const rows = result.rows.filter(
+      (c: any) =>
+        !this.isHiddenTelegramConversationId(c.external_id) &&
+        !this.isHiddenTelegramConversationId(c.id)
     );
     return this.jsonResponse({
       source: 'db',
-      count: result.rows.length,
-      dialogs: result.rows.map((c: any) => ({
+      count: rows.length,
+      dialogs: rows.map((c: any) => ({
         id: c.id,
         chatId: String(c.external_id).replace(/^tg_/, ''),
         name: c.name,
@@ -5901,7 +6008,23 @@ export class MCPServer {
     if (!resp.ok) {
       throw new Error(`telegram-sync /unread error ${resp.status}: ${await resp.text()}`);
     }
-    return resp.json();
+    const data = await resp.json();
+    return this.withoutHiddenTelegramDialogs(data);
+  }
+
+  /** INFRA-2374: drop hidden chats (BotFather) from a dialog list and its counters. */
+  private withoutHiddenTelegramDialogs(payload: any): any {
+    const hidden = this.hiddenTelegramChats();
+    if (!hidden.size || !isObject(payload) || !Array.isArray(payload.dialogs)) return payload;
+    const dialogs = payload.dialogs.filter((dialog: any) => {
+      const numeric = telegramNumericChatId(dialog?.chatId ?? dialog?.id);
+      return numeric === undefined || !hidden.has(numeric);
+    });
+    const total = dialogs.reduce(
+      (sum: number, dialog: any) => sum + Number(dialog?.unread_count ?? dialog?.unreadCount ?? 0),
+      0
+    );
+    return { ...payload, dialogs, total_unread: total, dialogs_with_unread: dialogs.length };
   }
 
   private async handleTelegramDownloadMedia(args: {
@@ -6387,6 +6510,7 @@ export class MCPServer {
           if (!rawId) continue;
           const bareId = stripAccount(rawId).id;
           const chatId = bareId.startsWith('tg_') ? bareId : `tg_${bareId}`;
+          if (this.isHiddenTelegramRef(chatId)) continue;
           chats.push({
             platform: 'telegram',
             account,
@@ -6590,6 +6714,11 @@ export class MCPServer {
       params.push(messageTypes);
       where += mediaTypePredicate('', params.length);
     }
+    const hiddenConversationIds = this.hiddenTelegramConversationIds(account);
+    if (hiddenConversationIds.length) {
+      params.push(hiddenConversationIds);
+      where += ` AND NOT (conversation_id = ANY($${params.length}::text[]))`;
+    }
     let topicId: number | undefined;
     if (args.chatId) {
       const target = this.telegramTopicTarget(args.chatId, args.topicId);
@@ -6614,12 +6743,15 @@ export class MCPServer {
         ORDER BY wa_timestamp DESC LIMIT $2`,
       params
     );
+    const rows = result.rows.filter(
+      (m: any) => !this.isHiddenTelegramConversationId(m.conversation_id)
+    );
     return this.jsonResponse({
       source: 'db',
       query: args.query,
       topicId: topicId ?? null,
-      count: result.rows.length,
-      messages: result.rows.map((m: any) => ({
+      count: rows.length,
+      messages: rows.map((m: any) => ({
         id: m.id,
         conversationId: m.conversation_id,
         senderId: m.sender_wa_id,

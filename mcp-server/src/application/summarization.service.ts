@@ -21,6 +21,8 @@ export interface SummaryOptions {
 export interface SummaryFilter {
   account: Account;
   platform: 'whatsapp' | 'telegram';
+  /** Conversations left out of day/week summaries (hidden Telegram chats). */
+  excludeConversationIds?: string[];
 }
 
 export class SummarizationService {
@@ -171,6 +173,32 @@ export class SummarizationService {
     }
   }
 
+  /** Conversations with messages in [from, to], minus the excluded ones. */
+  private async conversationsInRange(from: Date, to: Date, filter?: SummaryFilter) {
+    const params: unknown[] = [from, to];
+    let filterSql = '';
+    if (filter) {
+      params.push(filter.account, filter.platform);
+      filterSql += ` AND c.account = $3 AND m.platform = $4`;
+    }
+    if (filter?.excludeConversationIds?.length) {
+      params.push(filter.excludeConversationIds);
+      filterSql += ` AND NOT (COALESCE(c.merged_into, c.id) = ANY($${params.length}::text[]))`;
+    }
+    const excluded = new Set(filter?.excludeConversationIds ?? []);
+    const result = await this.dbClient.query(
+      `SELECT DISTINCT c.id, c.name
+       FROM conversations c
+       JOIN messages m ON m.conversation_id = c.id
+       WHERE m.wa_timestamp >= $1 AND m.wa_timestamp <= $2
+         AND (m.is_deleted IS NULL OR m.is_deleted = false)
+         ${filterSql}
+       ORDER BY c.name`,
+      params
+    );
+    return result.rows.filter((row: any) => !excluded.has(row.id));
+  }
+
   /**
    * Summarizes all conversations for a specific day
    */
@@ -186,19 +214,9 @@ export class SummarizationService {
     endOfDay.setHours(23, 59, 59, 999);
 
     // conversations.id IS the wa_chat_id
-    const filterSql = filter ? ` AND c.account = $3 AND m.platform = $4` : '';
-    const result = await this.dbClient.query(
-      `SELECT DISTINCT c.id, c.name
-       FROM conversations c
-       JOIN messages m ON m.conversation_id = c.id
-       WHERE m.wa_timestamp >= $1 AND m.wa_timestamp <= $2
-         AND (m.is_deleted IS NULL OR m.is_deleted = false)
-         ${filterSql}
-       ORDER BY c.name`,
-      filter ? [startOfDay, endOfDay, filter.account, filter.platform] : [startOfDay, endOfDay]
-    );
+    const rows = await this.conversationsInRange(startOfDay, endOfDay, filter);
 
-    if (result.rows.length === 0) {
+    if (rows.length === 0) {
       return language === 'es'
         ? 'No hay conversaciones con mensajes en este día.'
         : 'No conversations with messages on this day.';
@@ -206,7 +224,7 @@ export class SummarizationService {
 
     const summaries: string[] = [];
 
-    for (const row of result.rows) {
+    for (const row of rows) {
       try {
         const summary = await this.summarizeChat(row.id, {
           style: 'brief',
@@ -240,19 +258,9 @@ export class SummarizationService {
     endOfWeek.setDate(endOfWeek.getDate() + 7);
     endOfWeek.setHours(23, 59, 59, 999);
 
-    const filterSql = filter ? ` AND c.account = $3 AND m.platform = $4` : '';
-    const result = await this.dbClient.query(
-      `SELECT DISTINCT c.id, c.name
-       FROM conversations c
-       JOIN messages m ON m.conversation_id = c.id
-       WHERE m.wa_timestamp >= $1 AND m.wa_timestamp <= $2
-         AND (m.is_deleted IS NULL OR m.is_deleted = false)
-         ${filterSql}
-       ORDER BY c.name`,
-      filter ? [startOfWeek, endOfWeek, filter.account, filter.platform] : [startOfWeek, endOfWeek]
-    );
+    const rows = await this.conversationsInRange(startOfWeek, endOfWeek, filter);
 
-    if (result.rows.length === 0) {
+    if (rows.length === 0) {
       return language === 'es'
         ? 'No hay conversaciones con mensajes en esta semana.'
         : 'No conversations with messages in this week.';
@@ -260,7 +268,7 @@ export class SummarizationService {
 
     const summaries: string[] = [];
 
-    for (const row of result.rows) {
+    for (const row of rows) {
       try {
         const summary = await this.summarizeChat(row.id, {
           style: 'brief',
