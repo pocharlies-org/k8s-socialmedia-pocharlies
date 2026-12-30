@@ -484,13 +484,17 @@ spec:
             # Registro de cuentas: catalogo, enrutado a conectores, health y
             # politica de envio en frio salen de aqui (account-registry.ts).
             - { name: SOCIAL_ACCOUNTS_FILE, value: "/accounts/social-accounts.json" }
-            # INFRA-1921: bots de Telegram que accionan la casa o la ventana de dgx3 (los
-            # mismos ids que empresa.freno.bots_ids de k8s-openclaw-qwen36-pocharlies). Una
-            # cuenta que no esté en SOCIAL_COMPANY_ACCOUNTS es de persona: no les envía ni
-            # les pulsa botones; leerlos sí.
+            # INFRA-1921 / INFRA-2374: destinos de Telegram que accionan la casa o la ventana
+            # de dgx3 (los ids de empresa.freno.bots_ids de k8s-openclaw-qwen36-pocharlies) y el
+            # grupo Hogar (-1003749364241). Una cuenta que no esté en SOCIAL_COMPANY_ACCOUNTS
+            # es de persona: no les escribe ni les pulsa botones; leerlos sí.
             # El 1 es el canario: sirve para probar el veto sin tocar la alarma (no es de nadie).
-            - { name: SOCIAL_VETOED_TELEGRAM_BOT_IDS, value: "8900299624,9286730690,1" }
+            - { name: SOCIAL_VETOED_TELEGRAM_BOT_IDS, value: "8900299624,9286730690,1,8745520218,8531709820,8740178240,8947399406,-1003749364241" }
             - { name: SOCIAL_COMPANY_ACCOUNTS, value: "professional" }
+            # INFRA-2374: chats de Telegram que el MCP no lee ni escribe por ninguna cuenta
+            # (BotFather 93372553: tokens de bots en claro). Fuera de búsqueda, resúmenes,
+            # digest de no leídos y lista de diálogos.
+            - { name: SOCIAL_HIDDEN_TELEGRAM_CHAT_IDS, value: "93372553" }
             - { name: TELEGRAM_CONNECTOR_URL, value: "http://telegram-connector.whatsapp-mcp.svc.cluster.local:3002" }
             - { name: INSTAGRAM_CONNECTOR_URL, value: "http://instagram-connector.whatsapp-mcp.svc.cluster.local:3003" }
             - { name: LLM_BASE_URL, value: "http://litellm.litellm.svc.cluster.local:4000/v1" }
@@ -769,6 +773,8 @@ spec:
                 - { name: DATABASE_URL, value: "postgresql://$(DB_USER):$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp" }
                 - { name: LLM_BASE_URL, value: "http://litellm.litellm.svc.cluster.local:4000/v1" }
                 - { name: LLM_CHAT_MODEL, value: "tooling" }
+                # INFRA-2374: BotFather (93372553) nunca entra en el resumen diario.
+                - { name: SOCIAL_HIDDEN_TELEGRAM_CHAT_IDS, value: "93372553" }
                 - { name: ALERTAS_BASE, value: "http://dgx-dashboard-backend.control-nexus.svc.cluster.local:9002" }
                 - name: ALERTAS_HMAC_NOTIFICACIONES
                   valueFrom:

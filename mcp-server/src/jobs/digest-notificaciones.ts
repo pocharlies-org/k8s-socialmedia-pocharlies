@@ -21,6 +21,24 @@ const LLM_CHAT_MODEL = process.env.LLM_CHAT_MODEL || 'tooling';
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY || 'sk-placeholder';
 const MAX_MENSAJES = 400;
 
+// INFRA-2374: hidden Telegram chats (BotFather) never enter a daily summary.
+const HIDDEN_TELEGRAM_CHAT_IDS = new Set(
+  (process.env.SOCIAL_HIDDEN_TELEGRAM_CHAT_IDS || '')
+    .split(',')
+    .map(item => item.trim())
+    .filter(item => /^-?\d+$/.test(item))
+    .map(item => BigInt(item).toString())
+);
+
+function esChatOculto(chatId: string): boolean {
+  let id = chatId.trim();
+  const prefijo = id.indexOf(':');
+  if (prefijo > 0) id = id.slice(prefijo + 1);
+  if (id.startsWith('tg_')) id = id.slice(3);
+  const match = id.match(/^(-?\d+)(?:_\d+)?$/);
+  return Boolean(match) && HIDDEN_TELEGRAM_CHAT_IDS.has(BigInt(match![1]).toString());
+}
+
 interface Fila {
   sender_wa_id: string;
   content: string | null;
@@ -66,6 +84,10 @@ async function main(): Promise<void> {
   );
   let enviados = 0;
   for (const { chat_id } of chats) {
+    if (esChatOculto(chat_id)) {
+      console.log(`digest ${chat_id}: chat de Telegram oculto, sin resumen`);
+      continue;
+    }
     // DGX-2150: silenciado en la red (Telegram/WhatsApp) = sin banner, también
     // en el resumen — el silenciado de la red manda sobre la política `digest`.
     if (await chatSilenciadoEnLaRed(chat_id, pool)) {

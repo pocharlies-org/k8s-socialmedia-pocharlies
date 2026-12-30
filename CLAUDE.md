@@ -194,6 +194,11 @@ chat al terminar el ciclo de backfill (`POST /api/v1/messages/deleted` del conec
 de `telegram-sync` (`Marked deleted`, `Deleted check:`). Con el conector caído lo recupera `catchUp` (estado mtcute persistido);
 con `telegram-sync` caído lo entrega JetStream al volver.
 
+## Veto de destinos y chat oculto de Telegram (INFRA-2374)
+
+- `SOCIAL_VETOED_TELEGRAM_BOT_IDS` (env del deployment `mcp-sse` en `k8s/base/manifest.yaml`): ids numéricos de los bots de casa (8900299624, 9286730690, 1 canario, 8745520218, 8531709820, 8740178240, 8947399406) y del grupo Hogar (-1003749364241). Una cuenta de persona (cualquiera que no esté en `SOCIAL_COMPANY_ACCOUNTS=professional`) no les escribe ni les pulsa botones; leerlos sí. `rejectVetoedDestination` en `mcp-server/src/mcp/server.ts`.
+- `SOCIAL_HIDDEN_TELEGRAM_CHAT_IDS=93372553` (mcp-sse y CronJob `notification-digest`): BotFather. El MCP rechaza cualquier tool con ese destino (`rejectHiddenTelegramChat`) y lo excluye de la lista de diálogos, la búsqueda global de Telegram, `social_summarize` día/semana, el digest de no leídos y el resumen diario. Tests: `mcp-server/src/mcp/server.hidden-telegram.spec.ts` y `server.vetoed-bots.spec.ts`.
+
 ## Release Production (norma del tronco, 2026-09-29)
 
 El workflow `release.yml` corre con `workflow_dispatch` y usa `version = image_tag || github.ref_name`.
