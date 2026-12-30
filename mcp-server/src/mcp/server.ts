@@ -639,7 +639,7 @@ export class MCPServer {
   /**
    * INFRA-1921 — no agent drives the house's bots through a person's account.
    * SOCIAL_VETOED_TELEGRAM_BOT_IDS (numeric ids, empty by default) lists the
-   * bots; every account not named in SOCIAL_COMPANY_ACCOUNTS is a person's.
+   * destinations; every account not named in SOCIAL_COMPANY_ACCOUNTS is a person's.
    * Reads are untouched: only externalWrite/destructive Telegram tools pass here.
    */
   private async rejectVetoedDestination(
@@ -764,13 +764,12 @@ export class MCPServer {
   }
 
   /**
-   * Numeric ids a Telegram destination stands for. A number is compared as is
-   * (leading zeros removed) without calling the connector; anything else is
-   * resolved by the connector that would send it, and refused if it cannot be.
+   * Numeric ids a non-numeric Telegram destination stands for, resolved by the
+   * connector that would send it (numeric references are handled by
+   * telegramRefIds without calling the connector) and refused if it cannot be.
    */
   private async telegramPeerIds(destination: string, account: string): Promise<string[]> {
     const { chatId } = this.telegramTopicTarget(destination);
-    if (/^-?\d+$/.test(chatId)) return [BigInt(chatId).toString()];
 
     // Some handlers send the raw value and others the normalised one.
     const ids: string[] = [];
@@ -789,7 +788,7 @@ export class MCPServer {
     if (!ids.length) {
       throw this.canonicalError(
         'forbidden',
-        `'${destination}' could not be resolved to a numeric Telegram id, so it cannot be checked against the vetoed bots; use the numeric id`
+        `'${destination}' could not be resolved to a numeric Telegram id, so it cannot be checked against the vetoed or hidden Telegram chats; use the numeric id`
       );
     }
     return ids;
