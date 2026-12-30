@@ -96,7 +96,7 @@ jobs:
   standard:
     needs: [s3-tests]
     if: ${{ !contains(github.event.head_commit.message || '', '[skip ci]') }}
-    uses: pocharlies-org/k8s-gitops-pocharlies/.github/workflows/reusable-ci.yml@main
+    uses: pocharlies-org/k8s-gitops-pocharlies/.github/workflows/reusable-ci.yml@8c4e02ec52537fa9b1fd0a1f619e7dc7af44e0bd
     with:
       runner: ubuntu-latest
       node_version: "22"

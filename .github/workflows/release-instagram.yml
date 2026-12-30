@@ -34,7 +34,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: pocharlies-org/k8s-gitops-pocharlies/.github/workflows/reusable-release.yml@70b31777bcc7e51874f897931426bb8c7b657f4f
+    uses: pocharlies-org/k8s-gitops-pocharlies/.github/workflows/reusable-release.yml@8c4e02ec52537fa9b1fd0a1f619e7dc7af44e0bd
     with:
       runner: arc-k8s
       # Source-bound tag: dispatch cannot select or overwrite another release.
