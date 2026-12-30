@@ -4590,14 +4590,11 @@ export class MCPServer {
         : undefined,
     });
 
-    return {
-      content: [
-        {
-          type: 'text',
-          text: summary,
-        },
-      ],
-    };
+    return this.summaryText(summary);
+  }
+
+  private summaryText(summary: string) {
+    return { content: [{ type: 'text' as const, text: summary }] };
   }
 
   private async handleSummarizeDay(args: {
@@ -4614,14 +4611,7 @@ export class MCPServer {
       args.account && args.platform ? this.summaryFilter(args.account, args.platform) : undefined
     );
 
-    return {
-      content: [
-        {
-          type: 'text',
-          text: summary,
-        },
-      ],
-    };
+    return this.summaryText(summary);
   }
 
   private async handleSummarizeWeek(args: {
@@ -4638,14 +4628,7 @@ export class MCPServer {
       args.account && args.platform ? this.summaryFilter(args.account, args.platform) : undefined
     );
 
-    return {
-      content: [
-        {
-          type: 'text',
-          text: summary,
-        },
-      ],
-    };
+    return this.summaryText(summary);
   }
 
   /** INFRA-2374: day/week summaries never include the hidden Telegram chats. */
