@@ -3,6 +3,11 @@ import { Pool } from 'pg';
 import pino from 'pino';
 import { randomUUID } from 'crypto';
 import { type Account } from '../domain/account';
+import {
+  hiddenTelegramChatIds,
+  isHiddenTelegramConversationId,
+  isHiddenTelegramRef,
+} from '../domain/telegram-hidden';
 import { NO_THINKING } from './llm-request';
 
 export type MessagingPlatform = 'whatsapp' | 'telegram';
@@ -133,11 +138,13 @@ export class UnreadDigestService {
   ): Promise<DigestResponse> {
     await this.ensureSchema();
     const id = randomUUID();
-    const limitedChats = chats.map(chat => ({
-      ...chat,
-      name: chat.name || null,
-      metadata: chat.metadata || {},
-    }));
+    const limitedChats = chats
+      .filter(chat => !isHiddenDigestChat(chat))
+      .map(chat => ({
+        ...chat,
+        name: chat.name || null,
+        metadata: chat.metadata || {},
+      }));
 
     await this.dbClient.query(
       `INSERT INTO unread_digest_sessions
@@ -406,7 +413,7 @@ export class UnreadDigestService {
     if (!result.rows.length) {
       throw new Error(`Unread digest session not found: ${digestId}`);
     }
-    return normalizeSessionRow(result.rows[0]);
+    return withoutHiddenTelegramChats(normalizeSessionRow(result.rows[0]));
   }
 
   private async updateSession(
@@ -509,6 +516,22 @@ export class UnreadDigestService {
     `);
     this.schemaReady = true;
   }
+}
+
+/** INFRA-2374: hidden Telegram chats (BotFather) never enter an unread digest. */
+function isHiddenDigestChat(chat: UnreadDigestChat): boolean {
+  if (chat.platform !== 'telegram') return false;
+  return isHiddenTelegramRef(chat.chatId) || isHiddenTelegramConversationId(chat.dbConversationId);
+}
+
+function withoutHiddenTelegramChats(session: DigestSessionRow): DigestSessionRow {
+  if (!hiddenTelegramChatIds().size || !session.chat_queue.some(isHiddenDigestChat)) return session;
+  const skipped = session.chat_queue.slice(0, session.next_index).filter(isHiddenDigestChat).length;
+  return {
+    ...session,
+    chat_queue: session.chat_queue.filter(chat => !isHiddenDigestChat(chat)),
+    next_index: Math.max(0, session.next_index - skipped),
+  };
 }
 
 function normalizeSessionRow(row: any): DigestSessionRow {
