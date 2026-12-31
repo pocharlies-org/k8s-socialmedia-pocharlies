@@ -1589,7 +1589,7 @@ export class TelegramClientWrapper extends EventEmitter {
           _: 'account.reportPeer',
           peer: await client.resolvePeer(toMtcutePeer(chatId)),
           reason: tlReason,
-          message: comment,
+          ...(comment ? { message: comment } : {}),
         });
       } catch (e) {
         throw peerActionError(e, 'telegram report');

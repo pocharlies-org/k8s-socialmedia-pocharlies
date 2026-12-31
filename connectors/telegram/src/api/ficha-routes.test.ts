@@ -251,6 +251,16 @@ test('POST /chats/:id/report llama account.reportPeer con el motivo TL y el come
   assert.deepEqual(call.peer, { _: 'inputPeerUser', userId: Number(PERSON), accessHash: 1 });
 });
 
+test('POST /chats/:id/report sin comentario no manda message', async () => {
+  const fake = new FakeMtcute();
+  const base = await serve(fake);
+  const r = await post(base, `/api/v1/chats/${PERSON}/report`, { reason: 'spam', confirm: true });
+  assert.equal(r.status, 200);
+  const call = called(fake, 'call')[0][1] as Record<string, unknown>;
+  assert.equal(call._, 'account.reportPeer');
+  assert.equal('message' in call, false);
+});
+
 test('POST /chats/:id/report: motivo desconocido, sin confirm o comentario largo → 400', async () => {
   const fake = new FakeMtcute();
   const base = await serve(fake);
