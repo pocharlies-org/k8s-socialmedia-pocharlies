@@ -7,8 +7,8 @@ settings:
 overrides:
   domutils: ^4.1.0
   brace-expansion: ^5.0.11
-  js-yaml@4: ^4.3.2
-  js-yaml@3: ^3.15.2
+  js-yaml@4: ^4.3.3
+  js-yaml@3: ^3.15.3
   fast-uri@3: ^3.1.6
   minimatch@9: ^9.0.9
   decode-uri-component: ^0.5.1
@@ -19,7 +19,7 @@ overrides:
   body-parser@2: ^2.4.0
   handlebars: ^4.7.10
   cross-spawn: ^7.1.0
-  ws@8: ^8.23.0
+  ws@8: ^8.23.2
   parse5: ^8.1.1
 
 patchedDependencies:
@@ -123,7 +123,7 @@ importers:
         version: link:../../shared
       '@mtcute/node':
         specifier: ^0.29.7
-        version: 0.29.7(ws@8.23.1)
+        version: 0.29.7(ws@8.23.4)
       big-integer:
         specifier: ^1.6.52
         version: 1.6.52
@@ -330,8 +330,8 @@ importers:
         specifier: ^6.2.4
         version: 6.2.4
       js-yaml:
-        specifier: ^4.3.2
-        version: 4.3.2
+        specifier: ^4.3.3
+        version: 4.3.3
       minio:
         specifier: ^7.1.3
         version: 7.1.4
@@ -340,7 +340,7 @@ importers:
         version: 2.29.3
       openai:
         specifier: ^4.20.1
-        version: 4.104.0(ws@8.23.1)(zod@4.6.7)
+        version: 4.104.0(ws@8.23.4)(zod@4.6.7)
       pg:
         specifier: ^8.11.3
         version: 8.22.0
@@ -842,7 +842,7 @@ packages:
   '@fuman/node@0.0.19':
     resolution: {integrity: sha512-1VNTBb47yrN5BzuXiP4t6An7mDPklH5N+vUtkeL3XATK+xWbtlQsSsU244T7iqGurmDpYrLM9kIUjdMFm8OhDw==}
     peerDependencies:
-      ws: ^8.23.0
+      ws: ^8.23.2
     peerDependenciesMeta:
       ws:
         optional: true
@@ -2751,12 +2751,12 @@ packages:
   js-tokens@4.0.0:
     resolution: {integrity: sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==}
 
-  js-yaml@3.15.2:
-    resolution: {integrity: sha512-6EuL879VkRA+1Cz578mKMiKvjPNEuk6+r1JaFzoSWejZmtf7xWbIyw1e3KkxlkzTIt9Taw6JBhEppG7utc1P+w==}
+  js-yaml@3.15.3:
+    resolution: {integrity: sha512-QsPdBRWuIiRWy9ig+QjZEKaDTc89F1q8fvfiT2ZKPEm0iZbIxsL3zeivFQY0qyGNIartbFz2UEm8RGgMU5mVBQ==}
     hasBin: true
 
-  js-yaml@4.3.2:
-    resolution: {integrity: sha512-SFNOvSJ+Dgf/9An904Yx+CgSlIPCkIpao4qo51lpee25TIRejdH3rhR4EZMGoNx3/TP3O+wzWuiTFl4sqbltzA==}
+  js-yaml@4.3.3:
+    resolution: {integrity: sha512-Ba8qCsNXxvfnGJyExbqwstn5IFwq8XC2HkzWmJasttDy0B+wDPhZ6CfwcSpSUcgjChic8VBPQG0yumFhofT0rQ==}
     hasBin: true
 
   jsesc@3.1.0:
@@ -3049,7 +3049,7 @@ packages:
     resolution: {integrity: sha512-p99EFNsA/yX6UhVO93f5kJsDRLAg+CTA2RBqdHK4RtK8u5IJw32Hyb2dTGKbnnFmnuoBv5r7Z2CURI9sGZpSuA==}
     hasBin: true
     peerDependencies:
-      ws: ^8.23.0
+      ws: ^8.23.2
       zod: ^3.23.8
     peerDependenciesMeta:
       ws:
@@ -3984,8 +3984,8 @@ packages:
     resolution: {integrity: sha512-7KxauUdBmSdWnmpaGFg+ppNjKF8uNLry8LyzjauQDOVONfFLNKrKvQOxZ/VuTIcS/gge/YNahf5RIIQWTSarlg==}
     engines: {node: ^12.13.0 || ^14.15.0 || >=16.0.0}
 
-  ws@8.23.1:
-    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
+  ws@8.23.4:
+    resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -4357,7 +4357,7 @@ snapshots:
       globals: 13.24.0
       ignore: 5.3.2
       import-fresh: 3.3.1
-      js-yaml: 4.3.2
+      js-yaml: 4.3.3
       minimatch: 3.1.5
       strip-json-comments: 3.1.1
     transitivePeerDependencies:
@@ -4374,13 +4374,13 @@ snapshots:
       '@fuman/io': 0.0.19
       '@fuman/utils': 0.0.19
 
-  '@fuman/node@0.0.19(ws@8.23.1)':
+  '@fuman/node@0.0.19(ws@8.23.4)':
     dependencies:
       '@fuman/io': 0.0.19
       '@fuman/net': 0.0.19
       '@fuman/utils': 0.0.19
     optionalDependencies:
-      ws: 8.23.1
+      ws: 8.23.4
 
   '@fuman/utils@0.0.19': {}
 
@@ -4534,7 +4534,7 @@ snapshots:
       camelcase: 5.3.1
       find-up: 4.1.0
       get-package-type: 0.1.0
-      js-yaml: 3.15.2
+      js-yaml: 3.15.3
       resolve-from: 5.0.0
 
   '@istanbuljs/schema@0.1.6': {}
@@ -4779,10 +4779,10 @@ snapshots:
       '@mtcute/core': 0.29.7(patch_hash=d2afdaceb756ea1664be51c0d81374aa5c2f0701a0cb9bc7c26c33e56ab55801)
       long: 5.3.2
 
-  '@mtcute/node@0.29.7(ws@8.23.1)':
+  '@mtcute/node@0.29.7(ws@8.23.4)':
     dependencies:
       '@fuman/net': 0.0.19
-      '@fuman/node': 0.0.19(ws@8.23.1)
+      '@fuman/node': 0.0.19(ws@8.23.4)
       '@fuman/utils': 0.0.19
       '@mtcute/core': 0.29.7(patch_hash=d2afdaceb756ea1664be51c0d81374aa5c2f0701a0cb9bc7c26c33e56ab55801)
       '@mtcute/html-parser': 0.29.7
@@ -5156,7 +5156,7 @@ snapshots:
       protobufjs: 7.6.5
       protococktail: 1.1029496320.1(patch_hash=2125f27b71108a8138af3e2fa5039f42b622f7c75ce3978f7011c80984850372)
       sharp: 0.35.5(@types/node@22.20.1)
-      ws: 8.23.1
+      ws: 8.23.4
     optionalDependencies:
       better-sqlite3: 11.10.0
       link-preview-js: 4.0.4
@@ -5826,7 +5826,7 @@ snapshots:
       imurmurhash: 0.1.4
       is-glob: 4.0.3
       is-path-inside: 3.0.3
-      js-yaml: 4.3.2
+      js-yaml: 4.3.3
       json-stable-stringify-without-jsonify: 1.0.1
       levn: 0.4.1
       lodash.merge: 4.6.2
@@ -6774,12 +6774,12 @@ snapshots:
 
   js-tokens@4.0.0: {}
 
-  js-yaml@3.15.2:
+  js-yaml@3.15.3:
     dependencies:
       argparse: 1.0.10
       esprima: 4.0.1
 
-  js-yaml@4.3.2:
+  js-yaml@4.3.3:
     dependencies:
       argparse: 2.0.1
 
@@ -7017,7 +7017,7 @@ snapshots:
     dependencies:
       mimic-fn: 2.1.0
 
-  openai@4.104.0(ws@8.23.1)(zod@4.6.7):
+  openai@4.104.0(ws@8.23.4)(zod@4.6.7):
     dependencies:
       '@types/node': 18.19.130
       '@types/node-fetch': 2.6.13
@@ -7027,7 +7027,7 @@ snapshots:
       formdata-node: 4.4.1
       node-fetch: 2.7.0
     optionalDependencies:
-      ws: 8.23.1
+      ws: 8.23.4
       zod: 4.6.7
     transitivePeerDependencies:
       - encoding
@@ -7996,7 +7996,7 @@ snapshots:
       imurmurhash: 0.1.4
       signal-exit: 3.0.7
 
-  ws@8.23.1: {}
+  ws@8.23.4: {}
 
   xml2js@0.5.0:
     dependencies:

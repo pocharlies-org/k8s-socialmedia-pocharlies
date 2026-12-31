@@ -26,11 +26,11 @@ overrides:
   # 5.0.10 and CVE-2026-102278 in 5.0.11. The 5.x line still publishes a CommonJS
   # build and requires node 20 || >=22, so the consumers keep working.
   brace-expansion: ^5.0.11
-  # GHSA-5p4m-2wfm-xmqj is fixed in 4.3.1 and CVE-2026-84375 in 4.3.2/3.15.2.
-  # Keep the older 3.x Istanbul branch on its own major until that parent
-  # dependency updates.
-  js-yaml@4: ^4.3.2
-  js-yaml@3: ^3.15.2
+  # GHSA-5p4m-2wfm-xmqj is fixed in 4.3.1, CVE-2026-84375 in 4.3.2/3.15.2 and
+  # CVE-2026-162278 (HIGH) in 4.3.3/3.15.3. Keep the older 3.x Istanbul branch
+  # on its own major until that parent dependency updates.
+  js-yaml@4: ^4.3.3
+  js-yaml@3: ^3.15.3
   # CVE-2026-18446 is fixed in 3.1.5 and CVE-2026-75899/-75931/-75975/-76172 in
   # 3.1.6; Ajv's API stays on the same major.
   fast-uri@3: ^3.1.6
@@ -70,10 +70,11 @@ overrides:
   # @modelcontextprotocol/sdk 1.32.1, which declares `^7.0.6` — 7.1.0 is inside the
   # range its parent already asks for. Drop this entry when the sdk ships a lock on 7.1.0.
   cross-spawn: ^7.1.0
-  # CVE-2026-140009 (HIGH) is fixed in 8.23.0. ws is transitive through openai 4.104.0
-  # and @mtcute/node 0.29.7, which ask for ws ^8 — 8.23.0 is inside that range. Drop this
-  # entry when both parents lock 8.23.0 or later.
-  ws@8: ^8.23.0
+  # CVE-2026-140009 (HIGH) is fixed in 8.23.0 and CVE-2026-162252/-162253 (HIGH)
+  # in 8.23.2. ws is transitive through openai 4.104.0 and @mtcute/node 0.29.7,
+  # which ask for ws ^8 — 8.23.2 is inside that range. Drop this entry when
+  # both parents lock 8.23.2 or later.
+  ws@8: ^8.23.2
   # CVE-2026-133245 (HIGH) is fixed in 8.1.1. parse5 is transitive through
   # link-preview-js -> cheerio 1.0.0-rc.11, which pins ^7.0.0 and has no 7.x fix;
   # 8.1.1 is ESM-only and the packages importing it run as ESM (Node 22).
