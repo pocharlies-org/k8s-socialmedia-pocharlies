@@ -1909,6 +1909,33 @@ export class TelegramClientWrapper extends EventEmitter {
   }
 
   /**
+   * MSG-64: «Vaciar chat» — borra el historial del chat para esta cuenta y el
+   * chat sigue en la lista. mtcute 0.29.7 `deleteHistory(peer, {mode: 'clear'})`
+   * llama a `messages.deleteHistory` con `justClear: true` (sirve para persona,
+   * grupo y canal). No es «Eliminar chat» (`modifyChat` con `delete`). `actor`
+   * (quién lo pidió) se registra en el log, como en el conector de WhatsApp.
+   */
+  async clearChat(
+    chatId: string,
+    actor?: string
+  ): Promise<{ chatId: string; cleared: boolean; confirmed: boolean }> {
+    if (!this.connected)
+      throw new MessageMutationError('Not connected to Telegram', 503, 'disconnected');
+    const result = await withDownloadDeadline(async signal => {
+      const client = this.actionClient(signal);
+      try {
+        const peer = await client.resolvePeer(toMtcutePeer(chatId));
+        await client.deleteHistory(peer, { mode: 'clear' });
+      } catch (e) {
+        throw peerActionError(e, 'telegram clear chat');
+      }
+      return { chatId, cleared: true, confirmed: true };
+    });
+    this.logger.info(`Chat clear ${chatId}${actor ? ` by ${actor}` : ''}`);
+    return result;
+  }
+
+  /**
    * Chat participants: ONE MTProto page.
    *
    * `channels.getParticipants` returns at most 200 members per call, so a

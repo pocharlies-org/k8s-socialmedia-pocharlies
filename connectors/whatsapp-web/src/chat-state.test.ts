@@ -206,7 +206,44 @@ test('action spellings normalise; star is not a chat action', () => {
   assert.equal(normalizeChatModifyAction('delete'), 'delete');
   const lastMessages = [{ key: { id: 'M1', remoteJid: '34600000000@c.us' }, messageTimestamp: 1 }];
   assert.deepEqual(buildChatModification('delete', { lastMessages }), { delete: true, lastMessages });
+  // MSG-64: «Vaciar chat» es la acción clear de Baileys 7.1.0 (app-state clearChatAction), en su propia
+  // ruta POST /chats/clear (con confirm: true); /chats/modify no la acepta (400).
+  assert.equal(normalizeChatModifyAction('clear'), null);
+  assert.deepEqual(buildChatModification('clear', { lastMessages }), { clear: true, lastMessages });
+  assert.throws(
+    () => buildChatModification('clear', { lastMessages: [] }),
+    (error: unknown) =>
+      error instanceof MessageUnavailableError && error.failureClass === 'message_unavailable'
+  );
   assert.equal(normalizeChatModifyAction(3), null);
+});
+
+test('clearChat vacía el chat en WhatsApp con clear + lastMessages y lo deja leído', async () => {
+  useAccount('professional');
+  const { calls, restore } = stubPool(canonicalDb());
+  try {
+    const { client, calls: sock } = makeClient();
+    const result = await client.clearChat('professional:34600@c.us', { actor: 'dani' });
+    assert.equal(sock.modified.length, 1);
+    assert.equal(sock.modified[0].jid, '111@lid');
+    assert.deepEqual(sock.modified[0].mod, {
+      clear: true,
+      lastMessages: [
+        {
+          key: { remoteJid: '111@lid', id: 'LAST1', fromMe: false, participant: undefined },
+          messageTimestamp: 1_700_000_000,
+        },
+      ],
+    });
+    const [write] = chatStateWrites(calls);
+    assert.match(write.sql, /unread_count = 0/);
+    assert.equal(result.action, 'clear');
+    assert.equal(result.chatId, '111@lid');
+    assert.equal(result.conversationId, 'professional:111@lid');
+    assert.equal(result.persisted, true);
+  } finally {
+    restore();
+  }
 });
 
 test('pin / mute of Baileys chat objects: sync actions vs snapshots', () => {
@@ -923,6 +960,7 @@ test('HTTP: 400 on bad input, 503 when disconnected, errors mapped with failureC
     await bad({ action: 'archive' });
     await bad({ conversationId: '34600@c.us' });
     await bad({ conversationId: '34600@c.us', action: 'star' });
+    await bad({ conversationId: '34600@c.us', action: 'clear' });
     await bad({ conversationId: '34600@c.us', action: 'mute', durationMs: 0 });
     await bad({ conversationId: '34600@c.us', action: 'mute', durationMs: 1.5 });
     await bad({ conversationId: '34600@c.us', action: 'mute', durationMs: 'x' });
