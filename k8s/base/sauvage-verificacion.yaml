@@ -84,17 +84,32 @@ spec:
                 - -c
                 - |
                   cd /app/sauvage-verificacion
-                  # SC-5165 (SC-5013): sin esto el job no emitia nada a stdout y
-                  # no quedaba evidencia en Loki de ningun run (ni exito ni
-                  # fallo). Marcadores de inicio/fin + stderr volcado a stdout;
-                  # el exit code de opencode es el del contenedor.
-                  # SKIRM-886: opencode 2. --standalone = servidor privado que muere
-                  # con el run (sin el, arranca un servicio compartido en segundo plano).
+                  # INFRA-2496: los scripts con credenciales corren FUERA de
+                  # opencode. El agente (IA) no recibe CONNECTOR_SHARED_SECRET
+                  # ni DATABASE_URL/DB_USER/DB_PASSWORD: solo lee el log, mira
+                  # fotos y deja su decision en un JSONL que aplica el envoltorio.
                   echo "sauvage-verificacion: inicio $(date -u -Is)"
-                  opencode run --standalone --auto --print-logs \
-                    -m litellm/local-flash-uncensored \
-                    "$(cat /sauvage-prompt/prompt-pasada.md)" 2>&1
-                  rc=$?
+                  rc=0
+                  rm -f /tmp/sauvage-veredictos-agente.jsonl
+                  node --import tsx src/main-pasada.ts > /tmp/sauvage-pasada.log 2>&1; rc=$?
+                  cat /tmp/sauvage-pasada.log
+                  if [ "$rc" -eq 0 ]; then
+                    # SC-5165 (SC-5013): stderr volcado a stdout y marcadores de
+                    # inicio/fin en Loki. SKIRM-886: opencode 2. --standalone =
+                    # servidor privado que muere con el run.
+                    (
+                      unset CONNECTOR_SHARED_SECRET DATABASE_URL DB_USER DB_PASSWORD
+                      opencode run --standalone --auto --print-logs \
+                        -m litellm/local-flash-uncensored \
+                        "$(cat /sauvage-prompt/prompt-pasada.md)" 2>&1
+                    )
+                    rc=$?
+                  fi
+                  if [ "$rc" -eq 0 ] && [ -s /tmp/sauvage-veredictos-agente.jsonl ]; then
+                    node --import tsx src/veredicto.ts --file /tmp/sauvage-veredictos-agente.jsonl || rc=$?
+                  fi
+                  if [ "$rc" -eq 0 ]; then node --import tsx src/main-informe.ts || rc=$?; fi
+                  if [ "$rc" -eq 0 ]; then node --import tsx src/main-moderacion.ts || rc=$?; fi
                   echo "sauvage-verificacion: fin rc=$rc $(date -u -Is)"
                   exit $rc
               env:
@@ -123,11 +138,6 @@ spec:
                 # docs/sauvage-verificacion.md. Con off el script main-moderacion.ts
                 # no toca a nadie.
                 - { name: SAUVAGE_MODERATION, value: "off" }
-                - { name: SAUVAGE_GUIA_FILE, value: "/sauvage-prompt/guia-dm.md" }
-                # Video explicativo de la guia (el grupo tiene CHAT_FORWARDS_RESTRICTED:
-                # viaja como media nueva, el conector lo descarga de esta URL y lo
-                # sube). Vacio = guia solo texto.
-                - { name: SAUVAGE_GUIA_VIDEO_URL, value: "" }
               volumeMounts:
                 - { name: prompt, mountPath: /sauvage-prompt, readOnly: true }
                 # opencode.json en la raiz del paquete (donde lo busca

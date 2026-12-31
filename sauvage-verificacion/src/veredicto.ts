@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { Pool } from 'pg';
 import { guardarVeredicto } from './estado';
 import type { Veredicto } from './vision';
@@ -27,23 +28,74 @@ export function parsearArgv(argv: string[]): { id: string; verdict: Veredicto; r
   return { id, verdict: verdict as Veredicto, raw };
 }
 
+/**
+ * INFRA-2496: el agente que lleva la IA ya no tiene DATABASE_URL (ni
+ * CONNECTOR_SHARED_SECRET): solo deja en un JSONL las decisiones de los casos
+ * dudosos y el envoltorio aplica el fichero fuera de opencode. Cada linea:
+ * {"id":"<userId>","verdict":"cara|sin_cara|dudoso","raw":"..."}
+ */
+export function parsearLinea(linea: string): { id: string; verdict: Veredicto; raw: string } | null {
+  let obj: unknown;
+  try {
+    obj = JSON.parse(linea);
+  } catch {
+    return null;
+  }
+  if (!obj || typeof obj !== 'object') return null;
+  const { id, verdict, raw } = obj as { id?: unknown; verdict?: unknown; raw?: unknown };
+  if (typeof id !== 'string' || !id.trim() || typeof verdict !== 'string' || !PERMITIDOS.has(verdict)) {
+    return null;
+  }
+  return {
+    id: id.trim(),
+    verdict: verdict as Veredicto,
+    raw: typeof raw === 'string' && raw.trim() ? raw.trim() : 'decidido por la sesion de opencode',
+  };
+}
+
+export function parsearFichero(path: string): { id: string; verdict: Veredicto; raw: string }[] {
+  const lineas = readFileSync(path, 'utf8').split(/\r?\n/);
+  const out: { id: string; verdict: Veredicto; raw: string }[] = [];
+  for (const [i, linea] of lineas.entries()) {
+    const t = linea.trim();
+    if (!t) continue;
+    const v = parsearLinea(t);
+    if (!v) throw new Error(`linea ${i + 1} invalida: ${t.slice(0, 200)}`);
+    out.push(v);
+  }
+  return out;
+}
+
 async function main(): Promise<void> {
-  const args = parsearArgv(process.argv.slice(2));
-  if (!args) {
-    console.error('uso: tsx src/veredicto.ts --id <userId> --verdict cara|sin_cara|dudoso --raw "<motivo>"');
-    process.exit(2);
+  const argv = process.argv.slice(2);
+  const fileIdx = argv.indexOf('--file');
+  const file = fileIdx >= 0 ? argv[fileIdx + 1] : undefined;
+  let args: { id: string; verdict: Veredicto; raw: string }[];
+  if (file) {
+    args = parsearFichero(file);
+  } else {
+    const uno = parsearArgv(argv);
+    if (!uno) {
+      console.error(
+        'uso: tsx src/veredicto.ts --file <veredictos.jsonl> | --id <userId> --verdict cara|sin_cara|dudoso --raw "<motivo>"'
+      );
+      process.exit(2);
+    }
+    args = [uno];
   }
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
   try {
-    await guardarVeredicto(pool, {
-      account: process.env.SAUVAGE_ACCOUNT ?? 'professional',
-      userId: args.id,
-      verdict: args.verdict,
-      rawText: args.raw,
-    });
-    // `veredicto-agente` y no `veredicto`: la linea que cuenta C2 es la de la
-    // pasada mecanica (una por miembro del barrido); esta es la re-decision.
-    console.log(`veredicto-agente ID=${args.id} verdict=${args.verdict}`);
+    for (const a of args) {
+      await guardarVeredicto(pool, {
+        account: process.env.SAUVAGE_ACCOUNT ?? 'professional',
+        userId: a.id,
+        verdict: a.verdict,
+        rawText: a.raw,
+      });
+      // `veredicto-agente` y no `veredicto`: la linea que cuenta C2 es la de
+      // la pasada mecanica (una por miembro del barrido); esta es la re-decision.
+      console.log(`veredicto-agente ID=${a.id} verdict=${a.verdict}`);
+    }
   } finally {
     await pool.end();
   }

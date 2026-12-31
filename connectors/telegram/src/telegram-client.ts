@@ -1965,6 +1965,7 @@ export class TelegramClientWrapper extends EventEmitter {
         lastName: u.lastName || null,
         username: u.username || null,
         isBot: u.isBot,
+        isAdmin: m.status === 'creator' || m.status === 'admin',
       };
     });
     const total = (members as unknown as { total?: unknown }).total;

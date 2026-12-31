@@ -26,15 +26,18 @@ async function main(): Promise<void> {
     let enGrupo: Set<string> | undefined;
     let nombres = new Map<string, string>();
     let totalDeclarado: number | undefined;
+    let sinControl: Set<string> | undefined;
     try {
       const barrido = await barrerParticipantes(pro, cfg.group);
       enGrupo = new Set(barrido.participantes.map(p => p.id));
       nombres = nombresDe(barrido.participantes);
       totalDeclarado = barrido.total;
+      // INFRA-2496: administradores fuera del control de fotos.
+      sinControl = new Set(barrido.participantes.filter(p => p.isAdmin).map(p => p.id));
     } catch (e) {
       console.log(`informe: recuento de moderacion omitido (${String(e)})`);
     }
-    const datos = await reunirInforme(pool, cfg.account, nombres, enGrupo, totalDeclarado);
+    const datos = await reunirInforme(pool, cfg.account, nombres, enGrupo, totalDeclarado, sinControl);
     const dani = process.env.SAUVAGE_REPORT_DANI_CHAT_ID?.trim();
     await enviarADestinos(
       [

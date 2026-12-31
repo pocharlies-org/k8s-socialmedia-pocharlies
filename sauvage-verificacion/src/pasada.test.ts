@@ -222,3 +222,31 @@ test('INFRA-1950: respaldo personal por username y por id, y la causa real cuand
   const listas = llamadas.filter(u => u.startsWith('http://personal.local') && u.includes('/participants'));
   assert.equal(listas.length, 1, 'una sola lista por pasada');
 });
+
+test('INFRA-2496: @SauvagePunisherBot y los administradores no se auditan (ni fotos ni veredicto)', async () => {
+  const db = dbFalsa();
+  const llamadas: string[] = [];
+  const fetchImpl = async (url: string) => {
+    llamadas.push(url);
+    if (url.includes('/participants')) {
+      return {
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            participants: [
+              { id: '1000001', firstName: 'A', lastName: null, username: null, isBot: false, isAdmin: false },
+              { id: '8367454381', firstName: 'Punisher', lastName: null, username: null, isBot: true, isAdmin: true },
+              { id: '3000001', firstName: 'Admin', lastName: null, username: null, isBot: false, isAdmin: true },
+            ],
+            total: 3,
+          }),
+      };
+    }
+    if (url.includes('/photo')) return { status: 404, text: async () => '{"error":"No photo"}' };
+    return { status: 404, text: async () => '{}' };
+  };
+  await ejecutarConLogsSilenciados(configBase(), db, fetchImpl as never);
+  assert.equal(db.queries.filter(q => q.sql.includes('INSERT INTO savage_verdicts')).length, 1, 'solo el miembro');
+  assert.ok(!llamadas.some(u => u.includes('8367454381') || u.includes('3000001')));
+  assert.ok(!db.queries.some(q => q.params.includes('8367454381') || q.params.includes('3000001')));
+});

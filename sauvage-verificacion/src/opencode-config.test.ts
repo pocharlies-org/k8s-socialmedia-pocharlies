@@ -58,3 +58,32 @@ test('el CronJob toma del Secret solo las cuatro claves que usa', () => {
   assert.ok(pos('DB_USER') >= 0 && pos('DB_USER') < pos('DATABASE_URL'), 'DB_USER detras de DATABASE_URL');
   assert.ok(pos('DB_PASSWORD') >= 0 && pos('DB_PASSWORD') < pos('DATABASE_URL'), 'DB_PASSWORD detras de DATABASE_URL');
 });
+
+/**
+ * INFRA-2496: la IA no recibe CONNECTOR_SHARED_SECRET ni DATABASE_URL/DB_USER/
+ * DB_PASSWORD (no puede escribir en Telegram ni en savage_actions). Los scripts
+ * con credenciales corren fuera de opencode y su salida se aplica desde el
+ * envoltorio: pasada → agente (JSONL) → veredicto --file → informe → moderacion.
+ */
+test('INFRA-2496: el CronJob quita las credenciales antes de opencode y aplica fuera de el', () => {
+  const cronjob = readFileSync(join(k8s, 'sauvage-verificacion.yaml'), 'utf8');
+  const comando = cronjob.slice(cronjob.indexOf('- |'));
+  const pos = (s: string) => {
+    const i = comando.indexOf(s);
+    assert.ok(i >= 0, `falta ${s}`);
+    return i;
+  };
+  const pPasada = pos('node --import tsx src/main-pasada.ts');
+  const pUnset = pos('unset CONNECTOR_SHARED_SECRET DATABASE_URL DB_USER DB_PASSWORD');
+  const pOpencode = pos('opencode run --standalone --auto --print-logs');
+  const pVeredicto = pos('node --import tsx src/veredicto.ts --file /tmp/sauvage-veredictos-agente.jsonl');
+  const pInforme = pos('node --import tsx src/main-informe.ts');
+  const pModeracion = pos('node --import tsx src/main-moderacion.ts');
+  assert.ok(pPasada < pUnset && pUnset < pOpencode, 'main-pasada antes; unset dentro del bloque de opencode');
+  assert.ok(pOpencode < pVeredicto && pVeredicto < pInforme && pInforme < pModeracion);
+  // El unset y opencode viven en el mismo subshell; el script con DB va despues del cierre.
+  const cierre = comando.slice(pOpencode).search(/\n\s*\)/);
+  const sub = comando.slice(comando.indexOf('(\n', pPasada), pOpencode + cierre + 1);
+  assert.ok(sub.includes('unset CONNECTOR_SHARED_SECRET') && sub.includes('opencode run'), 'subshell incompleto');
+  assert.doesNotMatch(sub, /main-informe|main-moderacion|veredicto\.ts/);
+});
