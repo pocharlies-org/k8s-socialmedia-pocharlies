@@ -388,9 +388,10 @@ images:
   # INFRA-2246: v1.3.298 (run 52209145825, deploy/prod@18c2873): las lecturas del índice resuelven un teléfono guardado por @lid (#780). Digest por crane.
   # INFRA-2246: v1.3.300 (run 52231086605, deploy/prod@e1580cc): borradores por teléfono en el chat @lid (#782); incluye DGX-2373 (#729).
   # INFRA-2322: v1.3.306 (run 52404880898, deploy/prod@725ac51): social_list_banned_members describe kickedBy y date (#796). Digest por crane.
+  # INFRA-2374: v1.3.306 -> v1.3.309 (Release Production run 52911027409, deploy/prod@d755f064, GREEN): veta las escrituras personales a Hogar y a los bots de casa y oculta el chat de BotFather (93372553) en lecturas, diálogos, búsqueda global, resumen diario/semanal, digest de no leídos y banners (#811, #813). Digest por crane.
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.306
-    digest: sha256:25850f894d32676a9ec28f360925e27c161cd988610d7aca56834ec30d412700
+    newTag: v1.3.309
+    digest: sha256:ffb6e8c32901dca2bcec04ce9ca3e904e0900a42bf6d209a6ed0ddd979504d45
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).

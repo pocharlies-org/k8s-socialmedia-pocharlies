@@ -138,7 +138,8 @@ spec:
           # INFRA-1947: v1.3.295 (run 52164883471, deploy/prod@ff9ce89): avisa a la mesa lo que un cliente escribe con el conector desconectado (#776).
           # INFRA-2226: v1.3.297 (run 52172429192, deploy/prod@612bbe1): packs de stickers (#777). Digest por crane.
           # INFRA-2201: v1.3.306 (run 52404880898, deploy/prod@725ac51): un timeout de la sonda de sesión muda con el móvil offline ya no reconecta; ping al servidor de WhatsApp antes de reconectar (#797). Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.307@sha256:81abf968b8b73bc49cece99476a5718f1637d9f6ccf4b0449785f95c6d2776d6
+          # INFRA-2201: v1.3.307 -> v1.3.309 (Release Production run 52911027409, deploy/prod@d755f064, GREEN): red de seguridad de 12 h para la sesión muda (WA_RECONNECT_SAFETY_MINUTES, 720 por defecto, 0 = OFF): tras 12 h sin mensajes en vivo con el móvil sin contestar la sonda y el servidor vivo, forcing safety reconnect con backfill (#805). Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.309@sha256:c7aaeb5a2463398987f7d7f15fae03fd9426a6b8b65877222b27e8762bf50db4
 ---
 # SKIRM-103 10-10: whatsapp-connector-professional advances v1.3.103 -> v1.3.109 (run 38008072969,
 # deploy/prod@3cdf251: F4a-F4d and the signed /api/public/* and /api/v1/history/* doors).
@@ -180,7 +181,8 @@ spec:
           # INFRA-1947: v1.3.295 (run 52164883471, deploy/prod@ff9ce89): avisa a la mesa lo que un cliente escribe con el conector desconectado (#776).
           # INFRA-2226: v1.3.297 (run 52172429192, deploy/prod@612bbe1): packs de stickers (#777). Digest por crane.
           # INFRA-2201: v1.3.306 (run 52404880898, deploy/prod@725ac51): igual que la casa personal (mismo run y digest): un timeout de la sonda con el móvil offline no reconecta; ping al servidor de WhatsApp antes de reconectar (#797). Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.307@sha256:81abf968b8b73bc49cece99476a5718f1637d9f6ccf4b0449785f95c6d2776d6
+          # INFRA-2201: v1.3.307 -> v1.3.309 (Release Production run 52911027409, deploy/prod@d755f064, GREEN): igual que la casa personal (mismo run y digest): red de seguridad de 12 h para la sesión muda (#805). Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.309@sha256:c7aaeb5a2463398987f7d7f15fae03fd9426a6b8b65877222b27e8762bf50db4
 ---
 # SC-4613 04-11: instagram-connector advances v1.3.106 -> instagram-33e39d5
 # (release-instagram run 41927395010, deploy/prod@33e39d5: #436 strips the Graph
