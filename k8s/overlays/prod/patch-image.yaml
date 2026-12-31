@@ -298,7 +298,8 @@ spec:
           # INFRA-2285: v1.3.304 (run 52317173859, deploy/prod@09ccdf2): publica telegram.MessageDeleted; la revisión de borrados respeta FLOOD_WAIT (#794). Digest por crane.
           # INFRA-2322: v1.3.306 (run 52404880898, deploy/prod@725ac51): los baneados devuelven kickedBy y date (#796). Digest por crane.
           # DGX-2263: v1.3.306 -> v1.3.308 (Release Production run 52432073908, deploy/prod@e5310665, GREEN): los adjuntos de voz y audio llevan durationSeconds (#801); arrastra MSG-60 (grupos en común). Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.308@sha256:c7e238f7d7854119593c5c9c1d3e8648114db6b797d8247f91c2e5c3c19485c5
+          # MSG-63: v1.3.308 -> v1.3.310 (Release Production run 52937517186, deploy/prod@8a952d35, GREEN): rutas de persona en Telegram (block, report, contact, ttl) bajo la puerta de envío (#814). Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.310@sha256:78d62f43c3a31d6f7fd6513718669e9056349cd5560b319be39ad2cbdc661720
 ---
 # telegram-connector-professional was pinned ONLY by the `images:` block
 # (generated/connectors.yaml ships it `:latest`); explicit pin, same digest
@@ -347,7 +348,8 @@ spec:
           # INFRA-2285: v1.3.304 (run 52317173859, deploy/prod@09ccdf2): publica telegram.MessageDeleted; la revisión de borrados respeta FLOOD_WAIT (#794). Digest por crane.
           # INFRA-2322: v1.3.306 (run 52404880898, deploy/prod@725ac51): los baneados devuelven kickedBy y date (#796). Digest por crane.
           # DGX-2263: v1.3.306 -> v1.3.308 (Release Production run 52432073908, deploy/prod@e5310665, GREEN): los adjuntos de voz y audio llevan durationSeconds (#801); arrastra MSG-60 (grupos en común). Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.308@sha256:c7e238f7d7854119593c5c9c1d3e8648114db6b797d8247f91c2e5c3c19485c5
+          # MSG-63: avanza a v1.3.310 con la casa personal (mismo run 52937517186 y digest): rutas de persona en Telegram (#814).
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.310@sha256:78d62f43c3a31d6f7fd6513718669e9056349cd5560b319be39ad2cbdc661720
 ---
 # SC-1197 encendido — the pairing pools ran v1.3.57 (run 36135670213,
 # deploy/prod@115c066, the tip carrying #70..#85: the pairing entrypoints
