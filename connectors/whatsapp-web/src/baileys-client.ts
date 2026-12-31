@@ -3100,7 +3100,11 @@ export class BaileysClient extends EventEmitter {
       name: chatName,
       isGroup,
       participantCount,
-      lastMessageAt: waMessage.waTimestamp,
+      // A REACTION is folded into the target's messages.reactions by the
+      // merge_inbound_reaction trigger and leaves no messages row: its own
+      // WhatsApp time must not advance conversations.last_message_at, or the
+      // chat jumps to the top of the list on every reaction (INFRA-2447).
+      lastMessageAt: waMessage.messageType === 'REACTION' ? undefined : waMessage.waTimestamp,
     });
 
     // WhatsApp privacy migration: when a direct chat is LID-addressed
