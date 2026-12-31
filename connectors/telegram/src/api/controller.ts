@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import {
   TelegramClientWrapper,
   TelegramMessageEdit,
+  PEER_REPORT_REASONS,
   isTelegramDownloadTimeout,
   isTelegramPhotoPrivacyError,
   telegramRetryAfter,
@@ -423,6 +424,163 @@ export function createRouter(
       } catch (e) {
         logger.error(`Error getting chat mute state: ${String(e)}`);
         res.status(500).json({ error: String(e) });
+      }
+    })();
+  });
+
+  /**
+   * MSG-63: person options of the Ficha for a direct Telegram chat, consumed
+   * by dgx-messages: block/unblock, report a person with Telegram's reasons,
+   * edit the contact name and read/set the disappearing-messages timer. All
+   * are signed routes behind the sending gate. A group is not a person: the
+   * person-only routes answer 400 not_a_person before Telegram is touched.
+   */
+  const isPersonChat = (chatId: string): boolean => !chatId.startsWith('-');
+  const peerRouteError = (res: Response, e: unknown, action: string): void => {
+    if (e instanceof MessageMutationError) mutationErrorResponse(res, e);
+    else if (!respondRateLimit(res, e)) {
+      logger.error(`Error in Telegram ${action}: ${String(e)}`);
+      res.status(502).json({ error: String(e), failureClass: 'connector_error' });
+    }
+  };
+  const notAPerson = (res: Response): void => {
+    res
+      .status(400)
+      .json({ error: 'Not a person (a group or channel is not a contact)', failureClass: 'not_a_person' });
+  };
+
+  /** GET /chats/:id/block — whether this account blocked the person. */
+  // CONTRACT: http.telegram-connector.chats-block.v1
+  router.get('/chats/:id/block', chatParam, requireSending, (req, res): void => {
+    void (async () => {
+      try {
+        if (!isPersonChat(req.params.id)) return notAPerson(res);
+        res.json(await client.peerBlockState(req.params.id));
+      } catch (e) {
+        peerRouteError(res, e, 'block state');
+      }
+    })();
+  });
+
+  /** POST /chats/:id/block — {action: block|unblock, confirm: true, actor?}. */
+  // CONTRACT: http.telegram-connector.chats-block.v1
+  router.post('/chats/:id/block', chatParam, requireSending, (req, res): void => {
+    void (async () => {
+      try {
+        if (!isPersonChat(req.params.id)) return notAPerson(res);
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const action = body.action;
+        if ((action !== 'block' && action !== 'unblock') || body.confirm !== true) {
+          res.status(400).json({
+            error: 'action (block|unblock) and confirm: true are required',
+            failureClass: 'invalid_request',
+          });
+          return;
+        }
+        res.json(await client.setPeerBlock(req.params.id, action));
+      } catch (e) {
+        peerRouteError(res, e, `contact:${String((req.body ?? {}).action)}`);
+      }
+    })();
+  });
+
+  /** GET /chats/:id/report — the reasons Telegram gives to report a person. */
+  // CONTRACT: http.telegram-connector.chats-report.v1
+  router.get('/chats/:id/report', chatParam, requireSending, (req, res): void => {
+    void (async () => {
+      try {
+        if (!isPersonChat(req.params.id)) return notAPerson(res);
+        res.json({ chatId: req.params.id, reasons: PEER_REPORT_REASONS });
+      } catch (e) {
+        peerRouteError(res, e, 'report reasons');
+      }
+    })();
+  });
+
+  /** POST /chats/:id/report — {reason, comment?, confirm: true, actor?}. */
+  // CONTRACT: http.telegram-connector.chats-report.v1
+  router.post('/chats/:id/report', chatParam, requireSending, (req, res): void => {
+    void (async () => {
+      try {
+        if (!isPersonChat(req.params.id)) return notAPerson(res);
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const reason = typeof body.reason === 'string' ? body.reason : '';
+        const comment = typeof body.comment === 'string' ? body.comment.trim() : '';
+        if (
+          body.confirm !== true ||
+          !PEER_REPORT_REASONS.some(r => r.id === reason) ||
+          comment.length > 500
+        ) {
+          res.status(400).json({
+            error: 'reason (one of the Telegram reasons), confirm: true and comment <= 500 are required',
+            failureClass: 'invalid_request',
+          });
+          return;
+        }
+        res.json(await client.reportPeer(req.params.id, reason, comment));
+      } catch (e) {
+        peerRouteError(res, e, 'report peer');
+      }
+    })();
+  });
+
+  /** POST /chats/:id/contact — edit the contact name ({firstName, lastName?, actor?}). */
+  // CONTRACT: http.telegram-connector.chats-contact.v1
+  router.post('/chats/:id/contact', chatParam, requireSending, (req, res): void => {
+    void (async () => {
+      try {
+        if (!isPersonChat(req.params.id)) return notAPerson(res);
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const firstName = typeof body.firstName === 'string' ? body.firstName.trim() : '';
+        const lastName = typeof body.lastName === 'string' ? body.lastName.trim() : '';
+        if (!firstName || firstName.length > 64 || lastName.length > 64) {
+          res.status(400).json({
+            error: 'firstName (1-64 chars) and lastName (<= 64) are required',
+            failureClass: 'invalid_request',
+          });
+          return;
+        }
+        res.json(await client.editPeerContact(req.params.id, firstName, lastName));
+      } catch (e) {
+        peerRouteError(res, e, 'contact name');
+      }
+    })();
+  });
+
+  /** GET /chats/:id/ttl — the chat's disappearing-messages timer (seconds, 0 = off). */
+  // CONTRACT: http.telegram-connector.chats-ttl.v1
+  router.get('/chats/:id/ttl', chatParam, requireSending, (req, res): void => {
+    void (async () => {
+      try {
+        res.json(await client.getPeerTtl(req.params.id));
+      } catch (e) {
+        peerRouteError(res, e, 'ttl read');
+      }
+    })();
+  });
+
+  /** POST /chats/:id/ttl — {period: 0|86400|604800|2592000, confirm: true, actor?}. */
+  // CONTRACT: http.telegram-connector.chats-ttl.v1
+  router.post('/chats/:id/ttl', chatParam, requireSending, (req, res): void => {
+    void (async () => {
+      try {
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const period = body.period;
+        if (
+          typeof period !== 'number' ||
+          !Number.isInteger(period) ||
+          ![0, 86400, 604800, 2592000].includes(period) ||
+          body.confirm !== true
+        ) {
+          res.status(400).json({
+            error: 'period (0, 86400, 604800 or 2592000) and confirm: true are required',
+            failureClass: 'invalid_request',
+          });
+          return;
+        }
+        res.json(await client.setPeerTtl(req.params.id, period));
+      } catch (e) {
+        peerRouteError(res, e, 'ttl set');
       }
     })();
   });

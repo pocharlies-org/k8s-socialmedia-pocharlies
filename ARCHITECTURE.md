@@ -32,8 +32,15 @@ Los clientes de producto (Hermes, Claude, Synapse) consumen el MCP vía AgentGat
   `socialmedia-hindsight` de solo lectura; SC-4304 S8; SC-5827 retiró el Brain y Qdrant). Hacia el otro lado, Hindsight depende de
   `brain-windows` (este repo) para su contenido: publica `brain_window.*` por Synapse y `synapse-adapter-hindsight` lo retiene.
 - **Dependen de él** — AgentGateway `/social` (`social_*`), Synapse (eventos `whatsapp.MessageReceived`), Hermes, `auto-reply-worker`
-  (tombstone), skirmshop-chatbot. **`CONTRACTS.yaml` con 105 entradas** (`grep -c '^  - id:' CONTRACTS.yaml`) (`http.whatsapp-connector.*`, `http.telegram-pairing.*`, subjects NATS…,
+  (tombstone), skirmshop-chatbot. **`CONTRACTS.yaml` con 189 entradas** (`grep -c '^  - id:' CONTRACTS.yaml`) (`http.whatsapp-connector.*`, `http.telegram-connector.*`, `http.telegram-pairing.*`, subjects NATS…,
   más `contracts/socialmedia-tools.json`): nunca renombrar, solo `.vN+1` + `Contract-Change:`.
+- **`dgx-messages` consume las opciones de persona de Telegram (MSG-63).** Desde la Ficha de un chat directo de Telegram
+  llama a `http.telegram-connector.chats-block.v1` (`GET/POST /chats/:id/block`), `chats-report.v1` (`GET/POST
+  /chats/:id/report`), `chats-contact.v1` (`POST /chats/:id/contact`) y `chats-ttl.v1` (`GET/POST /chats/:id/ttl`),
+  todas firmadas, bajo `requireSending` y leídas con la cuenta del chat. Las rutas `GET /chats/:id/block` y
+  `GET /chats/:id/ttl` también van bajo la puerta de envío (decisión del plan MSG-61: todas las rutas nuevas de la
+  historia lo están). La consola tolera al conector viejo con 501 `unsupported_connector` (Express 404 sin
+  `failureClass`).
 - **Consumidor nuevo `sauvage-verificacion` (INFRA-745, INFRA-125 A)** — CronJob `sauvage-verificacion-diaria`
   (ns `whatsapp-mcp`, miembro del workspace `sauvage-verificacion/`, imagen `whatsappmcp-sauvage-verificacion`):
   auditoría diaria de la cara visible en la foto de perfil de los miembros del grupo Sauvage verificado e informe a
@@ -103,7 +110,7 @@ reconexión de WhatsApp acotado (`WA_RECONNECT_BACKFILL_*`, INFRA-112). `CLAUDE.
 python3 scripts/render-connectors.py --check && python3 -m unittest scripts/test_render_connectors.py
 pnpm -r test                                  # jest (mcp-server, conectores)
 python -m pytest connectors/telegram-sync/tests   # 40 casos (connector_signing 4, edits 4, insert_message 2, media_backlog_postgres 6, media_recovery 14, voice_unwrap 10)
-pnpm --filter ./connectors/telegram test          # 87 casos, node:test con lista explícita de ficheros en package.json
+pnpm --filter ./connectors/telegram test          # 264 casos, node:test con lista explícita de ficheros en package.json
 pnpm --filter ./connectors/whatsapp-cloud test    # 1 caso: el arranque con la clave HMAC (`startup-guard.test.ts`)
 ```
 Los tests de telegram-sync con PostgreSQL (`test_edits`, `test_media_backlog_postgres`, la carrera de `test_media_recovery`, `test_transcription_queue_postgres`) se saltan sin
@@ -122,6 +129,18 @@ Total de casos Jest: **pendiente de medir**.
 
 ## 8. Decisiones y trampas
 
+- **Opciones de persona de Telegram en la Ficha (MSG-63).** `connectors/telegram/src/telegram-client.ts` añade
+  `peerBlockState`, `setPeerBlock`, `reportPeer`, `editPeerContact`, `getPeerTtl` y `setPeerTtl`; las rutas viven en
+  `connectors/telegram/src/api/controller.ts` (ver `CONTRACTS.yaml`: `chats-block`, `chats-report`, `chats-contact`,
+  `chats-ttl`) y su spec es `src/api/ficha-routes.test.ts` (en la lista explícita de `connectors/telegram/package.json`).
+  Trampas medidas en mtcute 0.29.7: `getFullUser` da el estado bloqueado (`userFull.blocked`), el TTL del privado
+  (`userFull.ttlPeriod`) y el teléfono del contacto (`User.phoneNumber`), y `getFullChat` el TTL de grupo/canal;
+  `contacts.addContact` es la vía para editar el nombre (con `phone: ''` si Telegram no lo da); `account.reportPeer`
+  recibe un `InputReportReason*` fijo (catálogo `PEER_REPORT_REASONS`, no hay RPC de motivos como en
+  `messages.report`); `setChatTtl` (`messages.setHistoryTTL`) acepta 0, 86400, 604800 y 2592000. Tras cada cambio se
+  relee el estado para confirmarlo (`confirmed`); un grupo o canal en una ruta de persona responde 400
+  `not_a_person` sin tocar Telegram. Bloquear y reportar exigen `confirm: true` (la consola lo pide en su diálogo).
+  No añade tablas ni migraciones.
 - **Bots vetados a las cuentas de persona (INFRA-1921).** `executeCanonicalTool` rechaza toda herramienta de Telegram con efecto
   `externalWrite`/`destructive` cuyo destino (`target`, `userId`, `members`) sea un bot de `SOCIAL_VETOED_TELEGRAM_BOT_IDS`, salvo que la
   cuenta esté en `SOCIAL_COMPANY_ACCOUNTS` (`k8s/base/manifest.yaml`, Deployment `mcp-sse`; vacías en el código). Un destino no numérico lo

@@ -50,6 +50,7 @@ import {
   EditSource,
   MessageMutationError,
   TelegramEditApi,
+  classifyEditError,
   editOwnTextMessage,
   inboundTextEdit,
   isOwnMessage,
@@ -513,6 +514,50 @@ function chatTitleOf(peer: Peer | undefined | null): string | undefined {
   if (peer.type === 'chat') return peer.title || undefined;
   const u = peer;
   return u.displayName || u.firstName || u.username || undefined;
+}
+
+/**
+ * MSG-63: the reasons Telegram accepts to report a person (TL InputReportReason*).
+ * The catalog is fixed by Telegram's schema; the console shows these labels and
+ * sends back the id.
+ */
+export const PEER_REPORT_REASONS = [
+  { id: 'spam', label: 'Spam' },
+  { id: 'violence', label: 'Violencia' },
+  { id: 'child_abuse', label: 'Abuso a menores' },
+  { id: 'pornography', label: 'Pornografía' },
+  { id: 'fake', label: 'Cuenta falsa' },
+  { id: 'illegal_drugs', label: 'Drogas ilegales' },
+  { id: 'personal_details', label: 'Datos personales' },
+  { id: 'copyright', label: 'Derechos de autor' },
+  { id: 'other', label: 'Otro' },
+] as const;
+
+export type PeerReportReason = (typeof PEER_REPORT_REASONS)[number]['id'];
+
+const PEER_REPORT_REASON_TL: Record<PeerReportReason, tl.TypeReportReason> = {
+  spam: { _: 'inputReportReasonSpam' },
+  violence: { _: 'inputReportReasonViolence' },
+  child_abuse: { _: 'inputReportReasonChildAbuse' },
+  pornography: { _: 'inputReportReasonPornography' },
+  fake: { _: 'inputReportReasonFake' },
+  illegal_drugs: { _: 'inputReportReasonIllegalDrugs' },
+  personal_details: { _: 'inputReportReasonPersonalDetails' },
+  copyright: { _: 'inputReportReasonCopyright' },
+  other: { _: 'inputReportReasonOther' },
+};
+
+/** MSG-63: Telegram disallowed a person action; keep the canonical failureClass. */
+function peerActionError(e: unknown, what: string): MessageMutationError {
+  if (e instanceof MessageMutationError) return e;
+  const classified = classifyEditError(e);
+  return new MessageMutationError(
+    `${what} failed: ${classified.message}`,
+    classified.status,
+    classified.failureClass,
+    classified.code,
+    classified.retryAfterSeconds
+  );
 }
 
 export class TelegramClientWrapper extends EventEmitter {
@@ -1388,6 +1433,255 @@ export class TelegramClientWrapper extends EventEmitter {
           option: Buffer.from(o.option).toString('base64url'),
         })),
       } as const;
+    });
+  }
+
+  /**
+   * MSG-63: full info of a peer (user or chat) with the peer-missing-cache
+   * warm-up of sendPoll/SC-1500. A direct chat is a user; a group or channel
+   * is a chat. Reads blocked state, TTL, phone and contact name from there.
+   */
+  private async peerFull(
+    client: any,
+    chatId: string
+  ): Promise<
+    | {
+        kind: 'user';
+        blocked: boolean;
+        ttlPeriod: number;
+        phone: string | null;
+        firstName: string;
+        lastName: string;
+      }
+    | { kind: 'chat'; ttlPeriod: number }
+  > {
+    const peer = toMtcutePeer(chatId);
+    const load = async () => {
+      const input = await client.resolvePeer(peer);
+      if (input?._ === 'inputPeerUser') {
+        const full = await client.getFullUser(peer);
+        return {
+          kind: 'user' as const,
+          blocked: full?.isBlocked === true || full?.full?.blocked === true,
+          ttlPeriod: Number(full?.ttlPeriod ?? full?.full?.ttlPeriod ?? 0),
+          phone: full?.phoneNumber ?? full?.raw?.phone ?? null,
+          firstName: String(full?.firstName ?? full?.raw?.firstName ?? ''),
+          lastName: String(full?.lastName ?? full?.raw?.lastName ?? ''),
+        };
+      }
+      const full = await client.getFullChat(peer);
+      return {
+        kind: 'chat' as const,
+        ttlPeriod: Number(full?.ttlPeriod ?? full?.full?.ttlPeriod ?? 0),
+      };
+    };
+    try {
+      return await load();
+    } catch (e) {
+      const s = String(e);
+      if (s.includes('is not found in local cache') || s.includes('PEER_ID_INVALID')) {
+        await client.getPeer(peer).catch(() => undefined);
+        try {
+          return await load();
+        } catch (retryError) {
+          throw isPeerNotFound(retryError)
+            ? new MessageMutationError('Telegram peer not found', 404, 'peer_unavailable')
+            : peerActionError(retryError, 'telegram peer info');
+        }
+      }
+      if (isPeerNotFound(e)) {
+        throw new MessageMutationError('Telegram peer not found', 404, 'peer_unavailable');
+      }
+      throw peerActionError(e, 'telegram peer info');
+    }
+  }
+
+  /** MSG-63: the account's outgoing client for person actions (no blind retries). */
+  private actionClient(signal: AbortSignal): any {
+    return this.client.withParams({
+      abortSignal: signal,
+      maxRetryCount: 0,
+      floodSleepThreshold: 0,
+      throw503: true,
+    });
+  }
+
+  /** MSG-63: whether this account has blocked a person (userFull.blocked). */
+  async peerBlockState(
+    chatId: string
+  ): Promise<{ chatId: string; blocked: boolean; known: boolean }> {
+    if (!this.connected)
+      throw new MessageMutationError('Not connected to Telegram', 503, 'disconnected');
+    return withDownloadDeadline(async signal => {
+      const info = await this.peerFull(this.actionClient(signal), chatId);
+      if (info.kind !== 'user')
+        throw new MessageMutationError('Only a person can be blocked', 400, 'not_a_person');
+      return { chatId, blocked: info.blocked, known: true };
+    });
+  }
+
+  /**
+   * MSG-63: block or unblock a person (contacts.block / contacts.unblock).
+   * Reads the state first (changed=false when already there) and after the
+   * call to confirm what Telegram accepted.
+   */
+  async setPeerBlock(
+    chatId: string,
+    action: 'block' | 'unblock'
+  ): Promise<{
+    chatId: string;
+    action: 'block' | 'unblock';
+    blocked: boolean;
+    changed: boolean;
+    confirmed: boolean;
+  }> {
+    if (!this.connected)
+      throw new MessageMutationError('Not connected to Telegram', 503, 'disconnected');
+    if (this.selfIsBot)
+      throw new MessageMutationError('Bots cannot block users', 403, 'action_forbidden');
+    return withDownloadDeadline(async signal => {
+      const client = this.actionClient(signal);
+      const before = await this.peerFull(client, chatId);
+      if (before.kind !== 'user')
+        throw new MessageMutationError('Only a person can be blocked', 400, 'not_a_person');
+      const target = action === 'block';
+      const changed = before.blocked !== target;
+      if (changed) {
+        try {
+          const peer = toMtcutePeer(chatId);
+          if (target) await client.blockUser(peer);
+          else await client.unblockUser(peer);
+        } catch (e) {
+          throw peerActionError(e, `telegram ${action}`);
+        }
+      }
+      const after = await this.peerFull(client, chatId);
+      const blocked = after.kind === 'user' && after.blocked;
+      return { chatId, action, blocked, changed, confirmed: blocked === target };
+    });
+  }
+
+  /** MSG-63: report a person with one of Telegram's reasons (account.reportPeer). */
+  async reportPeer(
+    chatId: string,
+    reason: string,
+    comment: string
+  ): Promise<{ chatId: string; reason: string; reported: boolean }> {
+    const tlReason = PEER_REPORT_REASON_TL[reason as PeerReportReason];
+    if (!tlReason)
+      throw new MessageMutationError(
+        `Unknown report reason: ${reason}`,
+        400,
+        'invalid_request'
+      );
+    if (!this.connected)
+      throw new MessageMutationError('Not connected to Telegram', 503, 'disconnected');
+    if (this.selfIsBot)
+      throw new MessageMutationError('Bots cannot report users', 403, 'action_forbidden');
+    return withDownloadDeadline(async signal => {
+      const client = this.actionClient(signal);
+      const info = await this.peerFull(client, chatId);
+      if (info.kind !== 'user')
+        throw new MessageMutationError('Only a person can be reported', 400, 'not_a_person');
+      let ok: unknown;
+      try {
+        ok = await client.call({
+          _: 'account.reportPeer',
+          peer: await client.resolvePeer(toMtcutePeer(chatId)),
+          reason: tlReason,
+          message: comment,
+        });
+      } catch (e) {
+        throw peerActionError(e, 'telegram report');
+      }
+      if (ok !== true)
+        throw new MessageMutationError('Telegram did not confirm the report', 502, 'not_confirmed');
+      return { chatId, reason, reported: true };
+    });
+  }
+
+  /**
+   * MSG-63: edit the contact name of a person (contacts.addContact with the
+   * user id; Telegram updates the name in our contacts). The phone is sent
+   * only when Telegram already gives it (the contact's own number).
+   */
+  async editPeerContact(
+    chatId: string,
+    firstName: string,
+    lastName: string
+  ): Promise<{ chatId: string; firstName: string; lastName: string; name: string; changed: boolean }> {
+    if (!this.connected)
+      throw new MessageMutationError('Not connected to Telegram', 503, 'disconnected');
+    if (this.selfIsBot)
+      throw new MessageMutationError('Bots cannot edit contacts', 403, 'action_forbidden');
+    return withDownloadDeadline(async signal => {
+      const client = this.actionClient(signal);
+      const before = await this.peerFull(client, chatId);
+      if (before.kind !== 'user')
+        throw new MessageMutationError('Only a person has a contact name', 400, 'not_a_person');
+      const name = [firstName, lastName].filter(Boolean).join(' ').trim();
+      const beforeName = [before.firstName, before.lastName].filter(Boolean).join(' ').trim();
+      try {
+        await client.addContact({
+          userId: toMtcutePeer(chatId),
+          firstName,
+          lastName,
+          phone: before.phone || '',
+        });
+      } catch (e) {
+        throw peerActionError(e, 'telegram contact');
+      }
+      return { chatId, firstName, lastName, name, changed: beforeName !== name };
+    });
+  }
+
+  /** MSG-63: the chat's disappearing-messages timer in seconds (0 = off). */
+  async getPeerTtl(chatId: string): Promise<{ chatId: string; ttlPeriod: number }> {
+    if (!this.connected)
+      throw new MessageMutationError('Not connected to Telegram', 503, 'disconnected');
+    return withDownloadDeadline(async signal => {
+      const info = await this.peerFull(this.actionClient(signal), chatId);
+      return { chatId, ttlPeriod: info.ttlPeriod };
+    });
+  }
+
+  /**
+   * MSG-63: set the chat's disappearing-messages timer (setHistoryTTL), then
+   * re-read it to confirm Telegram applied it.
+   */
+  async setPeerTtl(
+    chatId: string,
+    period: number
+  ): Promise<{
+    chatId: string;
+    ttlPeriod: number;
+    previous: number;
+    changed: boolean;
+    confirmed: boolean;
+  }> {
+    if (!this.connected)
+      throw new MessageMutationError('Not connected to Telegram', 503, 'disconnected');
+    if (this.selfIsBot)
+      throw new MessageMutationError('Bots cannot set disappearing messages', 403, 'action_forbidden');
+    return withDownloadDeadline(async signal => {
+      const client = this.actionClient(signal);
+      const before = await this.peerFull(client, chatId);
+      const changed = before.ttlPeriod !== period;
+      if (changed) {
+        try {
+          await client.setChatTtl(toMtcutePeer(chatId), period);
+        } catch (e) {
+          throw peerActionError(e, 'telegram disappearing');
+        }
+      }
+      const after = await this.peerFull(client, chatId);
+      return {
+        chatId,
+        ttlPeriod: after.ttlPeriod,
+        previous: before.ttlPeriod,
+        changed,
+        confirmed: after.ttlPeriod === period,
+      };
     });
   }
 
