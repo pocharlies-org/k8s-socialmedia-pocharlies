@@ -128,6 +128,19 @@ spec:
                 # viaja como media nueva, el conector lo descarga de esta URL y lo
                 # sube). Vacio = guia solo texto.
                 - { name: SAUVAGE_GUIA_VIDEO_URL, value: "" }
+                # INFRA-1827: el informe diario se publica como artifact HTML
+                # privado en artifacts.e-dani.com (bucket `artifacts`, OVH) con
+                # la misma credencial que ofimatica (`socialmedia-s3-ovh`, item
+                # `ovh-object-storage-s3`): u/<slug>/.acl.json + index.html, ttl
+                # y regla de lifecycle ttl-<days>d. Solo el enlace va al DM de
+                # Dani (SAUVAGE_REPORT_DANI_CHAT_ID, en el overlay prod).
+                - { name: S3_ENDPOINT, value: "https://s3.sbg.io.cloud.ovh.net" }
+                - { name: S3_REGION, value: "sbg" }
+                - { name: SAUVAGE_ARTIFACT_BUCKET, value: "artifacts" }
+                - { name: SAUVAGE_ARTIFACT_OWNER_EMAIL, value: "me@e-dani.com" }
+                - { name: SAUVAGE_ARTIFACT_DAYS, value: "7" }
+                - { name: AWS_ACCESS_KEY_ID, valueFrom: { secretKeyRef: { name: socialmedia-s3-ovh, key: AWS_ACCESS_KEY_ID } } }
+                - { name: AWS_SECRET_ACCESS_KEY, valueFrom: { secretKeyRef: { name: socialmedia-s3-ovh, key: AWS_SECRET_ACCESS_KEY } } }
               volumeMounts:
                 - { name: prompt, mountPath: /sauvage-prompt, readOnly: true }
                 # opencode.json en la raiz del paquete (donde lo busca

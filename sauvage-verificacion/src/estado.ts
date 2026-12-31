@@ -122,6 +122,36 @@ export async function veredictosActuales(
   );
 }
 
+/** Ultimo veredicto de cada miembro con su texto bruto (motivo en el artifact). */
+export interface VeredictoDetalle {
+  userId: string;
+  verdict: Veredicto;
+  rawText?: string;
+}
+
+export async function veredictosActualesDetalle(
+  db: EstadoDb,
+  account: string
+): Promise<Map<string, VeredictoDetalle>> {
+  const { rows } = await db.query(
+    `SELECT DISTINCT ON (user_id) user_id, verdict, raw_text
+       FROM savage_verdicts
+      WHERE account = $1
+      ORDER BY user_id, audited_at DESC`,
+    [account]
+  );
+  return new Map(
+    rows
+      .map(r => ({
+        userId: String(r.user_id),
+        verdict: r.verdict as Veredicto,
+        rawText: r.raw_text === null || r.raw_text === undefined ? undefined : String(r.raw_text),
+      }))
+      .filter(v => !EXCLUIDOS.has(v.userId))
+      .map(v => [v.userId, v] as const)
+  );
+}
+
 export interface Accion {
   userId: string;
   /** dm | ban | unban | add | link | confirmado | omitido | cancelacion | candidato | decision */

@@ -40,19 +40,28 @@ test('el CronJob lanza opencode 2 con --standalone y sin --pure', () => {
 });
 
 /**
- * SKIRM-888: el agente tiene shell, asi que el pod solo lleva las cuatro claves
- * del Secret que usa la pasada; con envFrom recibia las 32 (sesiones de Telegram
- * incluidas). El kubelet solo expande $(DB_USER)/$(DB_PASSWORD) en DATABASE_URL
- * si esas entradas van antes.
+ * SKIRM-888: el agente tiene shell, asi que el pod solo lleva las claves que
+ * usa la pasada (las cuatro de whatsapp-mcp-secrets y, desde INFRA-1827, las
+ * dos S3 de socialmedia-s3-ovh para publicar el artifact); con envFrom recibia
+ * las 32 (sesiones de Telegram incluidas). El kubelet solo expande
+ * $(DB_USER)/$(DB_PASSWORD) en DATABASE_URL si esas entradas van antes.
  */
-test('el CronJob toma del Secret solo las cuatro claves que usa', () => {
+test('el CronJob toma de los Secrets solo las claves que usa', () => {
   const cronjob = readFileSync(join(k8s, 'sauvage-verificacion.yaml'), 'utf8');
   assert.doesNotMatch(cronjob, /^\s*envFrom:/m);
   const refs = [...cronjob.matchAll(/secretKeyRef:\s*\{\s*name:\s*([\w-]+),\s*key:\s*(\w+)\s*\}/g)];
   assert.equal(cronjob.match(/secretKeyRef/g)?.length, refs.length, 'secretKeyRef en otra forma');
   assert.deepEqual(
     refs.map(([, secreto, clave]) => `${secreto}/${clave}`).sort(),
-    ['CONNECTOR_SHARED_SECRET', 'DB_PASSWORD', 'DB_USER', 'OPENAI_API_KEY'].map(c => `whatsapp-mcp-secrets/${c}`),
+    [
+      'CONNECTOR_SHARED_SECRET',
+      'DB_PASSWORD',
+      'DB_USER',
+      'OPENAI_API_KEY',
+    ]
+      .map(c => `whatsapp-mcp-secrets/${c}`)
+      .concat(['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY'].map(c => `socialmedia-s3-ovh/${c}`))
+      .sort(),
   );
   const pos = (nombre: string) => cronjob.search(new RegExp(`name: ${nombre},`));
   assert.ok(pos('DB_USER') >= 0 && pos('DB_USER') < pos('DATABASE_URL'), 'DB_USER detras de DATABASE_URL');
