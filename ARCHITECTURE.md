@@ -142,7 +142,8 @@ Total de casos Jest: **pendiente de medir**.
   `not_a_person` sin tocar Telegram. Bloquear y reportar exigen `confirm: true` (la consola lo pide en su diálogo).
   No añade tablas ni migraciones.
 - **Bots vetados a las cuentas de persona (INFRA-1921).** `executeCanonicalTool` rechaza toda herramienta de Telegram con efecto
-  `externalWrite`/`destructive` cuyo destino (`target`, `userId`, `members`) sea un bot de `SOCIAL_VETOED_TELEGRAM_BOT_IDS`, salvo que la
+  `externalWrite`/`destructive` cuyo destino (`target`, `userId`, `members`) sea un bot de `SOCIAL_VETOED_TELEGRAM_BOT_IDS` (hoy solo bots de
+  casa; el grupo Hogar no está en la lista, DGX-2483), salvo que la
   cuenta esté en `SOCIAL_COMPANY_ACCOUNTS` (`k8s/base/manifest.yaml`, Deployment `mcp-sse`; vacías en el código). Un destino no numérico lo
   resuelve el conector que lo enviaría y, si no resuelve, se rechaza. Leer no se toca. Un bot nuevo que accione la casa se añade aquí y en
   `empresa.freno.bots_ids` de Hermes. Una herramienta de escritura nueva que nombre su destino con otro argumento tiene que pasar por el mismo veto.
