@@ -410,25 +410,6 @@ export function createRouter(
   });
 
   /**
-   * GET /chats/:id/muted — DGX-2150: whether the chat is muted ON TELEGRAM
-   * (the user's own mute, read live from the dialog). The notification
-   * dispatch consults it at decision time so the network's mute outranks the
-   * local `notification_policies` row.
-   */
-  // CONTRACT: http.telegram-connector.chat-muted.v1
-  router.get('/chats/:id/muted', (req: Request, res: Response): void => {
-    void (async () => {
-      try {
-        const muted = await client.getChatMuted(req.params.id);
-        res.json({ muted });
-      } catch (e) {
-        logger.error(`Error getting chat mute state: ${String(e)}`);
-        res.status(500).json({ error: String(e) });
-      }
-    })();
-  });
-
-  /**
    * MSG-63: person options of the Ficha for a direct Telegram chat, consumed
    * by dgx-messages: block/unblock, report a person with Telegram's reasons,
    * edit the contact name and read/set the disappearing-messages timer. All
@@ -448,6 +429,25 @@ export function createRouter(
       .status(400)
       .json({ error: 'Not a person (a group or channel is not a contact)', failureClass: 'not_a_person' });
   };
+
+  /**
+   * GET /chats/:id/muted — DGX-2150: whether the chat is muted ON TELEGRAM
+   * (the user's own mute, read live from the dialog). The notification
+   * dispatch consults it at decision time so the network's mute outranks the
+   * local `notification_policies` row.
+   */
+  // CONTRACT: http.telegram-connector.chat-muted.v1
+  router.get('/chats/:id/muted', (req: Request, res: Response): void => {
+    void (async () => {
+      try {
+        const muted = await client.getChatMuted(req.params.id);
+        res.json({ muted });
+      } catch (e) {
+        logger.error(`Error getting chat mute state: ${String(e)}`);
+        res.status(500).json({ error: String(e) });
+      }
+    })();
+  });
 
   /** GET /chats/:id/block — whether this account blocked the person. */
   // CONTRACT: http.telegram-connector.chats-block.v1
