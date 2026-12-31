@@ -389,9 +389,10 @@ images:
   # INFRA-2246: v1.3.300 (run 52231086605, deploy/prod@e1580cc): borradores por teléfono en el chat @lid (#782); incluye DGX-2373 (#729).
   # INFRA-2322: v1.3.306 (run 52404880898, deploy/prod@725ac51): social_list_banned_members describe kickedBy y date (#796). Digest por crane.
   # INFRA-2374: v1.3.306 -> v1.3.309 (Release Production run 52911027409, deploy/prod@d755f064, GREEN): veta las escrituras personales a Hogar y a los bots de casa y oculta el chat de BotFather (93372553) en lecturas, diálogos, búsqueda global, resumen diario/semanal, digest de no leídos y banners (#811, #813). Digest por crane.
+  # MSG-64: v1.3.309 -> v1.3.311 (Release Production run 53039611429, deploy/prod@7d5fe069, GREEN): migración 061 (conversations.cleared_at, conversation_favorites, chat_lists, chat_list_items), la aplica el PreSync whatsapp-mcp-migrate. Mueve también mcp-sse, social-api, brain-windows, voice-*, notification-digest y migrate. Digest por crane.
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.309
-    digest: sha256:ffb6e8c32901dca2bcec04ce9ca3e904e0900a42bf6d209a6ed0ddd979504d45
+    newTag: v1.3.311
+    digest: sha256:024e068ce7e80a0aae971b2064de5bb8ecc3e0248586e67ac87a0e0137767018
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).
