@@ -409,13 +409,9 @@ export function createRouter(
     })();
   });
 
-  /**
-   * MSG-63: person options of the Ficha for a direct Telegram chat, consumed
-   * by dgx-messages: block/unblock, report a person with Telegram's reasons,
-   * edit the contact name and read/set the disappearing-messages timer. All
-   * are signed routes behind the sending gate. A group is not a person: the
-   * person-only routes answer 400 not_a_person before Telegram is touched.
-   */
+  // MSG-63: person options of the Ficha for a direct Telegram chat (block,
+  // report, contact name, TTL). Person-only routes answer 400 not_a_person to
+  // groups and channels before Telegram is touched.
   const isPersonChat = (chatId: string): boolean => !chatId.startsWith('-');
   const peerRouteError = (res: Response, e: unknown, action: string): void => {
     if (e instanceof MessageMutationError) mutationErrorResponse(res, e);
@@ -425,9 +421,10 @@ export function createRouter(
     }
   };
   const notAPerson = (res: Response): void => {
-    res
-      .status(400)
-      .json({ error: 'Not a person (a group or channel is not a contact)', failureClass: 'not_a_person' });
+    res.status(400).json({
+      error: 'Not a person (a group or channel is not a contact)',
+      failureClass: 'not_a_person',
+    });
   };
 
   /**
@@ -512,7 +509,8 @@ export function createRouter(
           comment.length > 500
         ) {
           res.status(400).json({
-            error: 'reason (one of the Telegram reasons), confirm: true and comment <= 500 are required',
+            error:
+              'reason (one of the Telegram reasons), confirm: true and comment <= 500 are required',
             failureClass: 'invalid_request',
           });
           return;
