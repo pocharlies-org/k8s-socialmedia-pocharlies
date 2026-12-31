@@ -15,7 +15,8 @@ la herramienta de shell y NO inventes resultados ni saltes pasos.
    no_auditar. Nunca uses `no_auditar` como veredicto aqui.
 
 3. `cd /app/sauvage-verificacion && node --import tsx src/main-informe.ts`
-   Manda a Dani el informe por la cuenta personal (cuatro apartados).
+   Publica el informe como artifact HTML privado y manda SOLO su enlace al DM
+   de Dani (bot professional). No envia nada al grupo de admins.
 
 4. `cd /app/sauvage-verificacion && node --import tsx src/main-moderacion.ts`
    Moderacion (INFRA-746; candidatos INFRA-1756). Con SAUVAGE_MODERATION

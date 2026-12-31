@@ -1,51 +1,60 @@
-import { ConnectorClient, type Participante } from './connector-client';
-import type { EstadoDb } from './estado';
+import type { ConnectorClient, Participante } from './connector-client';
 import {
+  accionesPorUsuario,
   auditadosDesde,
   estadoModeracion,
   reingresosHoy,
-  type EstadoModeracion,
+  veredictosActualesDetalle,
+  type EstadoDb,
   type VeredictoActual,
 } from './estado';
+import {
+  fotoDecisiva,
+  type EntradaArtefacto,
+  type ModeloArtefacto,
+  type PersonaArtefacto,
+} from './artefacto';
 
 /**
- * Informe diario a Dani (C5), por la cuenta personal.
+ * Informe diario a Dani (C5 / INFRA-1827), ahora como artifact HTML privado.
  *
- * Cuatro apartados, con esos nombres exactos (los busca el criterio):
- *   incumplidores — sin_cara de hoy: expulsados por B tras su aviso (C3).
- *   reingresos    — readmisiones CONFIRMADAS hoy por la lista de
- *                   participantes (C4, savage_actions confirmado=true).
- *   pendientes    — fallos tecnicos de hoy, cada uno con su causa: no_auditar
- *                   (sin foto para el bot ni para personal, 403 privacidad,
- *                   504 plazo, error de descarga, modelo). No son juicios del
- *                   modelo y no se presentan como ambiguedad (INFRA-1831).
- *   ambiguedades  — dudoso real del modelo: la foto existe pero no permite
- *                   decidir.
- *   candidatos    — INFRA-1756: incumplidores dentro del grupo con user_id y
- *                   motivo, pendientes de la confirmacion de Dani (la pasada
- *                   ya no expulsa por si sola).
+ * Secciones (los nombres exactos que busca el criterio):
+ *   incumplidores — sin_cara de hoy.
+ *   reingresos    — readmisiones CONFIRMADAS hoy por la lista de participantes.
+ *   pendientes    — fallos tecnicos de hoy con su causa (no_auditar).
+ *   ambiguedades  — dudoso real del modelo (la foto existe y no permite decidir).
+ *   moderacion    — recuento y candidatos sin accion (INFRA-1561 C3).
+ *   candidatos    — INFRA-1756: incumplidores dentro del grupo con motivo y
+ *                   decision; la pasada ya no expulsa por si sola.
  * INFRA-1777: `total` es el de miembros que declara Telegram (sin el, los
  * leidos en la lista paginada) y `auditados` el de veredictos de hoy; si el
- * barrido no termino antes del informe (15-12: 230 de 344) se ve la
- * diferencia. Si la lista leida no cuadra con el total declarado, o no hay
- * lista, la cabecera lo dice (`LECTURA INCOMPLETA`) en vez de dar la cifra
- * por buena.
+ * barrido no termino antes del informe, la cabecera lo dice (`LECTURA
+ * INCOMPLETA`) en vez de dar la cifra por buena.
+ *
+ * INFRA-1827 (Dani, 18-12): el informe se entrega como artifact (pagina HTML
+ * autocontenida con las fotos) y al DM de Dani se le manda SOLO el enlace; el
+ * grupo de admins deja de recibirlo. Por persona: nombre visible y @username
+ * en vez del id numerico, la foto que motiva el veredicto, si se le ha
+ * enviado notificacion (cual y cuando), si nos ha hablado y el motivo.
  */
 
-export interface ApartadosInforme {
-  total: number;
-  auditados: number;
-  /** INFRA-1777: motivo de lectura incompleta de la lista de participantes. */
-  incompleta?: string;
-  incumplidores: string[];
-  reingresos: string[];
-  pendientes: string[];
-  ambiguedades: string[];
-  /**
-   * Recuento de la moderacion (INFRA-1561 C3): hace visible el hueco — un
-   * candidato `sin_cara` dentro del grupo sin `dm` ni `ban` sale en `sinAccion`.
-   */
-  moderacion?: EstadoModeracion;
+export interface Identidad {
+  /** Nombre visible (sin @username). */
+  nombre: string;
+  /** `@usuario` o vacio. */
+  username: string;
+}
+
+export function identidadesDe(ps: Participante[]): Map<string, Identidad> {
+  return new Map(
+    ps.map(p => [
+      p.id,
+      {
+        nombre: [p.firstName, p.lastName].filter(Boolean).join(' ').trim(),
+        username: p.username ? `@${p.username}` : '',
+      },
+    ])
+  );
 }
 
 /** Causa que la pasada guardo con el veredicto (INFRA-1831). */
@@ -55,85 +64,120 @@ function causaTecnica(v: VeredictoActual): string | null {
   return texto.length > 120 ? `${texto.slice(0, 117)}...` : texto;
 }
 
-export function construirInforme(d: ApartadosInforme): string {
-  const lista = (xs: string[]) => (xs.length ? xs.map(x => `  - ${x}`).join('\n') : '  - (ninguno)');
-  const partes = [
-    `Informe Sauvage · verificacion de cara visible · total=${d.total} auditados=${d.auditados}${d.incompleta ? ` · LECTURA INCOMPLETA (${d.incompleta})` : ''}`,
-    '',
-    `incumplidores (${d.incumplidores.length}):`,
-    lista(d.incumplidores),
-    '',
-    `reingresos (${d.reingresos.length}):`,
-    lista(d.reingresos),
-    '',
-    `pendientes (${d.pendientes.length}):`,
-    lista(d.pendientes),
-    '',
-    `ambiguedades (${d.ambiguedades.length}):`,
-    lista(d.ambiguedades),
-  ];
-  if (d.moderacion) {
-    const m = d.moderacion;
-    partes.push(
-      '',
-      `moderacion (candidatos=${m.candidatos.length} avisados=${m.avisados.length} expulsados=${m.expulsados.length}):`,
-      `  - candidatos sin accion (${m.sinAccion.length}):`,
-      lista(m.sinAccion)
-    );
-    // INFRA-1756: seccion de candidatos con user_id y motivo para que la mesa
-    // Sauvage pregunte a Dani (el rechazado no sale: ya no es candidato).
-    const det = m.candidatosDetalle.map(
-      c =>
-        `  - ${c.userId} — ${c.motivo}${c.decision === 'confirmada' ? ' — confirmado (expulsion proxima pasada)' : ' — pendiente de confirmacion de Dani'}`
-    );
-    partes.push('', `candidatos (${m.candidatosDetalle.length}):`, det.length ? det.join('\n') : '  - (ninguno)');
+function motivoLegible(rawText: string | undefined, fallback: string): string {
+  const texto = (rawText ?? '').replace(/\s+/g, ' ').trim();
+  if (!texto) return fallback;
+  return texto.length > 500 ? `${texto.slice(0, 497)}...` : texto;
+}
+
+interface MensajeUsuario {
+  total: number;
+  ultimo?: string;
+  textos: string[];
+}
+
+/**
+ * Mensajes INBOUND de Telegram de cada miembro (al bot o a los admins):
+ * `sender_wa_id` es `tg_<id>` en personal y `professional:tg_<id>` en la
+ * cuenta del bot (connectors/telegram-sync/sync/db.py, account_key). Se
+ * preguntan las dos variantes y se agrupa por id de miembro.
+ */
+async function mensajesDeUsuarios(
+  db: EstadoDb,
+  ids: string[]
+): Promise<Map<string, MensajeUsuario>> {
+  const out = new Map<string, MensajeUsuario>();
+  if (!ids.length) return out;
+  const variantes: string[] = [];
+  for (const id of ids) {
+    for (const pre of ['', 'professional:', 'personal:']) variantes.push(`${pre}tg_${id}`);
   }
-  return partes.join('\n');
-}
-
-/**
- * INFRA-1777: nombre visible y @username de cada participante, por id. El
- * informe pone cada cuenta como `id (Nombre Apellido @usuario)`.
- */
-export function nombresDe(ps: Participante[]): Map<string, string> {
-  return new Map(
-    ps.map(p => [
-      p.id,
-      [[p.firstName, p.lastName].filter(Boolean).join(' '), p.username ? `@${p.username}` : '']
-        .filter(Boolean)
-        .join(' '),
-    ])
+  const { rows } = await db.query(
+    `SELECT regexp_replace(sender_wa_id, '^(professional|personal):', '') AS raw_id,
+            count(*)::int AS total,
+            max(wa_timestamp) AS ultimo,
+            (array_agg(content ORDER BY wa_timestamp DESC))[1:3] AS textos
+       FROM messages
+      WHERE platform = 'telegram' AND direction = 'INBOUND' AND sender_wa_id = ANY($1::text[])
+      GROUP BY 1`,
+    [variantes]
   );
+  for (const r of rows) {
+    const id = String(r.raw_id ?? '').replace(/^tg_/, '');
+    if (!id) continue;
+    const ultimo = r.ultimo ? new Date(String(r.ultimo)) : undefined;
+    out.set(id, {
+      total: Number(r.total ?? 0),
+      ultimo: ultimo && !Number.isNaN(ultimo.getTime()) ? ultimo.toISOString() : undefined,
+      textos: Array.isArray(r.textos) ? r.textos.map(String).filter(t => t.trim().length > 0) : [],
+    });
+  }
+  return out;
 }
 
 /**
- * Reune los apartados desde el estado de hoy. `reingresos` sale de
- * savage_actions (confirmado=true de hoy, C4): la confirmacion la dio la
- * lista de participantes, nunca el retorno del add.
+ * Reune el modelo del artifact desde el estado de hoy. `identidades` sale de
+ * la lista de participantes (nombre visible y @username); `enGrupo` habilita
+ * el apartado de moderacion.
  */
-export async function reunirInforme(
+export async function reunirArtefacto(
   db: EstadoDb,
   account: string,
-  nombres: Map<string, string>,
-  /**
-   * Ids dentro del grupo (lista de participantes). Cuando se pasa, el informe
-   * lleva el recuento de moderacion (INFRA-1561 C3): sin el, se omite el
-   * apartado (no se puede decir quien sigue dentro).
-   */
+  identidades: Map<string, Identidad>,
   enGrupo?: Set<string>,
-  /** `total` que declara Telegram para el grupo (INFRA-1777). */
   totalDeclarado?: number
-): Promise<ApartadosInforme> {
+): Promise<ModeloArtefacto> {
   const hoy = await auditadosDesde(db, account);
   const reingresos = await reingresosHoy(db);
-  // El id va siempre primero (la mesa Sauvage lo usa para registrar la decision).
-  const nombre = (id: string) => (nombres.get(id) ? `${id} (${nombres.get(id)})` : id);
   const moderacion = enGrupo ? await estadoModeracion(db, account, enGrupo) : undefined;
-  if (moderacion) {
-    moderacion.sinAccion = moderacion.sinAccion.map(nombre);
-    moderacion.candidatosDetalle = moderacion.candidatosDetalle.map(c => ({ ...c, userId: nombre(c.userId) }));
-  }
-  return {
+  const acciones = await accionesPorUsuario(db);
+  const ultimos = await veredictosActualesDetalle(db, account);
+
+  const personas = new Map<string, PersonaArtefacto>();
+  const persona = (id: string): PersonaArtefacto => {
+    let p = personas.get(id);
+    if (p) return p;
+    const ident = identidades.get(id);
+    const acts = acciones.get(id) ?? [];
+    const raw = ultimos.get(id)?.rawText;
+    p = {
+      id,
+      nombre: ident?.nombre ?? '',
+      username: ident?.username ?? '',
+      motivo: motivoLegible(raw, ''),
+      fotos: [],
+      decisiva: fotoDecisiva(raw),
+      notificaciones: acts
+        .filter(a => a.action === 'dm' || a.action === 'link')
+        .map(a => ({ accion: a.action, at: a.at })),
+      hablado: { total: 0, textos: [] },
+    };
+    personas.set(id, p);
+    return p;
+  };
+
+  const entrada = (id: string, motivo: string, nota?: string): EntradaArtefacto => ({
+    persona: persona(id),
+    motivo,
+    ...(nota ? { nota } : {}),
+  });
+
+  const incumplidores = hoy
+    .filter(v => v.verdict === 'sin_cara')
+    .map(v => entrada(v.userId, motivoLegible(v.rawText, 'sin_cara')));
+  const reingresosEntradas = reingresos.map(id =>
+    entrada(id, 'readmision confirmada por la lista de participantes')
+  );
+  const pendientes = hoy
+    .filter(v => v.verdict === 'no_auditar')
+    .map(v => entrada(v.userId, causaTecnica(v) ?? 'no_auditar'));
+  const ambiguedades = hoy
+    .filter(v => v.verdict === 'dudoso')
+    .map(v => entrada(v.userId, motivoLegible(v.rawText, 'dudoso')));
+
+  const modelo: ModeloArtefacto = {
+    titulo: '',
+    generadoAt: new Date().toISOString(),
     total: totalDeclarado ?? enGrupo?.size ?? hoy.length,
     auditados: hoy.length,
     incompleta: !enGrupo
@@ -141,105 +185,81 @@ export async function reunirInforme(
       : totalDeclarado !== undefined && enGrupo.size < totalDeclarado
         ? `leidos=${enGrupo.size} de ${totalDeclarado}`
         : undefined,
-    incumplidores: hoy.filter(v => v.verdict === 'sin_cara').map(v => nombre(v.userId)),
-    reingresos: reingresos.map(nombre),
-    pendientes: hoy
-      .filter(v => v.verdict === 'no_auditar')
-      .map(v => {
-        const causa = causaTecnica(v);
-        return causa ? `${nombre(v.userId)} — ${causa}` : nombre(v.userId);
-      }),
-    ambiguedades: hoy
-      .filter(v => v.verdict === 'dudoso')
-      .map(v => nombre(v.userId)),
-    moderacion,
+    incumplidores,
+    reingresos: reingresosEntradas,
+    pendientes,
+    ambiguedades,
   };
+  if (moderacion) {
+    modelo.moderacion = {
+      candidatos: moderacion.candidatos.length,
+      avisados: moderacion.avisados.length,
+      expulsados: moderacion.expulsados.length,
+      sinAccion: moderacion.sinAccion.map(id =>
+        entrada(id, moderacion.candidatosDetalle.find(c => c.userId === id)?.motivo ?? 'sin_cara')
+      ),
+      candidatosDetalle: moderacion.candidatosDetalle.map(c =>
+        entrada(
+          c.userId,
+          c.motivo,
+          c.decision === 'confirmada'
+            ? 'confirmado (expulsion proxima pasada)'
+            : 'pendiente de confirmacion de Dani'
+        )
+      ),
+    };
+  }
+
+  const mensajes = await mensajesDeUsuarios(db, [...personas.keys()]);
+  for (const [id, p] of personas) {
+    const m = mensajes.get(id);
+    if (m) p.hablado = m;
+  }
+  return modelo;
+}
+
+export interface ResultadoEntrega {
+  url: string;
+}
+
+export interface EntregaInforme {
+  /** Conector `professional`: el DM de Dani con @sauvageadminbot. */
+  pro: ConnectorClient;
+  chatDani: string;
+  html: string;
+  titulo: string;
+  publicar: (html: string, titulo: string) => Promise<{ url: string } | string>;
 }
 
 /**
- * Envio por la cuenta personal: POST /api/v1/messages/:chatId (contrato
- * http.telegram-connector.messages-send.v1). `chatId` = el chat de Dani; por
- * defecto el self-chat de la cuenta (GET /me), que es donde Dani se ve sus
- * avisos. SAUVAGE_REPORT_CHAT_ID lo cambia si el operador prefiere otro chat.
+ * INFRA-1827: publica el artifact y manda SOLO al DM de Dani el enlace. Si
+ * falla la publicacion no se envia nada; si falla el envio, queda en el log.
+ * Ningun mensaje al grupo de admins (-1003863786655).
  */
-export async function chatInforme(
-  personal: ConnectorClient,
-  chatIdEnv: string | undefined
-): Promise<string> {
-  if (chatIdEnv && chatIdEnv.trim()) return chatIdEnv.trim();
-  const res = await personal.get('/me');
-  const me = res.json as { id?: unknown } | null;
-  if (res.status !== 200 || !me || me.id === undefined) {
-    throw new Error(`no se pudo resolver el chat propio de personal (status=${res.status})`);
+export async function entregarInforme(d: EntregaInforme): Promise<ResultadoEntrega> {
+  let url: string;
+  try {
+    const r = await d.publicar(d.html, d.titulo);
+    url = typeof r === 'string' ? r : r.url;
+  } catch (e) {
+    console.error(`informe: publicacion del artifact fallo (${String(e)})`);
+    throw e;
   }
-  return String(me.id);
-}
-
-/** Telegram rechaza mensajes de mas de 4096 caracteres; margen de 4000. */
-const INFORME_TEXTO_MAX = 4000;
-
-/** Trocea por lineas en partes <= `max`; una linea mas larga se corta en bruto. */
-function trocearTexto(texto: string, max = INFORME_TEXTO_MAX): string[] {
-  if (texto.length <= max) return [texto];
-  const partes: string[] = [];
-  let actual = '';
-  for (const linea of texto.split('\n')) {
-    const pieza = actual ? `${actual}\n${linea}` : linea;
-    if (pieza.length <= max) {
-      actual = pieza;
-      continue;
-    }
-    if (actual) {
-      partes.push(actual);
-      actual = '';
-    }
-    let resto = linea;
-    while (resto.length > max) {
-      partes.push(resto.slice(0, max));
-      resto = resto.slice(max);
-    }
-    actual = resto;
+  console.log(`informe artifact URL=${url}`);
+  let res: { status: number; json: unknown };
+  try {
+    res = await d.pro.post(`/messages/${encodeURIComponent(d.chatDani)}`, {
+      text: `Informe Sauvage diario: ${url}`,
+    });
+  } catch (e) {
+    console.error(`informe: envio al DM ${d.chatDani} fallo (${String(e)})`);
+    throw e;
   }
-  if (actual) partes.push(actual);
-  return partes;
-}
-
-export async function enviarInforme(
-  personal: ConnectorClient,
-  chatId: string,
-  texto: string
-): Promise<void> {
-  const partes = trocearTexto(texto);
-  for (let i = 0; i < partes.length; i++) {
-    const res = await personal.post(`/messages/${encodeURIComponent(chatId)}`, { text: partes[i] });
-    if (res.status !== 200) {
-      throw new Error(`informe no enviado status=${res.status} ${JSON.stringify(res.json ?? '')}`);
-    }
-    console.log(
-      `informe enviado chat=${chatId} parte=${i + 1}/${partes.length} total=${partes[i].length}`
-    );
+  if (res.status !== 200) {
+    const msg = `informe: envio al DM ${d.chatDani} fallo status=${res.status} ${JSON.stringify(res.json ?? '')}`;
+    console.error(msg);
+    throw new Error(msg);
   }
-}
-
-/**
- * INFRA-1777: el mismo texto a cada destino, en el orden dado (Dani primero,
- * luego el grupo de admins). Un fallo (envio o resolucion del chat) no impide
- * los siguientes; si alguno fallo, lanza al final para que la pasada lo vea.
- */
-export async function enviarADestinos(
-  destinos: Array<{ cliente: ConnectorClient; chat: () => Promise<string> }>,
-  texto: string
-): Promise<void> {
-  const fallos: string[] = [];
-  for (const d of destinos) {
-    try {
-      await enviarInforme(d.cliente, await d.chat(), texto);
-    } catch (e) {
-      console.error(`informe: destino fallido (${String(e)})`);
-      fallos.push(String(e));
-    }
-  }
-  if (fallos.length) {
-    throw new Error(`${fallos.length}/${destinos.length} destinos fallaron: ${fallos.join('; ')}`);
-  }
+  console.log(`informe enviado chat=${d.chatDani} url=${url}`);
+  return { url };
 }

@@ -5,11 +5,12 @@
   "main": "dist/pasada.js",
   "scripts": {
     "build": "tsc",
-    "test": "pnpm --filter @mcp-socialmedia/shared run build && tsx --test src/connector-client.test.ts src/pasada.test.ts src/pasada-sesion.test.ts src/vision.test.ts src/informe.test.ts src/estado.test.ts src/moderacion.test.ts src/sin-mtproto.test.ts src/opencode-config.test.ts"
+    "test": "pnpm --filter @mcp-socialmedia/shared run build && tsx --test src/connector-client.test.ts src/pasada.test.ts src/pasada-sesion.test.ts src/vision.test.ts src/informe.test.ts src/artefacto.test.ts src/estado.test.ts src/moderacion.test.ts src/sin-mtproto.test.ts src/opencode-config.test.ts"
   },
   "dependencies": {
     "@mcp-socialmedia/shared": "workspace:*",
-    "pg": "^8.13.0"
+    "pg": "^8.13.0",
+    "minio": "^7.1.3"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

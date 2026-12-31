@@ -1,0 +1,21 @@
+# INFRA-1827: el informe diario del CronJob sauvage-verificacion-diaria se
+# publica como artifact HTML privado y SOLO se manda su enlace al DM de Dani
+# con el bot `professional` (@sauvageadminbot, chat 33285833). El grupo de
+# admins (-1003863786655) deja de recibir el informe: SAUVAGE_REPORT_CHAT_ID
+# ya no existe en el codigo (antes INFRA-1739/1777).
+# Rollback = revert de este fichero y de su linea en el `patches:` de
+# kustomization.yaml.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: sauvage-verificacion-diaria
+  namespace: whatsapp-mcp
+spec:
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+            - name: sauvage-verificacion
+              env:
+                - { name: SAUVAGE_REPORT_DANI_CHAT_ID, value: "33285833" }

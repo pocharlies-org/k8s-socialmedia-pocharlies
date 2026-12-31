@@ -10,8 +10,7 @@ import { generateHMACSignature } from '@mcp-socialmedia/shared';
  *        http.telegram-connector.chats-participants.v2 — v1 intacta para quien no pasa offset)
  *   GET  /peers/:id/photos        (fotos,    http.telegram-connector.peers-photos.v1 —
  *        INFRA-1655: un miembro cumple si CUALQUIER foto visible muestra la cara)
- *   GET  /me                      (chat de Dani = self-chat de la cuenta personal)
- *   POST /messages/:chatId        (informe,  http.telegram-connector.messages-send.v1)
+ *   POST /messages/:chatId        (enlace del informe al DM de Dani, http.telegram-connector.messages-send.v1)
  *
  * La firma es la de la casa (`generateHMACSignature`, shared/src/crypto/
  * encryption.ts): `sha256=<hex>` de `<ts>:<JSON del cuerpo>` en

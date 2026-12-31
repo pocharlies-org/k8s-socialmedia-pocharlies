@@ -2,8 +2,8 @@
 
 Cada día, a las 06:30 (Europe/Madrid), una sesión de opencode recorre a todos
 los miembros del grupo Sauvage verificado (`-1003365295248`), decide con visión
-si muestran la cara en su foto de perfil y deja un informe a Dani por mensaje
-privado (cuenta personal). La parte B —aviso por DM, alta de candidatos,
+si muestran la cara en su foto de perfil y deja un informe a Dani como artifact
+HTML privado: el enlace va solo a su DM con el bot `professional`. La parte B —aviso por DM, alta de candidatos,
 seguimiento y readmisión (INFRA-746; desde INFRA-1756 la expulsión solo ocurre
 cuando Dani confirma al candidato)— se ejecuta en la misma pasada **detrás de
 `SAUVAGE_MODERATION`, que nace `off`**: con la bandera off el bot no escribe a
@@ -27,7 +27,8 @@ ningún miembro ni expulsa a nadie; solo informa.
   `GET /api/v1/chats/:id/participants` y fotos `GET /api/v1/peers/:id/photos?limit=5`
   (INFRA-1655: se prueban en orden, la actual primero, hasta la primera `cara`;
   la cara puede estar en cualquier foto del perfil) por `professional`; informe
-  `POST /api/v1/messages/:chatId` por `personal`. Todo firmado con
+  `POST /api/v1/messages/:chatId` por `professional` (el enlace del informe al
+  DM de Dani). Todo firmado con
   `CONNECTOR_SHARED_SECRET`. El bot no abre clientes MTProto
   (lo afirma `sauvage-verificacion/src/sin-mtproto.test.ts`).
 - Estado: Postgres `whatsappmcp`, tablas `savage_verdicts` / `savage_actions`
@@ -207,32 +208,53 @@ opencode 1 (opencode 2 la trae activada). La guía del aviso
 edita igual, sin rebuild. Cambiar el modelo de visión requiere además que la
 clave `socialmedia` de LiteLLM tenga el alias alta (ver abajo).
 
-## Destino del informe
+## Destino del informe (INFRA-1827)
 
-Por defecto el informe va al self-chat de la cuenta personal (el bot resuelve
-el id propio con `GET /api/v1/me`). Si pasa de 4000 caracteres se trocea por
-líneas en varios mensajes: Telegram rechaza los de más de 4096 (el informe del
-22-12 midió 5974 y los dos destinos devolvieron 500). `SAUVAGE_REPORT_CHAT_ID` en el manifiesto
-fija otro chat si el operador lo prefiere.
-`SAUVAGE_REPORT_DANI_CHAT_ID` (prod: `33285833`, el DM de Dani con el bot
-`professional`) añade un destino que va PRIMERO, por el conector
-`professional`; después sale el de la cuenta personal. Un fallo en un destino
-no impide el otro; la pasada termina en error si alguno falló (INFRA-1777).
+El informe diario es un **artifact HTML autocontenido** (con las fotos) que se
+publica en privado en `https://artifacts.e-dani.com/<slug>` (bucket `artifacts`
+de OVH, por el portero privado): `u/<slug>/.acl.json` primero y
+`u/<slug>/index.html` después, con etiqueta `ttl=<days>` y regla de lifecycle
+`ttl-<days>d` (7 días por defecto, `SAUVAGE_ARTIFACT_DAYS`). Usa la misma
+credencial S3 del namespace (`socialmedia-s3-ovh`, item
+`ovh-object-storage-s3`, la de ofimatica), así que el CronJob no necesita JWT
+ni pasar por el AgentGateway. El acceso es solo de Dani (`me@e-dani.com`) y se
+comparte desde `/<slug>/admin`.
 
-Cada cuenta del informe sale como `id (Nombre Apellido @usuario)`, con los
-nombres de la lista de participantes del grupo; quien ya no está dentro sale
-solo con el id. `@sauvageadminbot` (8425738595) está excluido (`EXCLUIDOS` en
-`estado.ts`): la pasada no lo audita y su veredicto antiguo no lo hace
-incumplidor ni candidato. El conector lo devuelve con `isBot: false`, así que
-la exclusión va por id (INFRA-1777).
+Al chat privado de Dani (DM con @sauvageadminbot, target `33285833`)
+`SAUVAGE_REPORT_DANI_CHAT_ID` — se manda **solo el enlace**, por el conector
+`professional` (`POST /api/v1/messages/:chatId`). El grupo de admins
+(`-1003863786655`) ya no recibe el informe: no hay ningún mensaje al grupo.
+`SAUVAGE_REPORT_CHAT_ID` se retiró. Un fallo al publicar el artifact o al
+enviar el DM se registra en el log del Job (`informe: publicacion del artifact
+fallo ...` / `informe: envio al DM ... fallo ...` / `informe fallo: ...`) y la
+pasada sale con error; si falla la publicación no se envía nada.
 
-El informe separa los fallos técnicos del juicio del modelo (INFRA-1831): el
-apartado `pendientes` lista los veredictos `no_auditar` (privacidad 403, plazo
-504, sin foto para ninguna cuenta, error de descarga o del modelo), cada uno
-con su causa tras ` — `.
-El apartado `ambiguedades` queda solo para el `dudoso` real del modelo (la
-foto existe y no permite decidir). Un fallo de descarga nunca se presenta como
-ambigüedad.
+El artifact conserva todas las secciones: `incumplidores`, `reingresos`,
+`pendientes` (fallos técnicos `no_auditar` con su causa, INFRA-1831),
+`ambiguedades` (`dudoso` real, la foto existe y no permite decidir),
+`moderacion` (candidatos/avisados/expulsados y candidatos sin acción) y
+`candidatos` (con motivo y decisión pendiente o confirmada, INFRA-1756). Por
+persona muestra:
+
+- **nombre visible y @username** (`@usuario`), nunca el id numérico como
+  identificador; los nombres salen de la lista de participantes del grupo;
+- **la foto de perfil en cuestión** (la que motivó el veredicto: `foto i/n`
+  de `savage_verdicts.raw_text`), embebida en el HTML como `data:image/jpeg`;
+  se reutiliza la que guardó la pasada en `/tmp/sauvage-fotos` y, para quien
+  no la tenga en disco (candidatos de días anteriores), se pide al conector
+  con el mismo buscador de la pasada;
+- **si se le ha enviado notificación, cuál y cuándo**: las acciones `dm`
+  (guía por DM) y `link` (enlace de invitación por DM) de `savage_actions`;
+- **si nos ha hablado**: mensajes `INBOUND` de Telegram de ese miembro
+  (`messages`, `platform='telegram'`, `sender_wa_id` en forma `tg_<id>` o
+  `professional:tg_<id>`), con recuento, último y hasta tres textos;
+- **el motivo** del veredicto o de la ambigüedad (texto bruto guardado del
+  modelo) y, en candidatos, el motivo y la decisión.
+
+`@sauvageadminbot` (8425738595) sigue excluido (`EXCLUIDOS` en `estado.ts`):
+la pasada no lo audita y su veredicto antiguo no lo hace incumplidor ni
+candidato. El conector lo devuelve con `isBot: false`, así que la exclusión va
+por id (INFRA-1777).
 
 La cabecera lleva `total=<miembros> auditados=<veredictos de hoy>`. `total` es
 el número de miembros que declara Telegram para el grupo (`total` del contrato
@@ -272,6 +294,6 @@ curl -s https://litellm.e-dani.com/v1/models -H "Authorization: Bearer $SOCIALME
 ## Pruebas
 
 ```bash
-pnpm --filter ./sauvage-verificacion test   # 31 casos: veredicto, informe, estado, firma, sin-MTProto y moderacion (C3/C4/C7)
+pnpm --filter ./sauvage-verificacion test   # 79 casos: veredicto, informe/artifact, estado, firma, sin-MTProto y moderacion (C3/C4/C7)
 pnpm --filter ./connectors/telegram test    # rutas de moderacion: 400 antes del gate, 403 disabled_sending, quirks de mtcute
 ```

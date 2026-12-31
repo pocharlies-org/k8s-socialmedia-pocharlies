@@ -10,7 +10,7 @@ export function configComun(env: NodeJS.ProcessEnv) {
     connectorProUrl:
       env.SAUVAGE_CONNECTOR_PRO_URL ??
       'http://telegram-connector-professional.whatsapp-mcp.svc.cluster.local:3002/api/v1',
-    /** Cuenta personal: respaldo de las fotos que el bot no ve e informe al grupo. */
+    /** Cuenta personal: respaldo de las fotos que el bot no ve. */
     connectorPersonalUrl:
       env.SAUVAGE_CONNECTOR_PERSONAL_URL ??
       'http://telegram-connector.whatsapp-mcp.svc.cluster.local:3002/api/v1',
