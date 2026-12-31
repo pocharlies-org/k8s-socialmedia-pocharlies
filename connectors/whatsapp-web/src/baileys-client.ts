@@ -1039,7 +1039,8 @@ export type ChatModifyAction =
   | 'unmute'
   | 'markRead'
   | 'markUnread'
-  | 'delete';
+  | 'delete'
+  | 'clear';
 
 const CHAT_MODIFY_ALIASES: Record<string, ChatModifyAction> = {
   archive: 'archive',
@@ -1049,6 +1050,7 @@ const CHAT_MODIFY_ALIASES: Record<string, ChatModifyAction> = {
   mute: 'mute',
   unmute: 'unmute',
   delete: 'delete',
+  clear: 'clear',
   markread: 'markRead',
   read: 'markRead',
   markunread: 'markUnread',
@@ -1075,7 +1077,8 @@ export function chatModifyNeedsLastMessage(action: ChatModifyAction): boolean {
     action === 'unarchive' ||
     action === 'markRead' ||
     action === 'markUnread' ||
-    action === 'delete'
+    action === 'delete' ||
+    action === 'clear'
   );
 }
 
@@ -1117,6 +1120,11 @@ export function buildChatModification(
       return { mute: null };
     case 'delete':
       return { delete: true, lastMessages };
+    case 'clear':
+      // MSG-64: «Vaciar chat» — Baileys 7.1.0 chatModify({clear}) escribe el
+      // app-state clearChatAction con el rango del último mensaje; el diálogo
+      // queda en la lista.
+      return { clear: true, lastMessages };
   }
 }
 
@@ -1140,6 +1148,9 @@ function chatStatePatchFor(action: ChatModifyAction, mute?: MuteState): ChatStat
       return { unread: 'unread' };
     case 'delete':
       return { deletedAt: new Date(), pinnedAt: null, unread: 'read' };
+    case 'clear':
+      // MSG-64: el historial se vacía (la consola marca conversations.cleared_at) y deja de estar sin leer.
+      return { unread: 'read' };
   }
 }
 
@@ -6248,6 +6259,19 @@ export class BaileysClient extends EventEmitter {
       persisted: !!state,
       state: state ?? null,
     };
+  }
+
+  /**
+   * MSG-64: «Vaciar chat». chatModify({clear: true, lastMessages}) escribe el
+   * app-state clearChatAction (Baileys 7.1.0, clearChat de la consola): borra
+   * el historial para este dispositivo y el chat sigue en la lista. La consola
+   * marca después conversations.cleared_at (migración 061 de socialmedia).
+   */
+  async clearChat(
+    chatId: string,
+    request: ChatModifyRequest = {}
+  ): Promise<ChatModifyResult> {
+    return this.modifyChat(chatId, 'clear', request);
   }
 
   /** Key + timestamp of the newest message of a conversation (undefined if none is usable). */

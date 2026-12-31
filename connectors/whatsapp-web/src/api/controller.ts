@@ -2084,6 +2084,32 @@ export function createRouter(
     })();
   };
   router.post('/chats/modify', auth, chatsModifyHandler);
+
+  // MSG-64: «Vaciar chat» — borra el historial del chat en WhatsApp (app-state clearChatAction) y
+  // el chat sigue en la lista. La consola marca después conversations.cleared_at (migración 061).
+  // CONTRACT: http.whatsapp-connector.chats-clear.v1
+  const chatsClearHandler = (req: AuthenticatedRequest, res: Response): void => {
+    void (async (): Promise<void> => {
+      try {
+        const body = optionalObject(req.body);
+        const chatId = optionalString(body.conversationId ?? body.chatId);
+        if (!chatId || body.confirm !== true) {
+          res.status(400).json({
+            error: 'Missing conversationId or confirm: true',
+            failureClass: 'invalid_request',
+          });
+          return;
+        }
+        if (rejectWhenSendingDisabled(res)) return;
+        if (rejectWhenDisconnected(client, res)) return;
+        const result = await client.clearChat(chatId, { actor: actorFromBody(body.actor) });
+        res.json({ ...result, cleared: true, confirmed: true });
+      } catch (error) {
+        mutationErrorResponse(res, error, 'clear chat');
+      }
+    })();
+  };
+  router.post('/chats/clear', auth, chatsClearHandler);
   // Alias de la app: POST /chats/:chatId/modify (id en la ruta; mute manda
   // `value` en ms). Mismo handler y mismo gate tras el HMAC.
   // CONTRACT: http.whatsapp-connector.chats-modify-parameterized.v1

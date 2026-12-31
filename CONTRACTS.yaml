@@ -3521,3 +3521,42 @@ contracts:
       - connectors/telegram-sync/sync/nats_consumer.py
     status: active
     note: 'INFRA-2285. Published by each telegram connector, consumed by telegram-sync (JetStream stream telegram), which flags the indexed rows is_deleted (content kept). Payload {eventType: "TelegramMessageDeleted", account, channelId, messageIds}; channelId is the marked channel/supergroup id, null for private chats and basic groups. Deletes missed while the connector is down arrive through mtcute catchUp (persisted state only).'
+  # ── MSG-64: «Vaciar chat» en los dos conectores ──
+  - id: http.whatsapp-connector.chats-clear.v1
+    kind: http-route
+    value: /chats/clear
+    role: provider
+    files:
+      - connectors/whatsapp-web/src/api/controller.ts
+    status: active
+    note:
+      'MSG-64. HMAC-signed POST /api/v1/chats/clear of the house WhatsApp connectors, behind the
+      sending gate (403 disabled_sending as chats-modify.v1). Body {conversationId, confirm: true,
+      actor?} (conversationId bare jid or account-namespaced id; actor <= 200 chars, logged) → 200
+      {action: "clear", chatId, conversationId, persisted, state, cleared: true, confirmed: true}.
+      It runs Baileys 7.1.0 chatModify({clear: true, lastMessages}) (app-state clearChatAction):
+      the history is emptied for this device and the chat stays in the list; the connector also
+      marks the chat read. 400 invalid_request without conversationId or confirm: true, 404
+      message_unavailable when the chat has no known newest message, 422 rejected_by_whatsapp, and
+      the other chats-modify failures. Not «Eliminar chat» (chats-modify action delete). Consumed
+      by dgx-messages (http.dgx-messages.conversation-clear.v1). The path, the body fields and the
+      200 shape are contract: changing any is breaking — a new `.v2` entry beside this one.'
+  - id: http.telegram-connector.chats-clear.v1
+    kind: http-route
+    value: /chats/:id/clear
+    role: provider
+    files:
+      - connectors/telegram/src/api/controller.ts
+    status: active
+    note:
+      'MSG-64. HMAC-signed POST /api/v1/chats/:id/clear of the house Telegram connectors
+      (telegram-connector, telegram-connector-professional), behind the sending gate (as
+      chats-block.v1). id = bare Telegram peer (numeric id, marked, or @username; the console
+      strips tg_). Body {confirm: true, actor?} → mtcute 0.29.7 deleteHistory(peer, {mode:
+      "clear"}) (messages.deleteHistory with justClear: true; works for a person, a group and a
+      channel; the dialog stays in the list) → 200 {chatId, cleared: true, confirmed: true}. 400
+      invalid_request without confirm: true; 422 rejected_by_telegram / 429 rate_limited / 503
+      disconnected as the other chat routes. Not «Eliminar chat» (chats-modify action delete).
+      Consumed by dgx-messages (http.dgx-messages.conversation-clear.v1). The path, the body
+      fields and the 200 shape are contract: changing any is breaking — a new `.v2` entry beside
+      this one.'

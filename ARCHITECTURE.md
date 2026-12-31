@@ -32,7 +32,7 @@ Los clientes de producto (Hermes, Claude, Synapse) consumen el MCP vía AgentGat
   `socialmedia-hindsight` de solo lectura; SC-4304 S8; SC-5827 retiró el Brain y Qdrant). Hacia el otro lado, Hindsight depende de
   `brain-windows` (este repo) para su contenido: publica `brain_window.*` por Synapse y `synapse-adapter-hindsight` lo retiene.
 - **Dependen de él** — AgentGateway `/social` (`social_*`), Synapse (eventos `whatsapp.MessageReceived`), Hermes, `auto-reply-worker`
-  (tombstone), skirmshop-chatbot. **`CONTRACTS.yaml` con 189 entradas** (`grep -c '^  - id:' CONTRACTS.yaml`) (`http.whatsapp-connector.*`, `http.telegram-connector.*`, `http.telegram-pairing.*`, subjects NATS…,
+  (tombstone), skirmshop-chatbot. **`CONTRACTS.yaml` con 191 entradas** (`grep -c '^  - id:' CONTRACTS.yaml`) (`http.whatsapp-connector.*`, `http.telegram-connector.*`, `http.telegram-pairing.*`, subjects NATS…,
   más `contracts/socialmedia-tools.json`): nunca renombrar, solo `.vN+1` + `Contract-Change:`.
 - **`dgx-messages` consume las opciones de persona de Telegram (MSG-63).** Desde la Ficha de un chat directo de Telegram
   llama a `http.telegram-connector.chats-block.v1` (`GET/POST /chats/:id/block`), `chats-report.v1` (`GET/POST
@@ -41,6 +41,11 @@ Los clientes de producto (Hermes, Claude, Synapse) consumen el MCP vía AgentGat
   `GET /chats/:id/ttl` también van bajo la puerta de envío (decisión del plan MSG-61: todas las rutas nuevas de la
   historia lo están). La consola tolera al conector viejo con 501 `unsupported_connector` (Express 404 sin
   `failureClass`).
+- **`dgx-messages` consume «Vaciar chat» (MSG-64).** `POST /api/v1/chats/clear` (`http.whatsapp-connector.chats-clear.v1`,
+  cuerpo firmado `{conversationId, confirm: true, actor?}`) y `POST /api/v1/chats/:id/clear`
+  (`http.telegram-connector.chats-clear.v1`, `{confirm: true, actor?}`), las dos bajo la puerta de envío y
+  toleradas por la consola con 501 `unsupported_connector` mientras el conector pineado no las tenga. La consola marca
+  después `conversations.cleared_at` (migración 061); el conector solo vacía en la red.
 - **Consumidor nuevo `sauvage-verificacion` (INFRA-745, INFRA-125 A)** — CronJob `sauvage-verificacion-diaria`
   (ns `whatsapp-mcp`, miembro del workspace `sauvage-verificacion/`, imagen `whatsappmcp-sauvage-verificacion`):
   auditoría diaria de la cara visible en la foto de perfil de los miembros del grupo Sauvage verificado e informe a
@@ -282,3 +287,16 @@ Total de casos Jest: **pendiente de medir**.
   escribe el estado). «Eliminar» borra en la red (Telegram: en privados solo el historial propio; de grupos y canales se
   sale) y en la base solo marca `conversations.chat_deleted_at` (migración 060): el archivo de mensajes queda y el chat
   vuelve si entra un mensaje posterior. `telegram-sync` copia de Telegram no leído, fijado y silenciado.
+- **Vaciar chat, Favoritos y listas (MSG-64)**: migración **061** (`061_chat_cleared_favorites_lists.sql`):
+  `conversations.cleared_at TIMESTAMPTZ` y las tablas `conversation_favorites(conversation_id PK)`, `chat_lists(id,
+  name, created_at)` y `chat_list_items(list_id, conversation_id, added_at)` (cascada al borrar lista o conversación).
+  Esquema dueño de este repo; la consola lo lee y escribe con su pool. «Vaciar chat» no es «Eliminar chat»: el
+  conector vacía en la red con `chatModify({clear: true, lastMessages})` de Baileys 7.1.0 (app-state `clearChatAction`,
+  `connectors/whatsapp-web/src/baileys-client.ts` `clearChat`) y con `deleteHistory(peer, {mode: 'clear'})` de mtcute
+  0.29.7 (`messages.deleteHistory` con `justClear: true`; `connectors/telegram/src/telegram-client.ts` `clearChat`), y
+  la consola marca `cleared_at`: las lecturas de mensajes filtran `wa_timestamp > cleared_at` y no se borra ninguna
+  fila de `messages`. Favoritos y listas son solo de Messages+ (Baileys 7.1.0 no tiene favorito de chat y sus
+  etiquetas son de WhatsApp Business; mtcute 0.29.7 no tiene favorito de chat y sus carpetas no son las listas de la
+  consola); la pantalla dice que no se ven en el teléfono. Specs: `connectors/whatsapp-web/src/chat-state.test.ts` y
+  `src/api/chats-clear-route.test.ts`, `connectors/telegram/src/api/chats-clear-route.test.ts`;
+  `mcp-server/src/infrastructure/database/migration-061.spec.ts`.

@@ -583,6 +583,26 @@ export function createRouter(
     })();
   });
 
+  /** POST /chats/:id/clear — {confirm: true, actor?}: vacía el historial del chat para esta cuenta (sigue en la lista). */
+  // CONTRACT: http.telegram-connector.chats-clear.v1
+  router.post('/chats/:id/clear', chatParam, requireSending, (req, res): void => {
+    void (async () => {
+      try {
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        if (body.confirm !== true) {
+          res.status(400).json({
+            error: 'confirm: true is required',
+            failureClass: 'invalid_request',
+          });
+          return;
+        }
+        res.json(await client.clearChat(req.params.id));
+      } catch (e) {
+        peerRouteError(res, e, 'clear chat');
+      }
+    })();
+  });
+
   /**
    * GET /chats/:id/participants - Get ONE page of chat participants.
    *
