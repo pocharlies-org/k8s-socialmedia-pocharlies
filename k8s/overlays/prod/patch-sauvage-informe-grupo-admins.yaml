@@ -1,15 +1,10 @@
-# INFRA-1739: el informe diario del CronJob sauvage-verificacion-diaria sale al
-# grupo de admins de Telegram (-1003863786655) en vez del self-chat de la cuenta
-# `personal`, para que la mesa Sauvage lo lea y traslade a Dani lo que proceda.
-# El codigo ya respeta SAUVAGE_REPORT_CHAT_ID (sauvage-verificacion/src/informe.ts,
-# chatInforme: definida = ese destino; vacía = self-chat), asi que la base se
-# queda sin ella y este patch es el unico sitio que la pone. Rollback = revert de
-# este fichero y de su linea en el `patches:` de kustomization.yaml.
-# Riesgo conocido: el informe lo manda la cuenta `personal` (@paxanguero); si esa
-# cuenta no esta en el grupo, el envio fallara en la pasada de las 06:30.
-# INFRA-1777: antes que al grupo, el informe va al DM de Dani con el bot
-# `professional` (@sauvageadminbot, chat 33285833) — SAUVAGE_REPORT_DANI_CHAT_ID.
-# Un fallo en un destino no impide el otro (informe.ts, enviarADestinos).
+# INFRA-2496: el informe diario del CronJob sauvage-verificacion-diaria va SOLO
+# al DM de Dani con el bot `professional` (@sauvageadminbot, chat 33285833) —
+# SAUVAGE_REPORT_DANI_CHAT_ID. Se quita SAUVAGE_REPORT_CHAT_ID: sin el, el
+# segundo destino de main-informe.ts es el self-chat de la cuenta `personal`
+# (chatInforme, GET /me), de Dani; el grupo de admins (-1003863786655) deja de
+# recibirlo. Rollback = revert de este fichero y de su linea en el `patches:` de
+# kustomization.yaml.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -24,4 +19,3 @@ spec:
             - name: sauvage-verificacion
               env:
                 - { name: SAUVAGE_REPORT_DANI_CHAT_ID, value: "33285833" }
-                - { name: SAUVAGE_REPORT_CHAT_ID, value: "-1003863786655" }
