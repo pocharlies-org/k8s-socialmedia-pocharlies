@@ -109,9 +109,9 @@ export interface ConversationData {
   isGroup: boolean;
   participantCount: number;
   avatarUrl?: string;
-  /** Timestamp of the message being ingested. Without it the upsert would
-   * stamp the conversation with the ingest time (DGX-2034: history sync
-   * re-marked every old chat as "hace 7 min"). */
+  /** Timestamp of the message being ingested (never the ingest time, DGX-2034;
+   * omitted for folded events such as a REACTION, INFRA-2447: the row keeps
+   * its value, or is created with NULL, instead of stamping now()). */
   lastMessageAt?: Date;
 }
 
