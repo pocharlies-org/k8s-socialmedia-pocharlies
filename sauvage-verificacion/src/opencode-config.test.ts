@@ -74,16 +74,15 @@ test('INFRA-2496: el CronJob quita las credenciales antes de opencode y aplica f
     return i;
   };
   const pPasada = pos('node --import tsx src/main-pasada.ts');
-  const pUnset = pos('unset CONNECTOR_SHARED_SECRET DATABASE_URL DB_USER DB_PASSWORD');
+  const pEnv = pos('env -u CONNECTOR_SHARED_SECRET -u DATABASE_URL -u DB_USER -u DB_PASSWORD');
   const pOpencode = pos('opencode run --standalone --auto --print-logs');
   const pVeredicto = pos('node --import tsx src/veredicto.ts --file /tmp/sauvage-veredictos-agente.jsonl');
   const pInforme = pos('node --import tsx src/main-informe.ts');
   const pModeracion = pos('node --import tsx src/main-moderacion.ts');
-  assert.ok(pPasada < pUnset && pUnset < pOpencode, 'main-pasada antes; unset dentro del bloque de opencode');
+  assert.ok(pPasada < pEnv && pEnv < pOpencode, 'main-pasada antes; env -u en la misma orden que opencode');
   assert.ok(pOpencode < pVeredicto && pVeredicto < pInforme && pInforme < pModeracion);
-  // El unset y opencode viven en el mismo subshell; el script con DB va despues del cierre.
-  const cierre = comando.slice(pOpencode).search(/\n\s*\)/);
-  const sub = comando.slice(comando.indexOf('(\n', pPasada), pOpencode + cierre + 1);
-  assert.ok(sub.includes('unset CONNECTOR_SHARED_SECRET') && sub.includes('opencode run'), 'subshell incompleto');
-  assert.doesNotMatch(sub, /main-informe|main-moderacion|veredicto\.ts/);
+  // El env -u y opencode son la misma invocacion (linea continuada): entre ambos
+  // no hay ningun otro comando, y opencode no hereda las cuatro credenciales.
+  const entre = comando.slice(pEnv, pOpencode);
+  assert.equal(entre.trim(), 'env -u CONNECTOR_SHARED_SECRET -u DATABASE_URL -u DB_USER -u DB_PASSWORD \\');
 });

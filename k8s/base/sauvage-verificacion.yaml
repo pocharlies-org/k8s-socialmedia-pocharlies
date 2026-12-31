@@ -97,12 +97,10 @@ spec:
                     # SC-5165 (SC-5013): stderr volcado a stdout y marcadores de
                     # inicio/fin en Loki. SKIRM-886: opencode 2. --standalone =
                     # servidor privado que muere con el run.
-                    (
-                      unset CONNECTOR_SHARED_SECRET DATABASE_URL DB_USER DB_PASSWORD
+                    env -u CONNECTOR_SHARED_SECRET -u DATABASE_URL -u DB_USER -u DB_PASSWORD \
                       opencode run --standalone --auto --print-logs \
                         -m litellm/local-flash-uncensored \
                         "$(cat /sauvage-prompt/prompt-pasada.md)" 2>&1
-                    )
                     rc=$?
                   fi
                   if [ "$rc" -eq 0 ] && [ -s /tmp/sauvage-veredictos-agente.jsonl ]; then
