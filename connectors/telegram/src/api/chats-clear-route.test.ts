@@ -9,7 +9,7 @@
  */
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { connectorFixture, callFirmado, TEST_CONNECTOR_SECRET as SECRET } from '../test-harness';
+import { connectorFixture, callFirmado, TEST_CONNECTOR_SECRET as SECRET, wrapperWith } from '../test-harness';
 
 const serve = connectorFixture(SECRET, afterEach);
 afterEach(() => {
@@ -35,7 +35,10 @@ test('POST /chats/:id/clear vacía el historial con deleteHistory mode clear', a
   process.env.ENABLE_SENDING = 'true';
   const fake = new ClearMtcute();
   const base = await serve(fake);
-  const res = await callFirmado(base, 'POST', '/api/v1/chats/5550001/clear', SECRET, { confirm: true });
+  const res = await callFirmado(base, 'POST', '/api/v1/chats/5550001/clear', SECRET, {
+    confirm: true,
+    actor: 'dani',
+  });
   assert.equal(res.status, 200);
   assert.deepEqual(res.body, { chatId: '5550001', cleared: true, confirmed: true });
   assert.equal(fake.calls[0][0], 'resolvePeer');
@@ -69,4 +72,19 @@ test('POST /chats/:id/clear: sin confirm es 400 y con la puerta cerrada 403', as
   assert.equal(closed.status, 403);
   assert.equal(closed.body.failureClass, 'disabled_sending');
   assert.equal(fake.calls.length, 0);
+});
+
+test('clearChat registra el actor en el log, como el conector de WhatsApp', async () => {
+  const fake = new ClearMtcute();
+  const wrapper = wrapperWith(fake);
+  const lines: string[] = [];
+  (wrapper as unknown as { logger: { info: (m: string) => void } }).logger = {
+    info: (m: string) => lines.push(m),
+  };
+  assert.deepEqual(await wrapper.clearChat('5550001', 'dani'), {
+    chatId: '5550001',
+    cleared: true,
+    confirmed: true,
+  });
+  assert.ok(lines.some(l => l === 'Chat clear 5550001 by dani'), JSON.stringify(lines));
 });

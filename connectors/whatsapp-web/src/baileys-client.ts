@@ -1050,7 +1050,6 @@ const CHAT_MODIFY_ALIASES: Record<string, ChatModifyAction> = {
   mute: 'mute',
   unmute: 'unmute',
   delete: 'delete',
-  clear: 'clear',
   markread: 'markRead',
   read: 'markRead',
   markunread: 'markUnread',

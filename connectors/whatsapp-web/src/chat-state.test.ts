@@ -206,8 +206,9 @@ test('action spellings normalise; star is not a chat action', () => {
   assert.equal(normalizeChatModifyAction('delete'), 'delete');
   const lastMessages = [{ key: { id: 'M1', remoteJid: '34600000000@c.us' }, messageTimestamp: 1 }];
   assert.deepEqual(buildChatModification('delete', { lastMessages }), { delete: true, lastMessages });
-  // MSG-64: «Vaciar chat» es la acción clear de Baileys 7.1.0 (app-state clearChatAction).
-  assert.equal(normalizeChatModifyAction('clear'), 'clear');
+  // MSG-64: «Vaciar chat» es la acción clear de Baileys 7.1.0 (app-state clearChatAction), en su propia
+  // ruta POST /chats/clear (con confirm: true); /chats/modify no la acepta (400).
+  assert.equal(normalizeChatModifyAction('clear'), null);
   assert.deepEqual(buildChatModification('clear', { lastMessages }), { clear: true, lastMessages });
   assert.throws(
     () => buildChatModification('clear', { lastMessages: [] }),
@@ -959,6 +960,7 @@ test('HTTP: 400 on bad input, 503 when disconnected, errors mapped with failureC
     await bad({ action: 'archive' });
     await bad({ conversationId: '34600@c.us' });
     await bad({ conversationId: '34600@c.us', action: 'star' });
+    await bad({ conversationId: '34600@c.us', action: 'clear' });
     await bad({ conversationId: '34600@c.us', action: 'mute', durationMs: 0 });
     await bad({ conversationId: '34600@c.us', action: 'mute', durationMs: 1.5 });
     await bad({ conversationId: '34600@c.us', action: 'mute', durationMs: 'x' });

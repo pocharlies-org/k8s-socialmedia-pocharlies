@@ -362,7 +362,8 @@ contracts:
       one of archive, unarchive, pin, unpin, mute, unmute, markRead, markUnread, delete (MSG-34) — `mark-read`, `mark_unread`,
       `read`, `unread` accepted; for mute, durationMs (positive integer, from now) or muteUntil (ISO-8601
       or epoch ms, future), neither = mute always, at most 366 days; actor ≤ 200 chars, logged, never auth).
-      There is no star action: WhatsApp stars messages, not chats. The chat is resolved to its canonical
+      There is no star action: WhatsApp stars messages, not chats. `clear` is not accepted here either:
+      it has its own route POST /chats/clear (http.whatsapp-connector.chats-clear.v1), which requires confirm: true. The chat is resolved to its canonical
       conversation (account_id + external_id, following merged_into, else a non-blocked social_contact_aliases
       row) and the app-state patch goes to the jid of the key of its newest message (memory, whatsapp_message_payloads,
       whatsapp_message_keys or the messages row — restart-proof), which is also the lastMessages entry archive
@@ -3552,7 +3553,8 @@ contracts:
       'MSG-64. HMAC-signed POST /api/v1/chats/:id/clear of the house Telegram connectors
       (telegram-connector, telegram-connector-professional), behind the sending gate (as
       chats-block.v1). id = bare Telegram peer (numeric id, marked, or @username; the console
-      strips tg_). Body {confirm: true, actor?} → mtcute 0.29.7 deleteHistory(peer, {mode:
+      strips tg_). Body {confirm: true, actor?} (actor ≤ 200 chars, logged as «Chat clear <id> by <actor>»,
+      never auth) → mtcute 0.29.7 deleteHistory(peer, {mode:
       "clear"}) (messages.deleteHistory with justClear: true; works for a person, a group and a
       channel; the dialog stays in the list) → 200 {chatId, cleared: true, confirmed: true}. 400
       invalid_request without confirm: true; 422 rejected_by_telegram / 429 rate_limited / 503

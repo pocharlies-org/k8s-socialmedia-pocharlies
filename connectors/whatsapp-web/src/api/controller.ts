@@ -2061,7 +2061,7 @@ export function createRouter(
         if (!chatId || !action) {
           res.status(400).json({
             error:
-              'Missing conversationId or action (archive, unarchive, pin, unpin, mute, unmute, markRead, markUnread)',
+              'Missing conversationId or action (archive, unarchive, pin, unpin, mute, unmute, markRead, markUnread, delete; clear has its own route POST /chats/clear)',
             failureClass: 'invalid_request',
           });
           return;

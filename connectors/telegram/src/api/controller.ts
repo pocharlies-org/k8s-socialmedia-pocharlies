@@ -596,7 +596,7 @@ export function createRouter(
           });
           return;
         }
-        res.json(await client.clearChat(req.params.id));
+        res.json(await client.clearChat(req.params.id, actorFromBody(body.actor)));
       } catch (e) {
         peerRouteError(res, e, 'clear chat');
       }
