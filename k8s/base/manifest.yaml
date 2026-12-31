@@ -486,11 +486,12 @@ spec:
             # politica de envio en frio salen de aqui (account-registry.ts).
             - { name: SOCIAL_ACCOUNTS_FILE, value: "/accounts/social-accounts.json" }
             # INFRA-1921 / INFRA-2374: destinos de Telegram que accionan la casa o la ventana
-            # de dgx3 (los ids de empresa.freno.bots_ids de k8s-openclaw-qwen36-pocharlies) y el
-            # grupo Hogar (-1003749364241). Una cuenta que no esté en SOCIAL_COMPANY_ACCOUNTS
-            # es de persona: no les escribe ni les pulsa botones; leerlos sí.
+            # de dgx3 (los ids de empresa.freno.bots_ids de k8s-openclaw-qwen36-pocharlies).
+            # Una cuenta que no esté en SOCIAL_COMPANY_ACCOUNTS es de persona: no les escribe
+            # ni les pulsa botones; leerlos sí. DGX-2483 (C2): el grupo Hogar (-1003749364241)
+            # queda fuera del veto.
             # El 1 es el canario: sirve para probar el veto sin tocar la alarma (no es de nadie).
-            - { name: SOCIAL_VETOED_TELEGRAM_BOT_IDS, value: "8900299624,9286730690,1,8745520218,8531709820,8740178240,8947399406,-1003749364241" }
+            - { name: SOCIAL_VETOED_TELEGRAM_BOT_IDS, value: "8900299624,9286730690,1,8745520218,8531709820,8740178240,8947399406" }
             - { name: SOCIAL_COMPANY_ACCOUNTS, value: "professional" }
             # INFRA-2374: chats de Telegram que el MCP no lee ni escribe por ninguna cuenta
             # (BotFather 93372553: tokens de bots en claro). Fuera de búsqueda, resúmenes,

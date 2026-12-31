@@ -143,11 +143,11 @@ describe('vetoed Telegram bots', () => {
     expect(writes(server)).toHaveLength(1);
   });
 
-  it('refuses a personal write to the Hogar group', async () => {
-    process.env.SOCIAL_VETOED_TELEGRAM_BOT_IDS = `${BOT},-1003749364241`;
+  it('refuses a personal write to a vetoed group id', async () => {
+    process.env.SOCIAL_VETOED_TELEGRAM_BOT_IDS = `${BOT},-1005556667778`;
     const server = createServer();
     await expect(
-      server.executeCanonicalTool(definition('social_send_message'), send('-1003749364241'))
+      server.executeCanonicalTool(definition('social_send_message'), send('-1005556667778'))
     ).rejects.toThrow(/vetoed destination/);
     expect(writes(server)).toEqual([]);
   });
@@ -212,10 +212,11 @@ describe('deployed veto list', () => {
       '8531709820',
       '8740178240',
       '8947399406',
-      '-1003749364241',
     ]) {
       expect(ids).toContain(id);
     }
+    // DGX-2483 C2: the Hogar group is not vetoed.
+    expect(ids).not.toContain('-1003749364241');
     expect(value('SOCIAL_COMPANY_ACCOUNTS')).toBe('professional');
     expect(value('SOCIAL_HIDDEN_TELEGRAM_CHAT_IDS')).toBe('93372553');
   });
