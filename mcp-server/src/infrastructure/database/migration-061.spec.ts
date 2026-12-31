@@ -9,7 +9,9 @@ const body = sql.replace(/^\s*--.*$/gm, '');
 
 describe('061_chat_cleared_favorites_lists.sql (MSG-64)', () => {
   test('añade conversations.cleared_at y no toca chat_deleted_at (060)', () => {
-    expect(body).toMatch(/ALTER TABLE conversations ADD COLUMN IF NOT EXISTS cleared_at TIMESTAMPTZ;/);
+    expect(body).toMatch(
+      /ALTER TABLE conversations ADD COLUMN IF NOT EXISTS cleared_at TIMESTAMPTZ;/
+    );
     expect(body).not.toMatch(/chat_deleted_at/);
     expect(body).not.toMatch(/\bDROP\b/i);
   });
@@ -18,7 +20,9 @@ describe('061_chat_cleared_favorites_lists.sql (MSG-64)', () => {
     expect(body).toMatch(
       /CREATE TABLE IF NOT EXISTS conversation_favorites \(\s*conversation_id TEXT PRIMARY KEY REFERENCES conversations\(id\) ON DELETE CASCADE/
     );
-    expect(body).toMatch(/CREATE TABLE IF NOT EXISTS chat_lists \(\s*id\s+TEXT PRIMARY KEY,\s*name\s+TEXT NOT NULL/);
+    expect(body).toMatch(
+      /CREATE TABLE IF NOT EXISTS chat_lists \(\s*id\s+TEXT PRIMARY KEY,\s*name\s+TEXT NOT NULL/
+    );
     expect(body).toMatch(
       /CREATE TABLE IF NOT EXISTS chat_list_items \(\s*list_id\s+TEXT NOT NULL REFERENCES chat_lists\(id\) ON DELETE CASCADE,\s*conversation_id TEXT NOT NULL REFERENCES conversations\(id\) ON DELETE CASCADE/
     );

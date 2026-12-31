@@ -6267,10 +6267,7 @@ export class BaileysClient extends EventEmitter {
    * el historial para este dispositivo y el chat sigue en la lista. La consola
    * marca después conversations.cleared_at (migración 061 de socialmedia).
    */
-  async clearChat(
-    chatId: string,
-    request: ChatModifyRequest = {}
-  ): Promise<ChatModifyResult> {
+  async clearChat(chatId: string, request: ChatModifyRequest = {}): Promise<ChatModifyResult> {
     return this.modifyChat(chatId, 'clear', request);
   }
 
