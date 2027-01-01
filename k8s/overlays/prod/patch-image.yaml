@@ -142,7 +142,8 @@ spec:
           # MSG-64: v1.3.309 -> v1.3.311 (Release Production run 53039611429, deploy/prod@7d5fe069, GREEN): POST /api/v1/chats/clear (vaciar chat) y migración 061 (favoritos y listas). Solo las dos casas (personal y professional); pairing intacto. Digest por crane.
           # INFRA-2508: v1.3.311 -> v1.3.318 (Release Production run 53135495939, deploy/prod@febcc3c, GREEN): la petición de app-state keys lleva keyIds {keyId} reales en lote con push_priority/meta de WA Web y el patch de Baileys 7.1.0 ya no envuelve category=peer en deviceSentMessage (upstream #3177). Solo las dos casas; pairing intacto. Digest por crane.
           # INFRA-2508: v1.3.318 -> v1.3.321 (Release Production run 53148428190, deploy/prod@2647316, GREEN): una entrada de key share sin keyData cuenta como ausente, se elige la clave más nueva y creds.update reactiva las colecciones aparcadas (#840); se registran las claves pedidas y las que entrega el móvil, y el arranque ya no pide la puesta al día completa (#843). Solo las dos casas; pairing intacto. Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.321@sha256:46bddad0c719f31567461ab236c7d1b7a8201233085c731661c91c356e0e6682
+          # INFRA-2508: v1.3.321 -> v1.3.322 (Release Production run 53153947547, deploy/prod@da30c74, GREEN): el parche de Baileys pide snapshot con version=0, tolera snapshot de recuperación más viejo y reintenta el upload ante un 409 (#845). Solo las dos casas; pairing intacto. Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.322@sha256:c32dc6c86a11241dda00b3586481cf40c4325def378e8d288f4d9ca8cb88b9b0
 ---
 # SKIRM-103 10-10: whatsapp-connector-professional advances v1.3.103 -> v1.3.109 (run 38008072969,
 # deploy/prod@3cdf251: F4a-F4d and the signed /api/public/* and /api/v1/history/* doors).
@@ -188,7 +189,8 @@ spec:
           # MSG-64: avanza a v1.3.311 con la casa personal (mismo run 53039611429 y digest): POST /api/v1/chats/clear (vaciar chat) y migración 061 (favoritos y listas).
           # INFRA-2508: avanza a v1.3.318 con la casa personal (mismo run 53135495939 y digest): app-state keys con keyIds reales y petición peer sin deviceSentMessage.
           # INFRA-2508: avanza a v1.3.321 con la casa personal (mismo run 53148428190 y digest): tolera key share sin keyData, elige clave nueva y reactiva el sync (#840); logs de keys y arranque sin puesta al día completa (#843).
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.321@sha256:46bddad0c719f31567461ab236c7d1b7a8201233085c731661c91c356e0e6682
+          # INFRA-2508: avanza a v1.3.322 con la casa personal (mismo run 53153947547 y digest): snapshot v0, paginación y reintento ante 409 (#845).
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.322@sha256:c32dc6c86a11241dda00b3586481cf40c4325def378e8d288f4d9ca8cb88b9b0
 ---
 # SC-4613 04-11: instagram-connector advances v1.3.106 -> instagram-33e39d5
 # (release-instagram run 41927395010, deploy/prod@33e39d5: #436 strips the Graph
