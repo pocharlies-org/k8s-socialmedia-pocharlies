@@ -123,6 +123,9 @@ describe('MSG-65: avisos de un chat restringido, sin nombre ni texto', () => {
     await new Promise(r => setImmediate(r));
     void h({ conversationId: '123@g.us', content: 'dos', pushName: 'Ana' });
     await new Promise(r => setImmediate(r));
+    // El aviso encolado ya trae un cuerpo con el nombre y el texto (p. ej. de una ventana anterior).
+    (d as unknown as { cola: { mensaje: string }[] }).cola[0].mensaje =
+      '2 mensajes más · último: Ana: dos';
     restringido = true;
     void h({ conversationId: '123@g.us', content: 'secreto', pushName: 'Ana' });
     await new Promise(r => setImmediate(r));

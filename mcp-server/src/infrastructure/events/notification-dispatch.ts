@@ -278,9 +278,13 @@ export class NotificationDispatcher {
         abierto.count += count;
         abierto.ultimo = ultimo;
         abierto.restringido = abierto.restringido || restringido;
-        // MSG-65: si el aviso encolado deja de estar restringido (o pasa a estarlo), el
-        // título no puede conservar el nombre real del chat que se puso antes de restringir.
-        if (abierto.restringido) abierto.titulo = 'Mensaje nuevo';
+        // MSG-65: si el aviso encolado pasa a estar restringido, ni el título ni el cuerpo
+        // pueden conservar el nombre real del chat ni el texto del último mensaje.
+        if (abierto.restringido) {
+          abierto.titulo = 'Mensaje nuevo';
+          abierto.mensaje = '';
+          abierto.ultimo = '';
+        }
         abierto.listo.push(resolve);
       } else {
         this.cola.push({ chatId, titulo, count, ultimo, mensaje, restringido, listo: [resolve] });
