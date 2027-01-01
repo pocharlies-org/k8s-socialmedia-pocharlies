@@ -483,8 +483,11 @@ images:
     digest: sha256:0744449c3736f50222212d1f0c3c7acfd371d0aed117220217bb1dc68397b156
   # INFRA-2497 (INFRA-2499): web de Sauvage para admins (Deployments sauvage-admin y
   # sauvage-admin-worker, ambos la misma imagen). El base la deja en :latest (no existe en
-  # Harbor); este bloque es su pin. Nace con tag y SIN digest (la imagen no existe hasta el
-  # despacho con image_tag v1.3.314); el PR de pines siguiente fija el digest (norma:
-  # tag@digest, nunca tag suelto). Runbook: docs/sauvage-admin.md.
+  # Harbor); este bloque es su pin. Nace con tag y SIN digest (la imagen no existia hasta el
+  # despacho); este PR fija tag@digest (norma: nunca tag suelto). El tag v1.3.314 ya lo usaba
+  # telegram-connector (PR #831), asi que el release se despacho con v1.3.315 (run 53101290710,
+  # deploy/prod@1c4667c9, GREEN). Digest comprobado en Harbor (crane digest). Runbook:
+  # docs/sauvage-admin.md.
   - name: harbor.e-dani.com/homelab/whatsappmcp-sauvage-admin
-    newTag: v1.3.314
+    newTag: v1.3.315
+    digest: sha256:15b08564ac778d1e0c1e55e26e98f15f057c5b8b94690a151eaf4d2b243a5c97
