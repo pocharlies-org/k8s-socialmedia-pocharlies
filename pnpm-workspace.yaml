@@ -100,6 +100,16 @@ allowBuilds:
 #   and SyncActionValue.nctSaltSyncAction (80, app-state `nct_salt_sync`).
 # - baileys stores it in creds.nctSalt and, with no tctoken, a first 1:1 message
 #   carries <cstoken> = HMAC-SHA256(salt, recipientLid), like WA Web and whatsmeow.
+# Baileys 7.1.0 app-state sync keys (INFRA-2508; upstream 6d0b4a923b + 3e60fe1b84, first
+# shipped in 7.4.0 — drop when the pin moves there):
+# - category=peer messages (APP_STATE_SYNC_KEY_REQUEST, PDO) go to the phone WITHOUT the
+#   deviceSentMessage wrapper: wrapped, the phone ignored every key request.
+# - a snapshot is requested with version 0 (WA Web's shape): retrying a mismatched version
+#   kept getting the same patch (HIST-257: expected 421, got 473).
+# - another device may change a collection between our sync and our patch (409): re-sync
+#   and re-encode up to three times instead of surfacing 422 rejected_by_whatsapp.
+# - a key share without key data (phone does not have the key) is skipped, and
+#   myAppStateKeyId keeps the newest key when old keys arrive on request.
 patchedDependencies:
   '@mtcute/core@0.29.7': patches/@mtcute__core@0.29.7.patch
   '@whiskeysockets/baileys@7.1.0': patches/@whiskeysockets__baileys@7.1.0.patch
