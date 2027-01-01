@@ -34,6 +34,11 @@ spec:
           - social-api
           - whatsapp-pairing
           - telegram-pairing
+          # INFRA-2497: la web y su worker interno tienen sus propias politicas
+          # (sauvage-admin.yaml): la web solo desde traefik-edge; el worker solo
+          # desde la web. Ningun pod mas del ns los alcanza.
+          - sauvage-admin
+          - sauvage-admin-worker
   ingress:
     - from:
         - podSelector: {}

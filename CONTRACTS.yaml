@@ -1530,7 +1530,9 @@ contracts:
       HMAC-signed GET, plus an optional `offset` query param and a `total` field on the 200.
       MTProto returns at most 200 participants per call, so the bot sauvage-verificacion (INFRA-745,
       C2) sweeps big groups by paging `offset` until a short page; `total` is the real member count
-      (channels.getParticipants count), not the page length. v1 callers that pass no `offset` keep
+      (channels.getParticipants count), not the page length. Consumers: sauvage-verificacion and
+      the sauvage-admin worker (apps/sauvage-admin, INFRA-2497: pages by `total`, not by a short
+      page). v1 callers that pass no `offset` keep
       the exact 200 {participants} they always got — the added field is additive. Same route as v1,
       marked with both ids.'
   - id: http.telegram-connector.chats-banned.v1
@@ -1608,7 +1610,9 @@ contracts:
       transient upstream failure (Retry-After); the shared 20 s deadline returns 504. Animated avatars
       are downloaded through their static JPEG size (INFRA-1831; the MP4 is never requested); when the
       album gives no downloadable photo the current avatar is returned as peers-photo.v1 did; chats
-      throw (getProfilePhotos is user-only). peers-photo.v1 is untouched.'
+      throw (getProfilePhotos is user-only). peers-photo.v1 is untouched. Consumers:
+      sauvage-verificacion and the sauvage-admin worker (apps/sauvage-admin, INFRA-2497, proxied to
+      the web as GET /foto/:userId for verified-group members only).'
   - id: http.instagram-connector.webhook.v1
     kind: http-route
     value: /webhook
@@ -3562,3 +3566,69 @@ contracts:
       Consumed by dgx-messages (http.dgx-messages.conversation-clear.v1). The path, the body
       fields and the 200 shape are contract: changing any is breaking — a new `.v2` entry beside
       this one.'
+  # INFRA-2497: web de Sauvage para admins (historia 1, INFRA-2499). App
+  # apps/sauvage-admin (web :3090 + worker interno :3092, misma imagen
+  # whatsappmcp-sauvage-admin). Runbook: docs/sauvage-admin.md.
+  - id: http.sauvage-admin.web.v1
+    kind: http-route
+    value: /entrada
+    role: provider
+    files:
+      - apps/sauvage-admin/lib/app.mjs
+      - apps/sauvage-admin/lib/views.mjs
+    status: active
+    note:
+      'Web de Sauvage para los admins del grupo verificado (INFRA-2497/infra-2499), Deployment sauvage-admin
+      (:3090, sin CONNECTOR_SHARED_SECRET ni token del bot), publicada en https://sauvage-admin.e-dani.com
+      por la ruta edge de k8s-infra-pocharlies. Entrada SOLO por Mini App de Telegram: el worker pone un
+      botón de menú web_app por chat privado (setChatMenuButton con chat_id, solo autorizados; nunca el
+      botón por defecto) y POST /auth/miniapp valida el initData oficial (HMAC-SHA256("WebAppData", token)
+      sobre líneas ordenadas sin hash/signature, auth_date ≤ 1 h) y la lista de quién entra (Luca siempre;
+      admins del verificado en vivo + SAUVAGE_ADMIN_ALLOWED_IDS). Fuera de Telegram, GET /entrada dice
+      «Ábrela desde Telegram» y enlaza https://t.me/SauvagePunisherBot; no hay Login Widget (GET/POST
+      /auth/widget retirado). Públicas: GET /health, /robots.txt (Disallow: /), /estatico/*, /entrada,
+      POST /auth/miniapp. Con sesión (cookie __Host-sauvage_session HttpOnly/Secure/SameSite=Lax, token
+      aleatorio, sha256 en BD, revalidación admin por petición, CSRF derivado): GET /hoy, /personas
+      (filtros todos|foto|presentacion|queda), /personas/baseline GET/POST (solo última palabra Luca o
+      Dani), POST /logout, GET /foto/:userId (solo miembros, jpeg/png/webp por bytes, CSP sandbox).
+      Cabeceras: noindex/nofollow, no-store, CSP sin frame-src (script-src self + telegram.org,
+      frame-ancestors self + Telegram web). Límite en memoria por IP solo lo anónimo (60/min /entrada,
+      30/min /auth/miniapp, 120/min resto sin cookie). Registro de accesos en sauvage_admin_access_log.
+      Cualquier cambio de rutas, cookie, cabeceras o códigos es breaking: nueva .vN+1.'
+  - id: http.sauvage-admin.internal-worker.v1
+    kind: http-route
+    value: /internal/verify-login
+    role: provider
+    files:
+      - apps/sauvage-admin/lib/worker-app.mjs
+      - apps/sauvage-admin/lib/worker-client.mjs
+    status: active
+    note:
+      'API interna del Deployment sauvage-admin-worker (:3092, solo alcanzable por el pod web; lleva
+      TELEGRAM_BOT_TOKEN de @SauvagePunisherBot y CONNECTOR_SHARED_SECRET). Authorization: Bearer
+      SAUVAGE_INTERNAL_TOKEN (comparación en tiempo constante). POST /internal/verify-login {method:
+      "miniapp", initData} → {ok, user, allowed, reason}; POST /internal/check-admin {userId} → {ok,
+      allowed, reason}; POST /internal/members/refresh → refresca sauvage_members_cache desde
+      /chats/:id/participants del conector professional (por `total`, no por página corta) y sincroniza
+      el botón de menú (respuesta con menuButtons {at, error, defaultType, authorized, set, kept, reset,
+      conflicts, needsStart}); GET /internal/photo/:userId → imagen del perfil (professional y si no
+      personal, por /peers/:id/photos, jpeg/png/webp sniffed, ≤ 2 MiB, caché 16 MiB/200). GET /health
+      libre. Sin esto, la web no arranca (503/error). Cambiar rutas o formas es breaking: nueva .vN+1.'
+  - id: db.sauvage-admin.v1
+    kind: schema
+    value: sauvage_admin
+    role: provider
+    files:
+      - mcp-server/src/infrastructure/database/migrations/062_sauvage_admin.sql
+      - apps/sauvage-admin/lib/store.mjs
+    status: active
+    note:
+      'INFRA-2497/infra-2499: rol propio sauvage_admin (LOGIN, sin permisos sobre messages ni tablas
+      crudas). La migración 062 crea las vistas filtradas sauvage_messages (solo los dos grupos de
+      Sauvage: -1003365295248 verificado y -1003672565710 abierto, en ambas cuentas), sauvage_verdicts,
+      sauvage_latest_verdicts (cuenta professional), sauvage_actions (sin account), sauvage_pasadas y
+      sauvage_moderation_audit (solo los dos grupos), y las tablas propias sauvage_admin_sessions,
+      sauvage_admin_access_log, sauvage_admin_audit, sauvage_admin_settings, sauvage_members_cache y
+      sauvage_admin_exemptions; el bloque DO concede GRANT a sauvage_admin si el rol ya existe. La 063
+      (INFRA-2500, S2) añade sauvage_banned_snapshot en su rama. Lectura/escritura de la web y su worker; nunca
+      accede a mensajes personales.'

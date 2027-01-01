@@ -1,0 +1,330 @@
+# INFRA-2497 — web de Sauvage para los admins (apps/sauvage-admin).
+#
+# Dos procesos con la misma imagen y permisos distintos:
+# - sauvage-admin (web, :3090): la única cara a internet (sauvage-admin.e-dani.com).
+#   NO lleva CONNECTOR_SHARED_SECRET ni TELEGRAM_BOT_TOKEN; su NetworkPolicy de
+#   salida solo le deja DNS, Postgres y el worker.
+# - sauvage-admin-worker (:3092): proceso interno sin entrada desde internet.
+#   Es el único que lleva TELEGRAM_BOT_TOKEN (getChatAdministrators del grupo
+#   verificado) y CONNECTOR_SHARED_SECRET (fotos por los conectores Telegram y
+#   participantes). Solo lo alcanza la web.
+#
+# Base de datos: rol propio `sauvage_admin` (lo crea el operador/security-local
+# con la contraseña del item 1Password `sauvage-admin`; runbook en
+# docs/sauvage-admin.md). Solo lee las vistas filtradas por los dos grupos de
+# Sauvage (migración 062) y escribe en sus tablas.
+#
+# Entrada: hasta que el operador cambie SAUVAGE_ADMIN_ALLOWED_IDS solo entra
+# Dani (33285833), además de la comprobación en vivo de admin del verificado
+# (getChatAdministrators) más Luca (670221471). Abrirlo = cambiar ese valor
+# (patch-sauvage-admin.yaml en overlays/prod).
+#
+# Secretos (item 1Password `sauvage-admin`, lo crea security-local):
+#   DB_PASSWORD, SAUVAGE_INTERNAL_TOKEN (aleatorio, ≥32 bytes)
+# y TELEGRAM_TOKEN del item `sauvage-bot` (el bot @SauvagePunisherBot).
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: sauvage-admin-secrets
+  namespace: whatsapp-mcp
+spec:
+  refreshPolicy: OnChange
+  secretStoreRef: { name: onepassword, kind: ClusterSecretStore }
+  target:
+    name: sauvage-admin-secrets
+    creationPolicy: Owner
+    deletionPolicy: Retain
+  data:
+    - secretKey: DB_PASSWORD
+      remoteRef: { key: sauvage-admin, property: DB_PASSWORD }
+    - secretKey: SAUVAGE_INTERNAL_TOKEN
+      remoteRef: { key: sauvage-admin, property: SAUVAGE_INTERNAL_TOKEN }
+    - secretKey: TELEGRAM_BOT_TOKEN
+      remoteRef: { key: sauvage-bot, property: TELEGRAM_TOKEN }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sauvage-admin
+  namespace: whatsapp-mcp
+  labels: { app: sauvage-admin }
+spec:
+  replicas: 1
+  strategy: { type: RollingUpdate }
+  selector:
+    matchLabels: { app: sauvage-admin }
+  template:
+    metadata:
+      labels: { app: sauvage-admin }
+      annotations:
+        # Reloader: si cambia el secret (rotación del token interno), rueda.
+        secret.reloader.stakater.com/reload: sauvage-admin-secrets
+    spec:
+      nodeSelector: { topology: lan, kubernetes.io/arch: amd64 }
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: web
+          image: harbor.e-dani.com/homelab/whatsappmcp-sauvage-admin:latest
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          ports:
+            - { name: http, containerPort: 3090 }
+          env:
+            - { name: PORT, value: "3090" }
+            - { name: TZ, value: "Europe/Madrid" }
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: sauvage-admin-secrets, key: DB_PASSWORD } }
+            - name: SAUVAGE_INTERNAL_TOKEN
+              valueFrom: { secretKeyRef: { name: sauvage-admin-secrets, key: SAUVAGE_INTERNAL_TOKEN } }
+            - { name: DATABASE_URL, value: "postgresql://sauvage_admin:$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp?options=-c%20jit%3Doff" }
+            - { name: WORKER_URL, value: "http://sauvage-admin-worker.whatsapp-mcp.svc.cluster.local:3092" }
+            - { name: SAUVAGE_ADMIN_PUBLIC_URL, value: "https://sauvage-admin.e-dani.com" }
+            - { name: SAUVAGE_ADMIN_ALLOWED_IDS, value: "33285833" }
+            - { name: TELEGRAM_BOT_USERNAME, value: "SauvagePunisherBot" }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+          readinessProbe:
+            httpGet: { path: /health, port: 3090 }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: 3090 }
+            periodSeconds: 30
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { memory: 256Mi }
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 16Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sauvage-admin
+  namespace: whatsapp-mcp
+spec:
+  selector: { app: sauvage-admin }
+  ports:
+    - { name: http, port: 3090, targetPort: 3090 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sauvage-admin-worker
+  namespace: whatsapp-mcp
+  labels: { app: sauvage-admin-worker }
+spec:
+  replicas: 1
+  strategy: { type: RollingUpdate }
+  selector:
+    matchLabels: { app: sauvage-admin-worker }
+  template:
+    metadata:
+      labels: { app: sauvage-admin-worker }
+      annotations:
+        secret.reloader.stakater.com/reload: sauvage-admin-secrets,whatsapp-mcp-secrets
+    spec:
+      nodeSelector: { topology: lan, kubernetes.io/arch: amd64 }
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: worker
+          image: harbor.e-dani.com/homelab/whatsappmcp-sauvage-admin:latest
+          imagePullPolicy: IfNotPresent
+          command: ["node", "worker.mjs"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          ports:
+            - { name: http, containerPort: 3092 }
+          env:
+            - { name: PORT, value: "3092" }
+            - { name: TZ, value: "Europe/Madrid" }
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: sauvage-admin-secrets, key: DB_PASSWORD } }
+            - name: SAUVAGE_INTERNAL_TOKEN
+              valueFrom: { secretKeyRef: { name: sauvage-admin-secrets, key: SAUVAGE_INTERNAL_TOKEN } }
+            - name: TELEGRAM_BOT_TOKEN
+              valueFrom: { secretKeyRef: { name: sauvage-admin-secrets, key: TELEGRAM_BOT_TOKEN } }
+            - name: CONNECTOR_SHARED_SECRET
+              valueFrom: { secretKeyRef: { name: whatsapp-mcp-secrets, key: CONNECTOR_SHARED_SECRET } }
+            - { name: DATABASE_URL, value: "postgresql://sauvage_admin:$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp?options=-c%20jit%3Doff" }
+            - { name: SAUVAGE_ADMIN_ALLOWED_IDS, value: "33285833" }
+            - { name: SAUVAGE_ADMIN_PUBLIC_URL, value: "https://sauvage-admin.e-dani.com" }
+            - { name: SAUVAGE_VERIFIED_CHAT_ID, value: "-1003365295248" }
+            - { name: SAUVAGE_OPEN_CHAT_ID, value: "-1003672565710" }
+            - { name: TELEGRAM_CONNECTOR_PROFESSIONAL_URL, value: "http://telegram-connector-professional.whatsapp-mcp.svc.cluster.local:3002" }
+            - { name: TELEGRAM_CONNECTOR_URL, value: "http://telegram-connector.whatsapp-mcp.svc.cluster.local:3002" }
+            - { name: SAUVAGE_MEMBERS_REFRESH_MINUTES, value: "15" }
+            - { name: SAUVAGE_ADMIN_CACHE_SECONDS, value: "45" }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+          readinessProbe:
+            httpGet: { path: /health, port: 3092 }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: 3092 }
+            periodSeconds: 30
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { memory: 256Mi }
+      volumes:
+        - name: tmp
+          emptyDir: { sizeLimit: 16Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sauvage-admin-worker
+  namespace: whatsapp-mcp
+spec:
+  selector: { app: sauvage-admin-worker }
+  ports:
+    - { name: http, port: 3092, targetPort: 3092 }
+---
+# La web solo es alcanzable desde el edge (sauvage-admin.e-dani.com) y desde
+# los nodos donde corre kubelet (probes). Nada del namespace la alcanza.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sauvage-admin-allow-edge
+  namespace: whatsapp-mcp
+spec:
+  podSelector:
+    matchLabels: { app: sauvage-admin }
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik-edge
+        - ipBlock: { cidr: 10.42.0.0/16 } # source NAT entre nodos del overlay flannel (traefik-edge)
+        - ipBlock: { cidr: 100.107.21.89/32 }
+        - ipBlock: { cidr: 100.71.117.127/32 }
+        - ipBlock: { cidr: 100.75.189.75/32 }
+        - ipBlock: { cidr: 100.109.183.9/32 } # sauvage (probes y hostNetwork de traefik-edge, SC-1254)
+      ports:
+        - { protocol: TCP, port: 3090 }
+  policyTypes:
+    - Ingress
+---
+# El worker solo lo alcanza la web (y kubelet para las probes).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sauvage-admin-worker-allow-web
+  namespace: whatsapp-mcp
+spec:
+  podSelector:
+    matchLabels: { app: sauvage-admin-worker }
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app: sauvage-admin }
+      ports:
+        - { protocol: TCP, port: 3092 }
+    - from:
+        - ipBlock: { cidr: 10.42.0.0/16 } # source NAT entre nodos del overlay flannel
+        - ipBlock: { cidr: 100.107.21.89/32 }
+        - ipBlock: { cidr: 100.71.117.127/32 }
+        - ipBlock: { cidr: 100.75.189.75/32 }
+        - ipBlock: { cidr: 100.109.183.9/32 }
+      ports:
+        - { protocol: TCP, port: 3092 }
+  policyTypes:
+    - Ingress
+---
+# Salida de la web: DNS, Postgres y el worker. Ni conectores ni internet.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sauvage-admin-egress
+  namespace: whatsapp-mcp
+spec:
+  podSelector:
+    matchLabels: { app: sauvage-admin }
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: databases
+      ports:
+        - { protocol: TCP, port: 5432 }
+    - to:
+        - podSelector:
+            matchLabels: { app: sauvage-admin-worker }
+      ports:
+        - { protocol: TCP, port: 3092 }
+  policyTypes:
+    - Egress
+---
+# Salida del worker: DNS, Postgres, los dos conectores de Telegram (3002) e
+# internet solo por HTTPS (api.telegram.org para getChatAdministrators).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sauvage-admin-worker-egress
+  namespace: whatsapp-mcp
+spec:
+  podSelector:
+    matchLabels: { app: sauvage-admin-worker }
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: databases
+      ports:
+        - { protocol: TCP, port: 5432 }
+    - to:
+        - podSelector:
+            matchLabels: { app: telegram-connector }
+        - podSelector:
+            matchLabels: { app: telegram-connector-professional }
+      ports:
+        - { protocol: TCP, port: 3002 }
+    # Internet: fuera las redes privadas, el pod CIDR y el tailnet.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 100.64.0.0/10
+      ports:
+        - { protocol: TCP, port: 443 }
+  policyTypes:
+    - Egress

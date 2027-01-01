@@ -21,6 +21,10 @@ patches:
   # INFRA-2496: el informe va solo al DM de Dani; sin SAUVAGE_REPORT_CHAT_ID el
   # segundo destino es el self-chat de la cuenta `personal` (chatInforme).
   - path: patch-sauvage-informe-grupo-admins.yaml
+  # INFRA-2497: web de Sauvage para admins. Entra solo Dani (33285833) hasta que
+  # el operador cambie SAUVAGE_ADMIN_ALLOWED_IDS; el resto de la allowlist es
+  # getChatAdministrators en vivo + Luca (670221471) en el worker.
+  - path: patch-sauvage-admin.yaml
   # SC-4836: leen CONNECTOR_SHARED_SECRET por env; Reloader los reinicia cuando su Secret cambia
   # (31-10 una rotación no llegó a los pods hasta un rollout restart manual).
   - target:
@@ -477,3 +481,10 @@ images:
   - name: harbor.e-dani.com/homelab/whatsappmcp-sauvage-verificacion
     newTag: v1.3.312
     digest: sha256:0744449c3736f50222212d1f0c3c7acfd371d0aed117220217bb1dc68397b156
+  # INFRA-2497 (INFRA-2499): web de Sauvage para admins (Deployments sauvage-admin y
+  # sauvage-admin-worker, ambos la misma imagen). El base la deja en :latest (no existe en
+  # Harbor); este bloque es su pin. Nace con tag y SIN digest (la imagen no existe hasta el
+  # despacho con image_tag v1.3.314); el PR de pines siguiente fija el digest (norma:
+  # tag@digest, nunca tag suelto). Runbook: docs/sauvage-admin.md.
+  - name: harbor.e-dani.com/homelab/whatsappmcp-sauvage-admin
+    newTag: v1.3.314

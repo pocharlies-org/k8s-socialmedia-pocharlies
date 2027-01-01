@@ -1,0 +1,98 @@
+// Prueba del rol propio `sauvage_admin` (INFRA-2497, criterio 3).
+// Solo corre con MIGRATION_TEST_ADMIN_DSN apuntando a una base de pruebas
+// desechable (en CI, el servicio postgres del job). Nunca contra producción.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import pg from 'pg';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const adminDsn = process.env.MIGRATION_TEST_ADMIN_DSN;
+const migration = readFileSync(join(here, '..', '..', '..', 'mcp-server', 'src', 'infrastructure', 'database', 'migrations', '062_sauvage_admin.sql'), 'utf8');
+
+test('rol sauvage_admin: lee solo los dos grupos y no toca messages', { skip: !adminDsn && 'sin MIGRATION_TEST_ADMIN_DSN' }, async () => {
+  const admin = new pg.Client({ connectionString: adminDsn });
+  const dbName = decodeURIComponent(new URL(adminDsn).pathname.replace(/^\//, '')) || 'postgres';
+  await admin.connect();
+  const rolePass = 'prueba-solo-local';
+  try {
+    // Esquema mínimo de las tablas que leen las vistas (nombres sintéticos).
+    await admin.query(`
+      CREATE TABLE IF NOT EXISTS messages (
+        id bigserial PRIMARY KEY, conversation_id text, account text, wa_message_id text, external_id text,
+        sender_wa_id text, wa_timestamp timestamptz, content text, message_type text, is_deleted boolean,
+        is_forwarded boolean, metadata jsonb, status text
+      );
+      CREATE TABLE IF NOT EXISTS savage_verdicts (account text, user_id text, verdict text, raw_text text, audited_at timestamptz, PRIMARY KEY (account, user_id, audited_at));
+      CREATE TABLE IF NOT EXISTS savage_actions (user_id text, action text, at timestamptz, confirmed boolean, motivo text, PRIMARY KEY (user_id, at));
+      CREATE TABLE IF NOT EXISTS savage_pasadas (id bigserial PRIMARY KEY, account text, sesion_id text, pasada_at timestamptz);
+      CREATE TABLE IF NOT EXISTS moderation_audit (id bigserial PRIMARY KEY, ts timestamptz, actor text, account_id text, chat_id text, target_user_id text, action text, reason text, outcome text);
+      CREATE TABLE IF NOT EXISTS user_channel_credentials (session_key text, channel text);
+      CREATE TABLE IF NOT EXISTS whatsapp_message_payloads (conversation_id text, wa_message_id text);
+      CREATE TABLE IF NOT EXISTS whatsapp_message_keys (wa_message_id text);
+    `);
+    await admin.query(`INSERT INTO moderation_audit (ts, actor, account_id, chat_id, target_user_id, action, reason, outcome) VALUES
+      (now(), 'x', 'professional', '-1003365295248', '1', 'ban', 'sintetico', 'ok'),
+      (now(), 'x', 'professional', '-1003672565710', '2', 'ban', 'sintetico', 'ok'),
+      (now(), 'x', 'professional', '-1009999999999', '3', 'ban', 'sintetico otro', 'ok')`);
+    await admin.query(
+      `INSERT INTO messages (conversation_id, sender_wa_id, wa_timestamp, content, is_deleted, is_forwarded, metadata)
+       VALUES
+        ('tg_-1003365295248', 'tg_1', now(), 'sintetico verificado', false, false, '{"topic_id":"906"}'),
+        ('professional:tg_-1003672565710', 'professional:tg_2', now(), 'sintetico abierto', false, false, '{"topic_id":"3"}'),
+        ('personal:tg_999', 'tg_3', now(), 'sintetico otro chat', false, false, '{}'),
+        ('34600000000@s.whatsapp.net', 'x', now(), 'sintetico privado', false, false, '{}')`
+    );
+    await admin.query(`INSERT INTO savage_actions (user_id, action, at, confirmed, motivo) VALUES ('1', 'candidato', now(), false, 'sin_cara') ON CONFLICT DO NOTHING`);
+    await admin.query(`INSERT INTO savage_pasadas (account, sesion_id, pasada_at) VALUES ('professional', 'ses_x', now())`);
+    await admin.query(`DO $$ BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sauvage_admin') THEN
+        CREATE ROLE sauvage_admin LOGIN PASSWORD '${rolePass}';
+      ELSE
+        ALTER ROLE sauvage_admin LOGIN PASSWORD '${rolePass}';
+      END IF;
+      GRANT CONNECT ON DATABASE "${dbName}" TO sauvage_admin;
+    END $$;`);
+    await admin.query('DROP VIEW IF EXISTS sauvage_messages, sauvage_verdicts, sauvage_latest_verdicts, sauvage_actions, sauvage_pasadas, sauvage_moderation_audit');
+    await admin.query(migration);
+    await admin.query('REVOKE ALL ON ALL TABLES IN SCHEMA public FROM sauvage_admin');
+    await admin.query('GRANT USAGE ON SCHEMA public TO sauvage_admin');
+    await admin.query('GRANT SELECT ON sauvage_messages, sauvage_verdicts, sauvage_latest_verdicts, sauvage_actions, sauvage_pasadas, sauvage_moderation_audit TO sauvage_admin');
+    await admin.query('GRANT SELECT, INSERT, UPDATE, DELETE ON sauvage_admin_sessions, sauvage_admin_access_log, sauvage_admin_audit, sauvage_admin_settings, sauvage_members_cache, sauvage_admin_exemptions TO sauvage_admin');
+    await admin.query('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO sauvage_admin');
+
+    const u = new URL(adminDsn);
+    u.username = 'sauvage_admin';
+    u.password = rolePass;
+    const app = new pg.Client({ connectionString: u.toString() });
+    await app.connect();
+    try {
+      const v = await app.query('SELECT conversation_id, content FROM sauvage_messages ORDER BY id');
+      assert.equal(v.rows.length, 2);
+      assert.ok(v.rows.every(r => r.content.startsWith('sintetico ') && !r.content.includes('otro chat') && !r.content.includes('privado')));
+      // Leer otro chat o tablas crudas da error de permisos.
+      for (const t of ['messages', 'savage_verdicts', 'savage_actions', 'moderation_audit', 'user_channel_credentials', 'whatsapp_message_payloads', 'whatsapp_message_keys']) {
+        await assert.rejects(() => app.query(`SELECT count(*) FROM ${t}`), /permission denied/, `SELECT sobre ${t} debe estar denegado`);
+      }
+      const mod = await app.query('SELECT chat_id FROM sauvage_moderation_audit ORDER BY id');
+      assert.deepEqual(mod.rows.map(r => r.chat_id), ['-1003365295248', '-1003672565710']);
+      // Las vistas filtradas y sus tablas propias sí.
+      assert.equal((await app.query('SELECT count(*)::int AS n FROM sauvage_actions')).rows[0].n >= 1, true);
+      assert.equal((await app.query('SELECT count(*)::int AS n FROM sauvage_pasadas')).rows[0].n >= 1, true);
+      await app.query(`INSERT INTO sauvage_admin_sessions (id, telegram_user_id, login_method, expires_at) VALUES ('h1', 1, 'test', now() + interval '1 hour')`);
+      await app.query(`INSERT INTO sauvage_admin_access_log (method, path, status) VALUES ('GET', '/hoy', 200)`);
+      assert.equal((await app.query('SELECT count(*)::int AS n FROM sauvage_admin_sessions')).rows[0].n, 1);
+      // updated_by es bigint nullable: el worker guarda su estado con NULL (no 'worker').
+      await app.query(`INSERT INTO sauvage_admin_settings (key, value, updated_by) VALUES ('webapp_menu_chats', $1::jsonb, NULL)`, [JSON.stringify({ ids: [33285833] })]);
+      const st = await app.query(`SELECT value, updated_by FROM sauvage_admin_settings WHERE key = 'webapp_menu_chats'`);
+      assert.deepEqual(st.rows[0].value, { ids: [33285833] });
+      assert.equal(st.rows[0].updated_by, null);
+    } finally {
+      await app.end();
+    }
+  } finally {
+    await admin.end();
+  }
+});

@@ -14,6 +14,7 @@
 | Workers residentes por evento: `brain-windows` (ventanas → `brain_window.*`, despierta con el `pg_notify('brain_windows_changes')` de la migración 045, SC-5926) y `whatsapp-voice-transcribe` (consume `eventos.whatsapp.voice.pending`, DGX-1640) | `mcp-server/src/jobs/brain-windows.ts`, `voice-transcribe-worker.ts`; `k8s/base/manifest.yaml`, `whatsapp-voice.yaml` | el pin de `mcp-server` | ídem (Deployment `replicas: 1`; nada de CronJob que relea por reloj) |
 | API de emparejamientos por sub: `social-api` (:3020, imagen `mcp-server`), `whatsapp-pairing` (:3001, imagen del conector, `src/pairing/main.ts`), `telegram-pairing` (:3002) | `k8s/base/social-pairing.yaml` | `social-api`: el `images:` del overlay prod (el pin de `mcp-server`); `whatsapp-pairing` y `telegram-pairing`: sus propias secciones de `k8s/overlays/prod/patch-image.yaml`, que no siguen a los conectores de la casa | ídem |
 | `dgx-messages` (consola, ns `messages`) | fuera de este repo | su propia imagen | cliente de `social-api` (`SOCIAL_API_ALLOWED_AZP=dgx-messages,oauth2-proxy`, `networkpolicy-social-pairing.yaml`); lee los adjuntos de `socialmedia-media` (:9000, `networkpolicy.yaml`) |
+| `sauvage-admin` (web :3090) y `sauvage-admin-worker` (:3092), misma imagen `whatsappmcp-sauvage-admin` | `apps/sauvage-admin`, `k8s/base/sauvage-admin.yaml`; ruta edge en `k8s-infra-pocharlies` (`sauvage-admin.e-dani.com`) | entrada `images:` del overlay prod (`tag@digest`; nace con tag y el PR siguiente fija el digest) | ArgoCD app `socialmedia` |
 
 `whatsapp-cloud-connector` (:3004, `connectors/whatsapp-cloud`) no está desplegado: CI construye su imagen pero no hay manifiesto en `k8s/` (la Cloud API se
 eliminó el 27-05, ver `CLAUDE.md`); su código sigue en el repo y usa `verifyMetaSignature` (§4).
@@ -32,7 +33,7 @@ Los clientes de producto (Hermes, Claude, Synapse) consumen el MCP vía AgentGat
   `socialmedia-hindsight` de solo lectura; SC-4304 S8; SC-5827 retiró el Brain y Qdrant). Hacia el otro lado, Hindsight depende de
   `brain-windows` (este repo) para su contenido: publica `brain_window.*` por Synapse y `synapse-adapter-hindsight` lo retiene.
 - **Dependen de él** — AgentGateway `/social` (`social_*`), Synapse (eventos `whatsapp.MessageReceived`), Hermes, `auto-reply-worker`
-  (tombstone), skirmshop-chatbot. **`CONTRACTS.yaml` con 191 entradas** (`grep -c '^  - id:' CONTRACTS.yaml`) (`http.whatsapp-connector.*`, `http.telegram-connector.*`, `http.telegram-pairing.*`, subjects NATS…,
+  (tombstone), skirmshop-chatbot. **`CONTRACTS.yaml` con 194 entradas** (`grep -c '^  - id:' CONTRACTS.yaml`) (`http.whatsapp-connector.*`, `http.telegram-connector.*`, `http.telegram-pairing.*`, subjects NATS…,
   más `contracts/socialmedia-tools.json`): nunca renombrar, solo `.vN+1` + `Contract-Change:`.
 - **`dgx-messages` consume las opciones de persona de Telegram (MSG-63).** Desde la Ficha de un chat directo de Telegram
   llama a `http.telegram-connector.chats-block.v1` (`GET/POST /chats/:id/block`), `chats-report.v1` (`GET/POST
@@ -46,6 +47,20 @@ Los clientes de producto (Hermes, Claude, Synapse) consumen el MCP vía AgentGat
   (`http.telegram-connector.chats-clear.v1`, `{confirm: true, actor?}`), las dos bajo la puerta de envío y
   toleradas por la consola con 501 `unsupported_connector` mientras el conector pineado no las tenga. La consola marca
   después `conversations.cleared_at` (migración 061); el conector solo vacía en la red.
+- **Consumidor nuevo `sauvage-admin` (INFRA-2497, historia 1 INFRA-2499)** — dos procesos, misma imagen:
+  `sauvage-admin` (web :3090, sin `CONNECTOR_SHARED_SECRET` ni token del bot; habla solo con Postgres y el
+  worker) y `sauvage-admin-worker` (:3092, interno, solo lo alcanza la web). La web sirve la entrada por
+  Mini App y las pantallas Hoy y Personas. El worker verifica el `initData` de la Mini App, pregunta
+  `getChatAdministrators` y pone/quita el botón de menú `web_app` por chat privado
+  (`getChatMenuButton`/`setChatMenuButton`, siempre con `chat_id`; nunca el botón por defecto) con el token
+  de @SauvagePunisherBot; lee `GET /chats/:id/participants` (`chats-participants.v2`, pagina por `total`) y
+  `GET /peers/:id/photos` (`peers-photos.v1`, por `professional` y si no `personal`) de los conectores de
+  Telegram; y lee/escribe Postgres `whatsappmcp` con el rol propio `sauvage_admin` sobre las vistas
+  filtradas y tablas propias de la migración 062 (`db.sauvage-admin.v1`; la 063 (INFRA-2500, S2) añadirá
+  `sauvage_banned_snapshot` en su rama). Secretos por `secretKeyRef`: `sauvage-admin` (`DB_PASSWORD`,
+  `SAUVAGE_INTERNAL_TOKEN`), `sauvage-bot/TELEGRAM_TOKEN` y `whatsapp-mcp-secrets/CONNECTOR_SHARED_SECRET`.
+  La web no llega a los conectores ni a internet (NetworkPolicy). Contratos: `http.sauvage-admin.web.v1`,
+  `http.sauvage-admin.internal-worker.v1`, `db.sauvage-admin.v1`. Runbook: `docs/sauvage-admin.md`.
 - **Consumidor nuevo `sauvage-verificacion` (INFRA-745, INFRA-125 A)** — CronJob `sauvage-verificacion-diaria`
   (ns `whatsapp-mcp`, miembro del workspace `sauvage-verificacion/`, imagen `whatsappmcp-sauvage-verificacion`):
   auditoría diaria de la cara visible en la foto de perfil de los miembros del grupo Sauvage verificado e informe a
@@ -89,7 +104,8 @@ Los clientes de producto (Hermes, Claude, Synapse) consumen el MCP vía AgentGat
 | Catálogo de tools | `contracts/socialmedia-tools.json` / `.md` | `contracts/` | gateway, Hermes |
 | Registro de contratos | `CONTRACTS.yaml` | raíz | todos |
 | Doc de la API social | `docs/social-api.md`, ADRs en `docs/adr` | `docs/` | operadores |
-| Estado del bot Sauvage (veredictos y acciones de moderación) | tablas `savage_verdicts` (account, user_id, verdict, raw_text, audited_at) y `savage_actions` (user_id, action, at, confirmed, motivo), migración 042; una fila por miembro y pasada, el índice `(account, user_id, audited_at DESC)` da el veredicto actual | `mcp-server/src/infrastructure/database/migrations/042_sauvage_verificacion.sql` | CronJob `sauvage-verificacion-diaria` (único escritor; la parte B —INFRA-746— escribirá `savage_actions`) |
+| Estado del bot Sauvage (veredictos y acciones de moderación) | tablas `savage_verdicts` (account, user_id, verdict, raw_text, audited_at) y `savage_actions` (user_id, action, at, confirmed, motivo), migración 042; una fila por miembro y pasada, el índice `(account, user_id, audited_at DESC)` da el veredicto actual | `mcp-server/src/infrastructure/database/migrations/042_savage_verificacion.sql` | CronJob `sauvage-verificacion-diaria` (único escritor; la parte B —INFRA-746— escribirá `savage_actions`) y `sauvage-admin` (lectura por las vistas de la 062) |
+| Estado de una persona para la web de Sauvage (veredicto de foto, presentación, línea base) | `apps/sauvage-admin/lib/decisions.mjs` — **espejo sin import** de `sauvage-verificacion/src/estado.ts` (JS ESM sin build no puede importar TS): `estadoCandidato`, `anulacionManual`, `photoDecision`, mismo trato de `ban` sin cierre como expulsado y de `decision`/cancelación como `se_queda`; `savage_actions` sigue siendo la única verdad de las decisiones de foto | `apps/sauvage-admin/lib/decisions.mjs` | web de Sauvage (Hoy y Personas); cambiar la regla en una exige cambiar la otra (`apps/sauvage-admin/test/decisions.test.mjs`) |
 | ¿Es un primer contacto 1:1? (evidencia de contacto conocido) | `BaileysClient.knownDirectContactEvidence` + `chat-state.ts` `hasInboundHistory` / `hasOutboundHistory` | `connectors/whatsapp-web/src/` | todas las rutas de envío 1:1, vía `guardDirectSend` |
 | Estado de un chat que informa el móvil o causa el dueño al leerlo (archivo, no leídos, fijado, silencio) | `setCanonicalChatState`: resuelve la conversación canónica una vez con `resolveCanonicalConversation` y escribe en ella archivo y no leídos (`setConversationState`) y fijado y silencio (`writeChatState`) | `connectors/whatsapp-web/src/chat-state.ts` | `chats.update`, `chats.upsert`, historia y `markAsRead` de `baileys-client.ts` |
 | Canales de WhatsApp que sigue la cuenta (memoria de candidatos de `GET /channels`, no la respuesta) | `rememberedChannels` / `rememberChannel` / `forgetChannel` sobre `whatsapp_novedades_channels` (migración 021, PK `(account, channel_jid)`) | `connectors/whatsapp-web/src/channels.ts` | `BaileysClient.listChannels`, `lookupChannel`, `setChannelSubscription` (solo con `ingest`) |

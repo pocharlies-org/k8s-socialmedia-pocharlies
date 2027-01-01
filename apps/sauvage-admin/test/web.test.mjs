@@ -1,0 +1,280 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { createHmac } from 'node:crypto';
+import { createWebHandler } from '../lib/app.mjs';
+import { parseEnv } from '../lib/config.mjs';
+import { FakeStore } from './fake-store.mjs';
+import { LUCA_TELEGRAM_ID, DANI_TELEGRAM_ID, verifyInitData } from '../lib/verify-telegram.mjs';
+
+const BOT_TOKEN = '123456:TEST';
+const DANI = String(DANI_TELEGRAM_ID);
+
+function signInitData(user) {
+  const params = new URLSearchParams({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify(user) });
+  const lines = [...params.entries()].filter(([, v]) => v !== '').sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => `${k}=${v}`).join('\n');
+  const secret = createHmac('sha256', 'WebAppData').update(BOT_TOKEN).digest();
+  params.set('hash', createHmac('sha256', secret).update(lines).digest('hex'));
+  return params.toString();
+}
+
+function makeCfg(extra = {}) {
+  return {
+    ...parseEnv({
+      DATABASE_URL: 'postgres://x',
+      SAUVAGE_INTERNAL_TOKEN: 'interno',
+      SAUVAGE_ADMIN_COOKIE_NAME: 'sauvage_session',
+      SAUVAGE_ADMIN_COOKIE_SECURE: 'false',
+      SAUVAGE_ADMIN_ALLOWED_IDS: DANI,
+    }),
+    ...extra,
+  };
+}
+
+function fakeWorker({ allow = true, initOk = true, photo = Buffer.from([0xff, 0xd8, 0xff]) } = {}) {
+  const calls = [];
+  return {
+    calls,
+    async verifyLogin(payload) {
+      calls.push(['verifyLogin', payload.method]);
+      if (!initOk) return { ok: false, reason: 'invalid_signature' };
+      const v = payload.method === 'miniapp' ? verifyInitData(payload.initData, BOT_TOKEN) : { ok: false, reason: 'method' };
+      if (!v.ok) return { ok: false, reason: v.reason };
+      const id = v.user.id;
+      return {
+        ok: true,
+        user: { id, username: v.user.username, name: v.user.name },
+        allowed: allow && (id === DANI_TELEGRAM_ID || id === LUCA_TELEGRAM_ID),
+        reason: allow ? null : 'not_allowed',
+      };
+    },
+    async checkAdmin(userId) {
+      calls.push(['checkAdmin', String(userId)]);
+      return { ok: true, allowed: String(userId) === DANI };
+    },
+    async getPhoto() {
+      return photo ? { status: 200, contentType: 'image/jpeg', body: photo } : { status: 404, body: null };
+    },
+  };
+}
+
+async function withWeb({ cfg = makeCfg(), store = new FakeStore(), worker = fakeWorker(), now = () => new Date('2027-01-01T09:00:00Z') } = {}, fn) {
+  const handler = createWebHandler({ cfg, store, worker, now, log: { error() {}, log() {} } });
+  const server = createServer((req, res) => {
+    handler(req, res).catch(e => {
+      console.error(e);
+      res.writeHead(500);
+      res.end();
+    });
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    await fn({ base, store, worker, cfg });
+  } finally {
+    await new Promise(r => server.close(r));
+  }
+  return { store, worker, cfg };
+}
+
+async function login(base) {
+  const r = await fetch(`${base}/auth/miniapp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ initData: signInitData({ id: DANI_TELEGRAM_ID, first_name: 'Dani', username: 'dani' }) }),
+  });
+  const cookie = (r.headers.get('set-cookie') || '').split(';')[0];
+  return { r, cookie, json: await r.json() };
+}
+
+function seedStore(store) {
+  store.members = new Map([
+    ['10', { user_id: '10', display_name: 'Persona Sin Foto', username: 'sinfoto', is_bot: false, is_admin: false }],
+    ['11', { user_id: '11', display_name: 'Persona Con Foto', username: 'confoto', is_bot: false, is_admin: false }],
+    ['12', { user_id: '12', display_name: 'Persona Nueva', username: null, is_bot: false, is_admin: false }],
+  ]);
+  store.verdicts = new Map([
+    ['10', { verdict: 'sin_cara', audited_at: '2027-01-01T07:00:00Z' }],
+    ['11', { verdict: 'cara', audited_at: '2027-01-01T07:00:00Z' }],
+  ]);
+  store.presenters = new Set(['11']);
+  store.yesterday = { verified: 1, open: 4, total: 5 };
+}
+
+test('web: /health y /robots.txt; / sin sesión manda a /entrada', async () => {
+  await withWeb({}, async ({ base }) => {
+    assert.equal((await fetch(`${base}/health`)).status, 200);
+    const rob = await fetch(`${base}/robots.txt`);
+    assert.match(await rob.text(), /Disallow: \//);
+    const r = await fetch(`${base}/hoy`, { redirect: 'manual' });
+    assert.equal(r.status, 303);
+    assert.equal(r.headers.get('location'), '/entrada');
+    const e = await fetch(`${base}/entrada`);
+    assert.equal(e.status, 200);
+    assert.match(e.headers.get('x-robots-tag'), /noindex/);
+    assert.equal(e.headers.get('cache-control'), 'no-store, max-age=0');
+    const ehtml = await e.text();
+    assert.match(ehtml, /Ábrela desde Telegram/);
+    assert.match(ehtml, /Abrir Telegram/);
+    assert.match(ehtml, /https:\/\/t\.me\/SauvagePunisherBot/);
+    assert.doesNotMatch(ehtml, /telegram-widget\.js/);
+  });
+});
+
+test('web: login con Mini App, Hoy, Personas y foto; sesión en cookie HttpOnly', async () => {
+  const store = new FakeStore();
+  seedStore(store);
+  await withWeb({ store }, async ({ base }) => {
+    const { r, cookie, json } = await login(base);
+    assert.equal(r.status, 200);
+    assert.equal(json.ok, true);
+    const sc = r.headers.get('set-cookie');
+    assert.match(sc, /HttpOnly/);
+    assert.match(sc, /SameSite=Lax/);
+    assert.match(sc, /sauvage_session=/);
+    assert.ok(cookie.startsWith('sauvage_session='));
+    const hoy = await fetch(`${base}/hoy`, { headers: { cookie } });
+    assert.equal(hoy.status, 200);
+    const html = await hoy.text();
+    assert.match(html, /Hay una persona que revisar/);
+    assert.match(html, /Persona Sin Foto/);
+    assert.match(html, /Hay 2 personas sin presentación/);
+    const per = await fetch(`${base}/personas?filtro=presentacion`, { headers: { cookie } });
+    assert.equal(per.status, 200);
+    const phtml = await per.text();
+    assert.match(phtml, /No consta presentación/);
+    assert.match(phtml, /Se quedan todos los de ahora/); // Dani es última palabra
+    const foto = await fetch(`${base}/foto/10`, { headers: { cookie } });
+    assert.equal(foto.status, 200);
+    assert.equal(foto.headers.get('content-type'), 'image/jpeg');
+    // La foto sin sesión no sale.
+    const sfoto = await fetch(`${base}/foto/10`);
+    assert.equal(sfoto.status, 401);
+    // Registro de accesos con el usuario.
+    assert.ok(store.access.some(a => a.path === '/hoy' && String(a.userId) === DANI && a.status === 200));
+  });
+});
+
+test('web: cuenta que no es admin no entra y no crea sesión', async () => {
+  const store = new FakeStore();
+  const worker = fakeWorker({ allow: true }); // Luca pasa verifyLogin pero checkAdmin solo admite Dani
+  worker.verifyLogin = async () => ({ ok: true, user: { id: LUCA_TELEGRAM_ID, username: 'luca', name: 'Luca' }, allowed: true, reason: null });
+  await withWeb({ store, worker }, async ({ base }) => {
+    const r = await fetch(`${base}/auth/miniapp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ initData: signInitData({ id: LUCA_TELEGRAM_ID, first_name: 'Luca' }) }),
+    });
+    assert.equal(r.status, 200);
+    const cookie = (r.headers.get('set-cookie') || '').split(';')[0];
+    const hoy = await fetch(`${base}/hoy`, { headers: { cookie }, redirect: 'manual' });
+    assert.equal(hoy.status, 303);
+    assert.equal(hoy.headers.get('location'), '/entrada?negado=1');
+    assert.ok(store.access.some(a => a.path === '/hoy' && a.status === 303));
+    assert.ok([...store.sessions.values()].every(s => s.revoked_at));
+  });
+});
+
+test('web: quien deja de ser admin deja de entrar (revalidación en cada petición)', async () => {
+  const store = new FakeStore();
+  let allowed = true;
+  const worker = fakeWorker();
+  worker.checkAdmin = async () => ({ ok: true, allowed });
+  await withWeb({ store, worker }, async ({ base }) => {
+    const { cookie } = await login(base);
+    assert.equal((await fetch(`${base}/hoy`, { headers: { cookie } })).status, 200);
+    allowed = false;
+    const r = await fetch(`${base}/hoy`, { headers: { cookie }, redirect: 'manual' });
+    assert.equal(r.status, 303);
+    assert.equal(r.headers.get('location'), '/entrada?negado=1');
+    assert.ok([...store.sessions.values()].every(s => s.revoked_at));
+  });
+});
+
+test('web: /auth/widget ya no existe (sin Login Widget)', async () => {
+  const store = new FakeStore();
+  const worker = fakeWorker();
+  await withWeb({ store, worker }, async ({ base }) => {
+    const r = await fetch(`${base}/auth/widget?id=${DANI_TELEGRAM_ID}&auth_date=${Math.floor(Date.now() / 1000)}&hash=00`, { redirect: 'manual' });
+    assert.equal(r.status, 401);
+    assert.equal(r.headers.get('set-cookie'), null);
+    assert.deepEqual(worker.calls.filter(c => c[0] === 'verifyLogin'), []);
+  });
+});
+
+test('web: línea base solo para última palabra y con CSRF', async () => {
+  const store = new FakeStore();
+  seedStore(store);
+  await withWeb({ store }, async ({ base }) => {
+    const { cookie } = await login(base);
+    const html = await (await fetch(`${base}/personas?filtro=presentacion`, { headers: { cookie } })).text();
+    const m = html.match(/name="csrf" value="([^"]+)"/);
+    assert.ok(m, 'csrf en el formulario');
+    const conf = await fetch(`${base}/personas/baseline`, { headers: { cookie } });
+    assert.equal(conf.status, 200);
+    assert.match(await conf.text(), /Hay 2 personas que no constan presentadas/);
+    // Sin CSRF no hace nada.
+    const no = await fetch(`${base}/personas/baseline`, { method: 'POST', headers: { cookie, 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'csrf=mal' });
+    assert.equal(no.status, 403);
+    assert.equal(store.exemptions.length, 0);
+    // Con CSRF exime a los que no constan presentados.
+    const ok = await fetch(`${base}/personas/baseline`, { method: 'POST', headers: { cookie, 'Content-Type': 'application/x-www-form-urlencoded' }, body: `csrf=${encodeURIComponent(m[1])}`, redirect: 'manual' });
+    assert.equal(ok.status, 303);
+    assert.deepEqual(store.exemptions.map(e => e.user_id).sort(), ['10', '12']);
+    assert.ok(store.settings.get('presentacion_baseline'));
+    assert.ok(store.audit.some(x => x.action === 'presentacion_baseline'));
+    // La confirmación ya no se puede repetir.
+    const done = await fetch(`${base}/personas/baseline`, { headers: { cookie } });
+    assert.match(await done.text(), /Ya está hecho/);
+    const again = await fetch(`${base}/personas/baseline`, { method: 'POST', headers: { cookie, 'Content-Type': 'application/x-www-form-urlencoded' }, body: `csrf=${encodeURIComponent(m[1])}`, redirect: 'manual' });
+    assert.equal(again.status, 303);
+    assert.equal(store.exemptions.length, 2);
+    // Después de la línea base, presentación ya no cuenta a esos dos; el caso de foto sigue.
+    const hoy = await (await fetch(`${base}/hoy`, { headers: { cookie } })).text();
+    assert.match(hoy, /Nadie nuevo sin presentación/);
+    assert.match(hoy, /Hay una persona que revisar/); // la exención de presentación no borra el caso de foto
+  });
+});
+
+test('web: logout revoca sesión y limpia cookie; CSRF obligatorio', async () => {
+  const store = new FakeStore();
+  await withWeb({ store }, async ({ base }) => {
+    const { cookie } = await login(base);
+    const html = await (await fetch(`${base}/hoy`, { headers: { cookie } })).text();
+    const csrf = html.match(/name="csrf" value="([^"]+)"/)?.[1];
+    assert.ok(csrf);
+    const bad = await fetch(`${base}/logout`, { method: 'POST', headers: { cookie, 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'csrf=x' });
+    assert.equal(bad.status, 403);
+    const out = await fetch(`${base}/logout`, { method: 'POST', headers: { cookie, 'Content-Type': 'application/x-www-form-urlencoded' }, body: `csrf=${encodeURIComponent(csrf)}`, redirect: 'manual' });
+    assert.equal(out.status, 303);
+    assert.match(out.headers.get('set-cookie'), /Max-Age=0/);
+    assert.ok([...store.sessions.values()].every(s => s.revoked_at));
+    const again = await fetch(`${base}/hoy`, { headers: { cookie }, redirect: 'manual' });
+    assert.equal(again.status, 303);
+  });
+});
+
+
+test('web: el límite por IP es solo para lo anónimo; con sesión las fotos no se cortan', async () => {
+  const store = new FakeStore();
+  seedStore(store);
+  await withWeb({ store }, async ({ base }) => {
+    for (let i = 0; i < 61; i++) await fetch(`${base}/entrada`);
+    const blocked = await fetch(`${base}/entrada`);
+    assert.equal(blocked.status, 429);
+    const { cookie } = await login(base);
+    for (let i = 0; i < 35; i++) {
+      const r = await fetch(`${base}/foto/10`, { headers: { cookie } });
+      assert.equal(r.status, 200);
+    }
+  });
+});
+
+test('web: foto de alguien que no está en la lista del grupo no sale', async () => {
+  const store = new FakeStore();
+  seedStore(store);
+  await withWeb({ store }, async ({ base }) => {
+    const { cookie } = await login(base);
+    assert.equal((await fetch(`${base}/foto/999`, { headers: { cookie } })).status, 404);
+  });
+});
