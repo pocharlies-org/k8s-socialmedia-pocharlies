@@ -203,6 +203,10 @@ export class FakeStore {
     this.actions.get(id).push(row);
     this.savageActionLog.push(row);
   }
+  async deletePresentationExemption(userId) {
+    const id = String(userId);
+    this.exemptions = this.exemptions.filter(e => !(String(e.user_id) === id && e.kind === 'presentacion'));
+  }
   async addPresentationExemption({ userId, reason, actorId }) {
     const id = String(userId);
     const i = this.exemptions.findIndex(e => String(e.user_id) === id && e.kind === 'presentacion');

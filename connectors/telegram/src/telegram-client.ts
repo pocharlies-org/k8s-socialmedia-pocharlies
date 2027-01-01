@@ -2606,7 +2606,13 @@ export class TelegramClientWrapper extends EventEmitter {
     if (!this.connected) throw new Error('Not connected');
     const peer = await this.client.resolvePeer(toMtcutePeer(chatId));
     if (peer._ !== 'inputPeerChannel') {
-      throw new Error(`exportChatInvite requires a channel or supergroup (peer=${peer._})`);
+      const err = new Error(`exportChatInvite requires a channel or supergroup (peer=${peer._})`) as Error & {
+        statusCode?: number;
+        failureClass?: string;
+      };
+      err.statusCode = 400;
+      err.failureClass = 'invalid_request';
+      throw err;
     }
     const rawUsage = opts.usageLimit;
     const usageLimit =

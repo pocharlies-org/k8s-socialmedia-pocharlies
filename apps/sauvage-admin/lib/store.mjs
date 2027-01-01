@@ -413,6 +413,11 @@ export class Store {
     await this.q(`SELECT sauvage_admin_add_savage_action($1, $2, $3, $4)`, [String(userId), action, Boolean(confirmed), motivo]);
   }
 
+  /** Quita la exención individual de presentación (cambiar un «se queda»). */
+  async deletePresentationExemption(userId) {
+    await this.q(`DELETE FROM sauvage_admin_exemptions WHERE user_id = $1 AND kind = 'presentacion'`, [String(userId)]);
+  }
+
   /** Exención individual de presentación («se queda»). */
   async addPresentationExemption({ userId, reason, actorId }) {
     await this.q(

@@ -342,3 +342,129 @@ test('S4 Hoy: una cuenta eliminada no enseña Avisar', async () => {
     assert.match(r.headers.get('location'), /error=deleted/);
   });
 });
+
+test('S4 Personas: el «Se queda» dice quién lo decidió de verdad (no siempre Luca)', async () => {
+  const store = new FakeStore();
+  seedStore(store);
+  store.members.set('20', { user_id: '20', display_name: 'Persona Exenta', username: null, is_bot: false, is_admin: false });
+  store.exemptions.push({ user_id: '20', kind: 'presentacion', reason: 'se_queda:Marta', created_by: OTHER });
+  const worker = fakeWorker({ allowIds: [DANI_TELEGRAM_ID, OTHER] });
+  await withWeb({ store, worker }, async ({ base }) => {
+    const { cookie } = await login(base, { id: OTHER, first_name: 'Marta', username: 'marta' });
+    const html = await (await fetch(`${base}/personas`, { headers: { cookie } })).text();
+    assert.match(html, /porque lo dijo Marta/);
+    assert.doesNotMatch(html, /porque lo dijo Luca/);
+  });
+});
+
+test('S4 Echar parcial: la tarjeta sigue en Hoy, dice en qué grupo queda y la confirmación apunta al que falta', async () => {
+  const store = new FakeStore();
+  seedStore(store);
+  store.decisions.push({
+    id: 1, at: '2027-01-01T08:00:00.000Z', actor_id: DANI_TELEGRAM_ID, actor_name: 'Dani',
+    target_user_id: '10', action: 'echar', kinds: ['foto'], outcome: 'partial', reason: 'Sin foto o no se le ve la cara',
+    chat_ids: [VERIFIED, '-1003672565710'],
+    detail: { chats: [{ chatId: VERIFIED, ok: true }, { chatId: '-1003672565710', ok: false }] },
+  });
+  const worker = fakeWorker();
+  await withWeb({ store, worker }, async ({ base }) => {
+    const { cookie } = await login(base);
+    const hoy = await (await fetch(`${base}/hoy?hecho=echar_parcial&id=10`, { headers: { cookie } })).text();
+    assert.match(hoy, /Persona Sin Foto/);
+    assert.match(hoy, /Ya no está en Verificados\. Sigue en Sauvage Club\./);
+    const page = await (await fetch(`${base}/decision/echar?userId=10`, { headers: { cookie } })).text();
+    assert.match(page, /sale de Sauvage Club ahora mismo/);
+    assert.match(page, /name="chatId" value="-1003672565710"/);
+    assert.doesNotMatch(page, /name="bothGroups" value="1"[^>]*checked/);
+  });
+});
+
+test('S4 Dejar volver parcial: dice en qué grupo puede volver y en cuál sigue fuera, con enlace y botón para terminar', async () => {
+  const store = new FakeStore();
+  seedStore(store);
+  const OPEN = '-1003672565710';
+  store.bannedSnapshots.push({ snapshot_at: new Date('2027-01-01T07:00:00Z'), chatId: OPEN, userId: '501', username: 'baneada', displayName: 'Persona Baneada', kickedById: '900', kickedByName: 'Admin Prueba', kickedByUsername: null, kickedAt: '2026-12-20T10:00:00Z' });
+  store.decisions.push({
+    id: 1, at: '2027-01-01T10:00:00.000Z', actor_id: DANI_TELEGRAM_ID, actor_name: 'Dani', target_user_id: '501',
+    action: 'dejar_volver', kinds: ['baneo'], outcome: 'partial', reason: 'dejar volver',
+    chat_ids: [VERIFIED, OPEN],
+    detail: { chats: [{ chatId: VERIFIED, ok: true }, { chatId: OPEN, ok: false }], links: [{ chatId: VERIFIED, link: 'https://t.me/+un-solo-uso', expiresAt: '2027-01-02T10:00:00.000Z', usageLimit: 1 }] },
+  });
+  const worker = fakeWorker();
+  await withWeb({ store, worker }, async ({ base }) => {
+    const { cookie } = await login(base);
+    const html = await (await fetch(`${base}/baneados?ver=501&hecho=dejar_volver_parcial`, { headers: { cookie } })).text();
+    assert.match(html, /Puede volver a Verificados\. Sigue expulsado de Sauvage Club\./);
+    assert.match(html, /Sigue expulsado de Sauvage Club\./);
+    assert.match(html, /Ya puede volver a Verificados\./);
+    assert.doesNotMatch(html, /<b>Ya puede volver\.<\/b>/);
+    assert.match(html, /href="\/decision\/dejar-volver\?ver=501"/);
+    assert.match(html, /https:\/\/t\.me\/\+un-solo-uso/);
+  });
+});
+
+test('S4 Baneados: si se vuelve a echar después de «Dejar volver», la ficha ofrece los botones y no dice «Ya puede volver»', async () => {
+  const store = new FakeStore();
+  seedStore(store);
+  store.bannedSnapshots[0].kickedAt = '2027-01-01T11:00:00.000Z';
+  store.decisions.push({
+    id: 1, at: '2027-01-01T10:00:00.000Z', actor_id: DANI_TELEGRAM_ID, actor_name: 'Dani', target_user_id: '501',
+    action: 'dejar_volver', kinds: ['baneo'], outcome: 'ok', reason: 'dejar volver', chat_ids: [VERIFIED],
+    detail: { chats: [{ chatId: VERIFIED, ok: true }], links: [{ chatId: VERIFIED, link: 'https://t.me/+viejo', expiresAt: '2027-01-02T10:00:00.000Z', usageLimit: 1 }] },
+  });
+  const worker = fakeWorker();
+  await withWeb({ store, worker }, async ({ base }) => {
+    const { cookie } = await login(base);
+    const html = await (await fetch(`${base}/baneados?ver=501`, { headers: { cookie } })).text();
+    assert.doesNotMatch(html, /Ya puede volver/);
+    assert.doesNotMatch(html, /https:\/\/t\.me\/\+viejo/);
+    assert.match(html, /href="\/decision\/dejar-volver\?ver=501"/);
+    assert.match(html, /action="\/decision\/que-siga-fuera"/);
+  });
+});
+
+test('S4 Cambiar «Se queda»: vuelve a Hoy, deja el 303 en el registro y está en Personas', async () => {
+  const store = new FakeStore();
+  seedStore(store);
+  store.presenters = new Set(['10']);
+  store.decisions.push({ id: 1, at: '2027-01-01T09:00:00.000Z', actor_id: DANI_TELEGRAM_ID, actor_name: 'Dani', target_user_id: '10', action: 'se_queda', kinds: ['foto'], outcome: 'ok', reason: 'No se le ve la cara en la foto' });
+  const worker = fakeWorker({ allowIds: [DANI_TELEGRAM_ID, OTHER] });
+  await withWeb({ store, worker }, async ({ base }) => {
+    const { cookie } = await login(base);
+    const hoy = await (await fetch(`${base}/hoy?hecho=se_queda&id=10`, { headers: { cookie } })).text();
+    assert.match(hoy, /action="\/decision\/cambiar-se-queda"/);
+    assert.match(hoy, /Cambiar/);
+    const personas = await (await fetch(`${base}/personas`, { headers: { cookie } })).text();
+    assert.match(personas, /action="\/decision\/cambiar-se-queda"/);
+    const csrf = csrfOf(hoy);
+    const r = await fetch(`${base}/decision/cambiar-se-queda`, {
+      method: 'POST',
+      headers: { cookie, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ csrf, userId: '10', kinds: 'foto' }),
+      redirect: 'manual',
+    });
+    assert.equal(r.status, 303);
+    assert.match(r.headers.get('location'), /hecho=cambiar_se_queda&id=10/);
+    const call = worker.calls.find(c => c[0] === 'decide')[1];
+    assert.equal(call.action, 'cambiar_se_queda');
+    assert.deepEqual(call.kinds, ['foto']);
+    assert.ok(store.access.some(a => a.path === '/decision/cambiar-se-queda' && a.status === 303), 'registro de accesos con 303');
+    // Para otro admin, una decisión de Dani deja candado y no ofrece Cambiar.
+    const { cookie: cookieOther } = await login(base, { id: OTHER, first_name: 'Marta', username: 'marta' });
+    const personasOther = await (await fetch(`${base}/personas`, { headers: { cookie: cookieOther } })).text();
+    assert.match(personasOther, /Lo decidió Dani/);
+    assert.doesNotMatch(personasOther, /action="\/decision\/cambiar-se-queda"/);
+  });
+});
+
+test('S4 Avisar: el cuadro del mensaje tiene alto suficiente y crece para leerse entero en móvil', async () => {
+  const store = new FakeStore();
+  seedStore(store);
+  const worker = fakeWorker();
+  await withWeb({ store, worker }, async ({ base }) => {
+    const { cookie } = await login(base);
+    const html = await (await fetch(`${base}/decision/avisar?userId=10`, { headers: { cookie } })).text();
+    assert.match(html, /<textarea id="texto-aviso"[^>]*rows="8"/);
+    assert.match(html, /¿Puedes poner una\? Si necesitas ayuda, contesta aquí\. Gracias\.<\/textarea>/);
+  });
+});

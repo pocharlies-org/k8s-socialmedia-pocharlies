@@ -29,8 +29,13 @@ import {
   defaultAvisoText,
   ECHAR_MOTIVES,
   BAN_KIND,
+  CASE_KINDS,
   decisionCoversKinds,
   isDeletedMember,
+  okChatsOf,
+  decisionStillCoversBan,
+  kickedAfter,
+  kindsOverlap,
 } from './decisions.mjs';
 import * as views from './views.mjs';
 
@@ -225,6 +230,7 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
     const decisionsByUser = await store.getDecisionsFor(decisionIds);
     // El candado de última palabra se enseña en Personas, no en Hoy.
     const lockedByByUser = new Map();
+    const seQuedaByUser = new Map();
     for (const [uid] of members) {
       const id = String(uid);
       const kinds = [];
@@ -235,13 +241,19 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
       const legacyActor = stays.get(id)?.actor || null;
       const lock = decisionLockedBy({ decisions: ds, kinds, legacyActor, actorId });
       if (lock) lockedByByUser.set(id, lock);
+      const last = latestRelevantDecision(ds, kinds);
+      if (last?.action === 'se_queda' && last.outcome === 'ok' && decisionCoversKinds(last, kinds)) {
+        seQuedaByUser.set(id, { decisionId: last.id, kinds: Array.isArray(last.kinds) ? last.kinds : [] });
+      }
     }
     const cards = [];
     for (const p of byId.values()) {
       const ds = decisionsByUser.get(String(p.userId)) || [];
       const last = latestRelevantDecision(ds, p.kinds);
       if (last && (last.outcome === 'ok' || last.outcome === 'partial')) {
-        if ((last.action === 'se_queda' || last.action === 'echar') && decisionCoversKinds(last, p.kinds)) continue;
+        if (last.action === 'se_queda' && decisionCoversKinds(last, p.kinds)) continue;
+        // Un «echar» parcial deja la tarjeta en Hoy para poder terminar el otro grupo.
+        if (last.action === 'echar' && last.outcome === 'ok' && decisionCoversKinds(last, p.kinds)) continue;
       }
       const w = warningState({ decisions: ds, kinds: p.kinds, now: now() });
       if (w.hidden) continue;
@@ -256,6 +268,7 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
       lastPasadaToday: lastPasada ? sameDayMadrid(new Date(lastPasada), now(), cfg.timezone) : false,
       members,
       lockedByByUser,
+      seQuedaByUser,
       latestVerdicts,
       presenters,
       exemptions,
@@ -272,7 +285,7 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
     };
   }
 
-  function hoyFlash(url, d, user) {
+  async function hoyFlash(url, d, user) {
     const target = url.searchParams.get('id');
     const member = target ? d.members.get(target) : null;
     const name = member ? (member.display_name || (member.username ? '@' + member.username : `Persona ${target}`)) : 'la persona';
@@ -280,23 +293,60 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
     const error = url.searchParams.get('error');
     const bloqueado = url.searchParams.get('bloqueado');
     if (bloqueado) return { kind: 'error', text: `Lo decidió ${bloqueado}. Solo Luca o Dani pueden cambiarlo.` };
-    if (hecho === 'se_queda') return { kind: 'ok', text: `Hecho. ${name} se queda. No volverá a salir por ese motivo.` };
+    if (hecho === 'se_queda') {
+      let change = null;
+      if (target) {
+        try {
+          const list = (await store.getDecisionsFor([target])).get(String(target)) || [];
+          const sq = [...list].reverse().find(x => x.action === 'se_queda' && x.outcome === 'ok');
+          const latest = sq ? latestRelevantDecision(list, sq.kinds || []) : null;
+          if (sq && latest?.id === sq.id && !decisionLockedBy({ decisions: list, kinds: sq.kinds || [], actorId: user.id })) {
+            change = { userId: target, kinds: Array.isArray(sq.kinds) ? sq.kinds : [] };
+          }
+        } catch {}
+      }
+      return { kind: 'ok', text: `Hecho. ${name} se queda. No volverá a salir por ese motivo.`, change };
+    }
+    if (hecho === 'cambiar_se_queda') return { kind: 'ok', text: `Hecho. ${name} vuelve a Hoy.` };
     if (hecho === 'avisar') return { kind: 'ok', text: `Has avisado a ${name}. Sigue en el grupo.` };
     if (hecho === 'echar') return { kind: 'ok', text: `Has echado a ${name}. Ya no está en el grupo.` };
-    if (hecho === 'echar_parcial') return { kind: 'ok', text: `Has echado a ${name} de un grupo, pero no de todos. Prueba otra vez con el otro.` };
+    if (hecho === 'echar_parcial') {
+      let text = `Has echado a ${name} de un grupo, pero no de todos. Prueba otra vez con el otro.`;
+      if (target) {
+        try {
+          const list = (await store.getDecisionsFor([target])).get(String(target)) || [];
+          const prior = [...list].reverse().find(x => x.action === 'echar' && x.outcome === 'partial' && kindsOverlap(x, ['foto', 'presentacion']));
+          if (prior) {
+            const ok = okChatsOf(prior);
+            const requested = Array.isArray(prior.chat_ids) && prior.chat_ids.length ? prior.chat_ids.map(String) : [...new Set([...(prior.detail?.chats || []).map(r => String(r.chatId))])];
+            const left = requested.filter(c => !ok.has(String(c)));
+            if (ok.size && left.length) text = `Ya no está en ${[...ok].map(chatLabel).join(' y ')}. Sigue en ${left.map(chatLabel).join(' y ')}.`;
+          }
+        } catch {}
+      }
+      return { kind: 'ok', text };
+    }
     if (error === 'aviso') return { kind: 'error', text: 'No se le ha podido avisar.' };
     if (error === 'deleted') return { kind: 'error', text: 'Esa cuenta está eliminada: no se le puede avisar.' };
     if (error) return { kind: 'error', text: 'No se ha podido hacer. Prueba otra vez.' };
     return null;
   }
 
-  function baneadosFlash(url) {
+  function baneadosFlash(url, latestDecision = null) {
     const hecho = url.searchParams.get('hecho');
     const error = url.searchParams.get('error');
     const bloqueado = url.searchParams.get('bloqueado');
     if (bloqueado) return { kind: 'error', text: `Lo decidió ${bloqueado}. Solo Luca o Dani pueden cambiarlo.` };
     if (hecho === 'dejar_volver') return { kind: 'ok', text: 'Hecho. Ya puede volver. No se le ha avisado.' };
-    if (hecho === 'dejar_volver_parcial') return { kind: 'ok', text: 'Se le ha quitado el bloqueo en un grupo, pero no en todos. Prueba otra vez.' };
+    if (hecho === 'dejar_volver_parcial') {
+      const results = Array.isArray(latestDecision?.detail?.chats) ? latestDecision.detail.chats : [];
+      const ok = results.filter(r => r?.ok).map(r => String(r.chatId));
+      const left = results.filter(r => r && !r.ok).map(r => String(r.chatId));
+      if (ok.length && left.length) {
+        return { kind: 'ok', text: `Puede volver a ${ok.map(chatLabel).join(' y ')}. Sigue expulsado de ${left.map(chatLabel).join(' y ')}.` };
+      }
+      return { kind: 'ok', text: 'Se le ha quitado el bloqueo en un grupo, pero no en todos. Prueba otra vez con el otro.' };
+    }
     if (hecho === 'que_siga_fuera') return { kind: 'ok', text: 'Hecho. Que siga fuera.' };
     if (error) return { kind: 'error', text: 'No se ha podido hacer. Prueba otra vez.' };
     return null;
@@ -341,6 +391,12 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
     let status = 500;
     let userId = null;
     let detail = null;
+    // redirect() escribe 303 en la respuesta; el registro de accesos debe
+    // apuntar el mismo estado real.
+    const go = (res, location, extraHeaders = {}) => {
+      status = 303;
+      return redirect(res, location, extraHeaders);
+    };
     try {
       // ---- Público mínimo ----
       const ipNow = clientIp(req);
@@ -373,7 +429,7 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
         }
         if (a.user) {
           status = 303;
-          return redirect(res, '/hoy');
+          return go(res, '/hoy');
         }
         if (a.denegado) {
           status = 403;
@@ -438,7 +494,7 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
       if (!a.user) {
         if (path === '/' || path === '/hoy' || path === '/personas' || path === '/baneados' || (path.startsWith('/decision/') && method === 'GET')) {
           status = 303;
-          return redirect(res, a.denegado ? '/entrada?negado=1' : '/entrada');
+          return go(res, a.denegado ? '/entrada?negado=1' : '/entrada');
         }
         status = 401;
         return send(res, 401, securityHeaders('application/json'), JSON.stringify({ ok: false, error: 'unauthorized' }));
@@ -449,13 +505,13 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
 
       if (path === '/' && method === 'GET') {
         status = 303;
-        return redirect(res, '/hoy');
+        return go(res, '/hoy');
       }
 
       if (path === '/hoy' && method === 'GET') {
         const d = await loadPeopleData(user.id);
         status = 200;
-        const flash = hoyFlash(url, d, user);
+        const flash = await hoyFlash(url, d, user);
         return send(res, 200, securityHeaders('text/html; charset=utf-8'), views.hoyPage({ ...d, user, csrf, flash }));
       }
 
@@ -522,9 +578,17 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
           const fetchedAt = await store.getMembersFetchedAt().catch(() => null);
           const decMap = decMap0 || await store.getDecisionsFor([ver]);
           const baneoDecisions = (decMap.get(ver) || []).filter(d => Array.isArray(d.kinds) && d.kinds.includes(BAN_KIND));
-          const latestDecision = latestDecisionByAction(baneoDecisions, ['dejar_volver', 'que_siga_fuera']);
+          let latestDecision = latestDecisionByAction(baneoDecisions, ['dejar_volver', 'que_siga_fuera']);
+          // Si se volvió a echar después de «dejar volver», manda la expulsión:
+          // la ficha vuelve a ofrecer los botones y no dice «Ya puede volver».
+          if (latestDecision?.action === 'dejar_volver') {
+            const entries = Array.isArray(person.entries) ? person.entries : [];
+            const reBanned = entries.some(e => kickedAfter(e.kickedAt, latestDecision.at));
+            if (reBanned) latestDecision = null;
+            else if (latestDecision.outcome === 'ok' && !decisionStillCoversBan(latestDecision, person)) latestDecision = null;
+          }
           const lockedBy = decisionLockedBy({ decisions: baneoDecisions, kinds: [BAN_KIND], actorId: user.id });
-          const flash = baneadosFlash(url);
+          const flash = baneadosFlash(url, latestDecision);
           status = 200;
           return send(
             res,
@@ -558,11 +622,11 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
         if (!/^\d{1,20}$/.test(uid)) throw new HttpError(400, 'bad_id');
         const { card } = await findCard(user.id, uid);
         if (!card) {
-          if (await lastSuccessDecision(uid, ['avisar'])) return redirect(res, `/hoy?hecho=avisar&id=${encodeURIComponent(uid)}`);
-          return redirect(res, '/hoy?error=no_card');
+          if (await lastSuccessDecision(uid, ['avisar'])) return go(res, `/hoy?hecho=avisar&id=${encodeURIComponent(uid)}`);
+          return go(res, '/hoy?error=no_card');
         }
-        if (card.lockedBy) return redirect(res, `/hoy?bloqueado=${encodeURIComponent(card.lockedBy)}`);
-        if (isDeletedMember(card.member)) return redirect(res, '/hoy?error=deleted');
+        if (card.lockedBy) return go(res, `/hoy?bloqueado=${encodeURIComponent(card.lockedBy)}`);
+        if (isDeletedMember(card.member)) return go(res, '/hoy?error=deleted');
         const target = await targetFromUserId(uid);
         const name = target?.name || `Persona ${uid}`;
         const text = defaultAvisoText({ name, kinds: card.kinds, reason: cardReason(card), group: chatLabel(card.chatId || cfg.verifiedChatId) });
@@ -579,11 +643,11 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
         if (!text || text.length > 2000) throw new HttpError(400, 'bad_text');
         const { card } = await findCard(user.id, uid);
         if (!card) {
-          if (await lastSuccessDecision(uid, ['avisar'])) return redirect(res, `/hoy?hecho=avisar&id=${encodeURIComponent(uid)}`);
-          return redirect(res, '/hoy?error=no_card');
+          if (await lastSuccessDecision(uid, ['avisar'])) return go(res, `/hoy?hecho=avisar&id=${encodeURIComponent(uid)}`);
+          return go(res, '/hoy?error=no_card');
         }
-        if (card.lockedBy) return redirect(res, `/hoy?bloqueado=${encodeURIComponent(card.lockedBy)}`);
-        if (isDeletedMember(card.member)) return redirect(res, '/hoy?error=deleted');
+        if (card.lockedBy) return go(res, `/hoy?bloqueado=${encodeURIComponent(card.lockedBy)}`);
+        if (isDeletedMember(card.member)) return go(res, '/hoy?error=deleted');
         const target = await targetFromUserId(uid);
         let r;
         try {
@@ -593,9 +657,9 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
           r = { status: 502, json: null };
         }
         const locked = decisionLockedAnswer(r);
-        if (locked) return redirect(res, `/hoy?bloqueado=${encodeURIComponent(locked)}`);
-        if (r.status === 200 && r.json?.outcome === 'ok') return redirect(res, `/hoy?hecho=avisar&id=${encodeURIComponent(uid)}`);
-        return redirect(res, `/hoy?error=aviso&id=${encodeURIComponent(uid)}`);
+        if (locked) return go(res, `/hoy?bloqueado=${encodeURIComponent(locked)}`);
+        if (r.status === 200 && r.json?.outcome === 'ok') return go(res, `/hoy?hecho=avisar&id=${encodeURIComponent(uid)}`);
+        return go(res, `/hoy?error=aviso&id=${encodeURIComponent(uid)}`);
       }
 
       if (path === '/decision/echar' && method === 'GET') {
@@ -604,14 +668,31 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
         const { card } = await findCard(user.id, uid);
         if (!card) {
           const prev = await lastSuccessDecision(uid, ['echar']);
-          if (prev) return redirect(res, `/hoy?${prev.outcome === 'partial' ? 'hecho=echar_parcial' : 'hecho=echar'}&id=${encodeURIComponent(uid)}`);
-          return redirect(res, '/hoy?error=no_card');
+          if (prev) return go(res, `/hoy?${prev.outcome === 'partial' ? 'hecho=echar_parcial' : 'hecho=echar'}&id=${encodeURIComponent(uid)}`);
+          return go(res, '/hoy?error=no_card');
         }
-        if (card.lockedBy) return redirect(res, `/hoy?bloqueado=${encodeURIComponent(card.lockedBy)}`);
+        if (card.lockedBy) return go(res, `/hoy?bloqueado=${encodeURIComponent(card.lockedBy)}`);
         const target = await targetFromUserId(uid);
         const name = target?.name || `Persona ${uid}`;
+        // Si un intento anterior de «los dos grupos» dejó uno pendiente, la
+        // confirmación sale ya apuntando a ese grupo para poder terminarlo.
+        let chatId = cfg.verifiedChatId;
+        let bothGroups = false;
+        try {
+          const ds = (await store.getDecisionsFor([uid])).get(String(uid)) || [];
+          const prior = [...ds].reverse().find(x => x.action === 'echar' && x.outcome === 'partial' && kindsOverlap(x, card.kinds));
+          if (prior) {
+            const ok = okChatsOf(prior);
+            const requested = Array.isArray(prior.chat_ids) && prior.chat_ids.length ? prior.chat_ids.map(String) : [...new Set((prior.detail?.chats || []).map(r => String(r.chatId)))];
+            const pending = requested.filter(c => !ok.has(String(c)));
+            if (pending.length) {
+              chatId = pending[0];
+              bothGroups = pending.length > 1;
+            }
+          }
+        } catch {}
         status = 200;
-        return send(res, 200, securityHeaders('text/html; charset=utf-8'), views.decisionEcharPage({ user, csrf, targetId: uid, name, kinds: card.kinds, chatId: cfg.verifiedChatId, groupName: chatLabel(cfg.verifiedChatId), back: '/hoy' }));
+        return send(res, 200, securityHeaders('text/html; charset=utf-8'), views.decisionEcharPage({ user, csrf, targetId: uid, name, kinds: card.kinds, chatId, bothGroups, groupName: chatLabel(chatId), back: '/hoy' }));
       }
 
       if (path === '/decision/echar' && method === 'POST') {
@@ -627,10 +708,10 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
         const { card } = await findCard(user.id, uid);
         if (!card) {
           const prev = await lastSuccessDecision(uid, ['echar']);
-          if (prev) return redirect(res, `/hoy?${prev.outcome === 'partial' ? 'hecho=echar_parcial' : 'hecho=echar'}&id=${encodeURIComponent(uid)}`);
-          return redirect(res, '/hoy?error=no_card');
+          if (prev) return go(res, `/hoy?${prev.outcome === 'partial' ? 'hecho=echar_parcial' : 'hecho=echar'}&id=${encodeURIComponent(uid)}`);
+          return go(res, '/hoy?error=no_card');
         }
-        if (card.lockedBy) return redirect(res, `/hoy?bloqueado=${encodeURIComponent(card.lockedBy)}`);
+        if (card.lockedBy) return go(res, `/hoy?bloqueado=${encodeURIComponent(card.lockedBy)}`);
         const target = await targetFromUserId(uid);
         let r;
         try {
@@ -640,10 +721,10 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
           r = { status: 502, json: null };
         }
         const locked = decisionLockedAnswer(r);
-        if (locked) return redirect(res, `/hoy?bloqueado=${encodeURIComponent(locked)}`);
-        if (r.status === 200 && r.json?.outcome === 'ok') return redirect(res, `/hoy?hecho=echar&id=${encodeURIComponent(uid)}`);
-        if (r.status === 200 && r.json?.outcome === 'partial') return redirect(res, `/hoy?hecho=echar_parcial&id=${encodeURIComponent(uid)}`);
-        return redirect(res, `/hoy?error=echar&id=${encodeURIComponent(uid)}`);
+        if (locked) return go(res, `/hoy?bloqueado=${encodeURIComponent(locked)}`);
+        if (r.status === 200 && r.json?.outcome === 'ok') return go(res, `/hoy?hecho=echar&id=${encodeURIComponent(uid)}`);
+        if (r.status === 200 && r.json?.outcome === 'partial') return go(res, `/hoy?hecho=echar_parcial&id=${encodeURIComponent(uid)}`);
+        return go(res, `/hoy?error=echar&id=${encodeURIComponent(uid)}`);
       }
 
       if (path === '/decision/se-queda' && method === 'POST') {
@@ -653,10 +734,10 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
         if (!/^\d{1,20}$/.test(uid)) throw new HttpError(400, 'bad_id');
         const { card } = await findCard(user.id, uid);
         if (!card) {
-          if (await lastSuccessDecision(uid, ['se_queda'])) return redirect(res, `/hoy?hecho=se_queda&id=${encodeURIComponent(uid)}`);
-          return redirect(res, '/hoy?error=no_card');
+          if (await lastSuccessDecision(uid, ['se_queda'])) return go(res, `/hoy?hecho=se_queda&id=${encodeURIComponent(uid)}`);
+          return go(res, '/hoy?error=no_card');
         }
-        if (card.lockedBy) return redirect(res, `/hoy?bloqueado=${encodeURIComponent(card.lockedBy)}`);
+        if (card.lockedBy) return go(res, `/hoy?bloqueado=${encodeURIComponent(card.lockedBy)}`);
         const target = await targetFromUserId(uid);
         let r;
         try {
@@ -666,9 +747,34 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
           r = { status: 502, json: null };
         }
         const locked = decisionLockedAnswer(r);
-        if (locked) return redirect(res, `/hoy?bloqueado=${encodeURIComponent(locked)}`);
-        if (r.status === 200 && r.json?.ok) return redirect(res, `/hoy?hecho=se_queda&id=${encodeURIComponent(uid)}`);
-        return redirect(res, `/hoy?error=se_queda&id=${encodeURIComponent(uid)}`);
+        if (locked) return go(res, `/hoy?bloqueado=${encodeURIComponent(locked)}`);
+        if (r.status === 200 && r.json?.ok) return go(res, `/hoy?hecho=se_queda&id=${encodeURIComponent(uid)}`);
+        return go(res, `/hoy?error=se_queda&id=${encodeURIComponent(uid)}`);
+      }
+
+      // Cambiar un «Se queda»: solo con permiso (lo comprueba el worker);
+      // devuelve la persona a Hoy y quita la excepción/exención.
+      if (path === '/decision/cambiar-se-queda' && method === 'POST') {
+        const form = await readForm(req);
+        if (!safeEqual(String(form.get('csrf') || ''), csrf)) throw new HttpError(403, 'bad_csrf');
+        const uid = String(form.get('userId') || '');
+        if (!/^\d{1,20}$/.test(uid)) throw new HttpError(400, 'bad_id');
+        const kinds = String(form.get('kinds') || '')
+          .split(',')
+          .map(s => s.trim())
+          .filter(k => CASE_KINDS.includes(k));
+        if (!kinds.length) throw new HttpError(400, 'bad_kinds');
+        let r;
+        try {
+          r = await worker.decide({ ...actorPayload(user), targetUserId: uid, action: 'cambiar_se_queda', kinds, reason: 'cambiar se queda' });
+        } catch (e) {
+          log.error(`worker cambiar-se-queda ${uid} falló: ${e.message}`);
+          r = { status: 502, json: null };
+        }
+        const locked = decisionLockedAnswer(r);
+        if (locked) return go(res, `/hoy?bloqueado=${encodeURIComponent(locked)}`);
+        if (r.status === 200 && r.json?.ok) return go(res, `/hoy?hecho=cambiar_se_queda&id=${encodeURIComponent(uid)}`);
+        return go(res, `/hoy?error=cambiar_se_queda&id=${encodeURIComponent(uid)}`);
       }
 
       if (path === '/decision/dejar-volver' && method === 'GET') {
@@ -677,13 +783,14 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
         const people = await store.getBannedLatest();
         const person = people.find(p => String(p.userId) === ver);
         if (!person) {
-          if (await lastSuccessDecision(ver, ['dejar_volver'])) return redirect(res, `/baneados?ver=${encodeURIComponent(ver)}&hecho=dejar_volver`);
+          const prev = await lastSuccessDecision(ver, ['dejar_volver']);
+          if (prev) return go(res, `/baneados?ver=${encodeURIComponent(ver)}&hecho=${prev.outcome === 'partial' ? 'dejar_volver_parcial' : 'dejar_volver'}`);
           throw new HttpError(404, 'not_banned');
         }
         const decMap = await store.getDecisionsFor([ver]);
         const baneoDecisions = (decMap.get(ver) || []).filter(d => Array.isArray(d.kinds) && d.kinds.includes(BAN_KIND));
         const lockedBy = decisionLockedBy({ decisions: baneoDecisions, kinds: [BAN_KIND], actorId: user.id });
-        if (lockedBy) return redirect(res, `/baneados?ver=${encodeURIComponent(ver)}&bloqueado=${encodeURIComponent(lockedBy)}`);
+        if (lockedBy) return go(res, `/baneados?ver=${encodeURIComponent(ver)}&bloqueado=${encodeURIComponent(lockedBy)}`);
         status = 200;
         return send(res, 200, securityHeaders('text/html; charset=utf-8'), views.decisionDejarVolverPage({ user, csrf, person, back: `/baneados?ver=${encodeURIComponent(ver)}` }));
       }
@@ -696,8 +803,9 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
         const people = await store.getBannedLatest();
         const person = people.find(p => String(p.userId) === ver);
         if (!person) {
-          if (await lastSuccessDecision(ver, ['dejar_volver'])) return redirect(res, `/baneados?ver=${encodeURIComponent(ver)}&hecho=dejar_volver`);
-          return redirect(res, `/baneados?ver=${encodeURIComponent(ver)}&error=dejar_volver`);
+          const prev = await lastSuccessDecision(ver, ['dejar_volver']);
+          if (prev) return go(res, `/baneados?ver=${encodeURIComponent(ver)}&hecho=${prev.outcome === 'partial' ? 'dejar_volver_parcial' : 'dejar_volver'}`);
+          return go(res, `/baneados?ver=${encodeURIComponent(ver)}&error=dejar_volver`);
         }
         let r;
         try {
@@ -707,10 +815,10 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
           r = { status: 502, json: null };
         }
         const locked = decisionLockedAnswer(r);
-        if (locked) return redirect(res, `/baneados?ver=${encodeURIComponent(ver)}&bloqueado=${encodeURIComponent(locked)}`);
-        if (r.status === 200 && r.json?.outcome === 'ok') return redirect(res, `/baneados?ver=${encodeURIComponent(ver)}&hecho=dejar_volver`);
-        if (r.status === 200 && r.json?.outcome === 'partial') return redirect(res, `/baneados?ver=${encodeURIComponent(ver)}&hecho=dejar_volver_parcial`);
-        return redirect(res, `/baneados?ver=${encodeURIComponent(ver)}&error=dejar_volver`);
+        if (locked) return go(res, `/baneados?ver=${encodeURIComponent(ver)}&bloqueado=${encodeURIComponent(locked)}`);
+        if (r.status === 200 && r.json?.outcome === 'ok') return go(res, `/baneados?ver=${encodeURIComponent(ver)}&hecho=dejar_volver`);
+        if (r.status === 200 && r.json?.outcome === 'partial') return go(res, `/baneados?ver=${encodeURIComponent(ver)}&hecho=dejar_volver_parcial`);
+        return go(res, `/baneados?ver=${encodeURIComponent(ver)}&error=dejar_volver`);
       }
 
       if (path === '/decision/que-siga-fuera' && method === 'POST') {
@@ -720,7 +828,7 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
         if (!/^\d{1,20}$/.test(uid)) throw new HttpError(400, 'bad_id');
         const people = await store.getBannedLatest();
         const person = people.find(p => String(p.userId) === uid);
-        if (!person) return redirect(res, `/baneados?ver=${encodeURIComponent(uid)}&error=que_siga_fuera`);
+        if (!person) return go(res, `/baneados?ver=${encodeURIComponent(uid)}&error=que_siga_fuera`);
         let r;
         try {
           r = await worker.decide({ ...actorPayload(user), targetUserId: uid, targetName: person.displayName || null, targetUsername: person.username || null, action: 'que_siga_fuera', kinds: [BAN_KIND], reason: 'que siga fuera' });
@@ -729,9 +837,9 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
           r = { status: 502, json: null };
         }
         const locked = decisionLockedAnswer(r);
-        if (locked) return redirect(res, `/baneados?ver=${encodeURIComponent(uid)}&bloqueado=${encodeURIComponent(locked)}`);
-        if (r.status === 200 && r.json?.ok) return redirect(res, `/baneados?ver=${encodeURIComponent(uid)}&hecho=que_siga_fuera`);
-        return redirect(res, `/baneados?ver=${encodeURIComponent(uid)}&error=que_siga_fuera`);
+        if (locked) return go(res, `/baneados?ver=${encodeURIComponent(uid)}&bloqueado=${encodeURIComponent(locked)}`);
+        if (r.status === 200 && r.json?.ok) return go(res, `/baneados?ver=${encodeURIComponent(uid)}&hecho=que_siga_fuera`);
+        return go(res, `/baneados?ver=${encodeURIComponent(uid)}&error=que_siga_fuera`);
       }
 
       if (path === '/personas/baseline' && method === 'GET') {
@@ -752,7 +860,7 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
         if (d.baseline) {
           // Ya está hecho: no se exime a los nuevos.
           status = 303;
-          return redirect(res, '/personas/baseline');
+          return go(res, '/personas/baseline');
         }
         const memberIds = d.missing.map(m => m.userId);
         const r = await store.setPresentationBaseline({
@@ -763,7 +871,7 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
         });
         detail = `baseline:${r.inserted}`;
         status = 303;
-        return redirect(res, `/personas?filtro=presentacion&hecho=${r.inserted}`);
+        return go(res, `/personas?filtro=presentacion&hecho=${r.inserted}`);
       }
 
       if (path === '/logout' && method === 'POST') {
@@ -772,7 +880,7 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
         await store.revokeSession(a.session.idHash);
         await store.logAudit({ actorId: user.id, actorUsername: user.username, actorName: user.displayName, action: 'logout', detail: {} });
         status = 303;
-        return redirect(res, '/entrada', { 'Set-Cookie': clearCookie() });
+        return go(res, '/entrada', { 'Set-Cookie': clearCookie() });
       }
 
       if (path.startsWith('/foto/') && method === 'GET') {

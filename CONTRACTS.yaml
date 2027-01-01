@@ -3643,12 +3643,14 @@ contracts:
       grupos (GET /chats/:id/banned, chats-banned.v2, professional y si no personal, por count);
       POST /internal/banned/deduce {userId} → suposición de motivo con LiteLLM local (fallo blando,
       caché 1 h, null sin modelo o sin mensajes); POST /internal/decisions/decide → ejecuta una decisión
-      de admin ya confirmada (se_queda, avisar, echar, dejar_volver, que_siga_fuera), con lock por
-      persona+acción para que dos clics o dos admins no repitan en Telegram, comprueba permiso,
-      candado de última palabra de Luca/Dani y destinatario, escribe sauvage_admin_decisions,
-      savage_actions (vía función 064) y moderation_audit; en dejar_volver crea tras el unban un enlace
-      de un solo uso y 24 h por grupo (chats-invite-create.v1) y lo guarda en la decisión para que la
-      ficha lo enseñe; GET /internal/photo/:userId → imagen del perfil por el
+      de admin ya confirmada (se_queda, avisar, echar, dejar_volver, que_siga_fuera,
+      cambiar_se_queda), con lock por persona+acción para que dos clics o dos admins no repitan en
+      Telegram, comprueba permiso, candado de última palabra de Luca/Dani y destinatario, escribe
+      sauvage_admin_decisions, savage_actions (vía función 064) y moderation_audit; «dejar volver» es
+      idempotente aunque la instantánea siga vieja y un parcial reintenta solo el grupo que falta; en
+      dejar_volver crea tras el unban un enlace de un solo uso y 24 h por grupo
+      (chats-invite-create.v1) y lo guarda en la decisión para que la ficha lo enseñe;
+      GET /internal/photo/:userId → imagen del perfil por el
       mismo camino que la pasada (professional por id; si no, personal primero por @usuario y luego por
       id tras calentar participantes, peticiones espaciadas en cola, reintento ante corte de red/5xx,
       espera corta de 429; jpeg/png/webp sniffed, ≤ 2 MiB; caché en memoria 16 MiB/500 invalidada

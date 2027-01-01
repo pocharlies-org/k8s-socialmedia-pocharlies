@@ -9,6 +9,10 @@ import {
   latestDecisionByAction,
   exemptionActorLabel,
   actorFromAction,
+  okChatsOf,
+  decisionStillCoversBan,
+  pendingBanChats,
+  kickedAfter,
   ECHAR_MOTIVES,
 } from '../lib/decisions.mjs';
 import { DANI_TELEGRAM_ID, LUCA_TELEGRAM_ID } from '../lib/verify-telegram.mjs';
@@ -92,4 +96,25 @@ test('cuenta eliminada y cobertura de motivos', () => {
   assert.equal(isDeletedMember({ display_name: 'Persona' }), false);
   assert.equal(decisionCoversKinds({ kinds: ['foto', 'presentacion'] }, ['foto', 'presentacion']), true);
   assert.equal(decisionCoversKinds({ kinds: ['foto'] }, ['foto', 'presentacion']), false);
+});
+
+test('baneo: cobertura de dejar volver y grupos pendientes', () => {
+  const dec = {
+    at: '2027-01-01T10:00:00Z', action: 'dejar_volver', outcome: 'partial',
+    chat_ids: ['-1003365295248', '-1003672565710'],
+    detail: { chats: [{ chatId: '-1003365295248', ok: true }, { chatId: '-1003672565710', ok: false }] },
+  };
+  const ok = okChatsOf(dec);
+  assert.equal(ok.has('-1003365295248'), true);
+  assert.equal(ok.has('-1003672565710'), false);
+  assert.equal(kickedAfter('2027-01-01T11:00:00Z', dec.at), true);
+  assert.equal(kickedAfter('2026-12-20T10:00:00Z', dec.at), false);
+  const person = { chats: ['-1003672565710'], entries: [{ chatId: '-1003672565710', kickedAt: '2026-12-20T10:00:00Z' }] };
+  assert.deepEqual(pendingBanChats(dec, person), ['-1003672565710']);
+  assert.equal(decisionStillCoversBan(dec, person), false);
+  // Si se vuelve a expulsar del grupo que ya estaba bien, vuelve a estar pendiente.
+  const re = { chats: ['-1003365295248'], entries: [{ chatId: '-1003365295248', kickedAt: '2027-01-01T11:00:00Z' }] };
+  assert.deepEqual(pendingBanChats(dec, re), ['-1003365295248']);
+  // Una decisión ok cubre a quien ya no está en la instantánea.
+  assert.equal(decisionStillCoversBan({ ...dec, outcome: 'ok' }, { chats: [], entries: [] }), true);
 });

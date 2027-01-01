@@ -6,7 +6,7 @@ import { createHmac } from 'node:crypto';
 import { HttpError, readJson, send } from './http.mjs';
 import { safeEqual } from './security.mjs';
 import { isEntitled, parseAllowedIds, verifyInitData, LUCA_TELEGRAM_ID, DANI_TELEGRAM_ID } from './verify-telegram.mjs';
-import { decisionLockedBy, photoDecision, decisionCoversKinds, kindsOverlap, isDeletedMember, ECHAR_MOTIVES, CASE_KINDS, BAN_KIND } from './decisions.mjs';
+import { decisionLockedBy, photoDecision, decisionCoversKinds, kindsOverlap, isDeletedMember, ECHAR_MOTIVES, CASE_KINDS, BAN_KIND, latestRelevantDecision, okChatsOf, pendingBanChats } from './decisions.mjs';
 
 const JSON_HEADERS = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
 
@@ -599,9 +599,14 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
     const kinds = cleanKinds(body.kinds);
     if (!Number.isSafeInteger(actorId) || actorId <= 0) throw new HttpError(400, 'bad_actor');
     if (!/^\d{1,20}$/.test(target)) throw new HttpError(400, 'bad_target');
-    if (!['se_queda', 'avisar', 'echar', 'dejar_volver', 'que_siga_fuera'].includes(action)) throw new HttpError(400, 'bad_action');
+    if (!['se_queda', 'avisar', 'echar', 'dejar_volver', 'que_siga_fuera', 'cambiar_se_queda'].includes(action)) throw new HttpError(400, 'bad_action');
     if (!kinds.length) throw new HttpError(400, 'bad_kinds');
-    const allowedKinds = action === 'dejar_volver' || action === 'que_siga_fuera' ? [BAN_KIND] : [...CASE_KINDS, 'problema'];
+    const allowedKinds =
+      action === 'dejar_volver' || action === 'que_siga_fuera'
+        ? [BAN_KIND]
+        : action === 'cambiar_se_queda'
+          ? [...CASE_KINDS]
+          : [...CASE_KINDS, 'problema'];
     if (!kinds.every(k => allowedKinds.includes(k))) throw new HttpError(400, 'bad_kinds');
 
     const admins = await fetchAdminIds();
@@ -694,6 +699,11 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
 
       let finalChatIds = action === 'echar' ? (bothGroups ? [cfg.verifiedChatId, cfg.openChatId].filter((v, i, a) => a.indexOf(v) === i) : [chatId]) : [];
       let chatsToRun = finalChatIds;
+      let dejarPrior = null;
+      let dejarPending = [];
+      let dejarKeptResults = [];
+      let dejarKeptLinks = [];
+      let cambiarPrior = null;
 
       if (action === 'avisar') {
         const nowMs = Number(now());
@@ -703,23 +713,23 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
           .at(-1);
         if (prior) return duplicateOf(prior);
       } else if (action === 'se_queda') {
-        const prior = decisions
+        // Solo es duplicado si la última decisión relevante sigue siendo el
+        // «se queda» (puede haberse cambiado con cambiar_se_queda).
+        const latest = latestRelevantDecision(decisions, kinds);
+        if (latest?.action === 'se_queda' && latest.outcome === 'ok' && decisionCoversKinds(latest, kinds)) return duplicateOf(latest);
+      } else if (action === 'cambiar_se_queda') {
+        const latest = latestRelevantDecision(decisions, kinds);
+        if (latest?.action === 'cambiar_se_queda' && latest.outcome === 'ok' && decisionCoversKinds(latest, kinds)) return duplicateOf(latest);
+        cambiarPrior = decisions
           .filter(d => d.action === 'se_queda' && d.outcome === 'ok' && decisionCoversKinds(d, kinds))
           .at(-1);
-        if (prior) return duplicateOf(prior);
+        if (!cambiarPrior) throw new HttpError(409, 'no_se_queda');
       } else if (action === 'echar') {
         const prior = decisions
           .filter(d => kindsOverlap(d, kinds) && d.action === 'echar' && (d.outcome === 'ok' || d.outcome === 'partial'))
           .at(-1);
         if (prior) {
-          const okChats = new Set(
-            (Array.isArray(prior.detail?.chats) ? prior.detail.chats : [])
-              .filter(r => r && r.ok)
-              .map(r => String(r.chatId))
-          );
-          if (prior.outcome === 'ok' && Array.isArray(prior.chat_ids)) {
-            for (const c of prior.chat_ids) okChats.add(String(c));
-          }
+          const okChats = okChatsOf(prior);
           chatsToRun = finalChatIds.filter(c => !okChats.has(String(c)));
           if (!chatsToRun.length) return duplicateOf(prior);
         }
@@ -729,6 +739,23 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
           .filter(d => kindsOverlap(d, kinds) && d.action === 'que_siga_fuera' && d.outcome === 'ok')
           .at(-1);
         if (prior) return duplicateOf(prior);
+      } else if (action === 'dejar_volver') {
+        dejarPrior =
+          decisions
+            .filter(d => kindsOverlap(d, [BAN_KIND]) && d.action === 'dejar_volver' && (d.outcome === 'ok' || d.outcome === 'partial'))
+            .at(-1) || null;
+        dejarPending = pendingBanChats(dejarPrior, person);
+        // La instantánea puede seguir enseñando a la persona aunque el unban
+        // ya se hizo: si no queda nada pendiente, es un duplicado y no vuelve
+        // a llamar a Telegram ni crea otro enlace.
+        if (!dejarPending.length) {
+          if (dejarPrior) return duplicateOf(dejarPrior);
+          throw new HttpError(409, 'not_banned');
+        }
+        const pendingSet = new Set(dejarPending.map(String));
+        dejarKeptResults = (Array.isArray(dejarPrior?.detail?.chats) ? dejarPrior.detail.chats : []).filter(r => r && r.ok && !pendingSet.has(String(r.chatId)));
+        dejarKeptLinks = (Array.isArray(dejarPrior?.detail?.links) ? dejarPrior.detail.links : []).filter(l => l && !pendingSet.has(String(l.chatId)));
+        finalChatIds = [...new Set([...dejarKeptResults.map(r => String(r.chatId)), ...dejarPending.map(String)])];
       }
 
       const lockedBy = decisionLockedBy({ decisions, kinds, legacyActor, actorId });
@@ -749,6 +776,7 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
       const detail = { kinds, targetName, targetUsername };
       let outcome = 'error';
       let error = null;
+      let runChatIds = action === 'dejar_volver' ? dejarPending : chatsToRun;
       try {
         if (action === 'se_queda') {
           const actorLabel = actorActionLabel(actorId, actorName);
@@ -758,6 +786,17 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
           }
           if (kinds.includes('presentacion')) {
             await store.addPresentationExemption({ userId: target, reason: `se_queda:${String(actorName || (Number(actorId) === DANI_TELEGRAM_ID ? 'Dani' : Number(actorId) === LUCA_TELEGRAM_ID ? 'Luca' : 'un admin'))}`, actorId });
+            detail.presentacion = true;
+          }
+          outcome = 'ok';
+        } else if (action === 'cambiar_se_queda') {
+          const actorLabel = actorActionLabel(actorId, actorName);
+          if (kinds.includes('foto')) {
+            await store.addSavageAction({ userId: target, action: 'candidato', confirmed: false, motivo: `cambio_se_queda:${actorLabel}` });
+            detail.foto = true;
+          }
+          if (kinds.includes('presentacion')) {
+            await store.deletePresentationExemption(target);
             detail.presentacion = true;
           }
           outcome = 'ok';
@@ -774,9 +813,8 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
             error = await errCodeFromResponse(r);
           }
         } else if (action === 'dejar_volver') {
-          const chats = person ? [...new Set(person.chats.map(String))] : [];
+          const chats = dejarPending;
           if (!chats.length) throw new HttpError(409, 'not_banned');
-          finalChatIds = chats;
           const results = [];
           for (const cid of chats) {
             const auditId = await store.moderationOpen({ actor: String(actorId), chatId: cid, targetUserId: target, action: 'unban', reason: reason || null });
@@ -792,18 +830,22 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
             await store.moderationClose({ id: auditId, outcome: ok ? 'ok' : (err || 'error'), telegramError: ok ? null : err }).catch(() => {});
             results.push({ chatId: cid, ok, error: err });
           }
-          detail.chats = results;
+          const allResults = [...dejarKeptResults, ...results];
+          detail.chats = allResults;
           const okCount = results.filter(r => r.ok).length;
-          outcome = okCount === results.length ? 'ok' : okCount ? 'partial' : 'error';
-          if (!okCount) error = 'unban_failed';
+          const allOk = allResults.length > 0 && allResults.every(r => r.ok);
+          outcome = allOk ? 'ok' : allResults.some(r => r.ok) ? 'partial' : 'error';
+          if (!okCount && !dejarKeptResults.some(r => r.ok)) error = 'unban_failed';
           if (okCount) {
             await store.addSavageAction({ userId: target, action: 'unban', confirmed: true, motivo: `dejar_volver:${String(actorName || actorId)}` }).catch(e => log.error(`savage_actions unban falló: ${e.message}`));
             for (const r of results.filter(x => x.ok)) {
               await refreshBannedChat(r.chatId).catch(e => log.error(`banned refresh ${r.chatId} tras dejar volver falló: ${e.message}`));
             }
+          }
+          if (okCount) {
             // El enlace se crea SOLO aquí, después de confirmar y quitar el bloqueo:
             // uno por grupo, de un solo uso y con caducidad (24 h por defecto).
-            const links = [];
+            const links = [...dejarKeptLinks];
             const linkErrors = [];
             for (const r of results.filter(x => x.ok)) {
               try {
@@ -819,6 +861,8 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
             }
             detail.links = links;
             if (linkErrors.length) detail.linkErrors = linkErrors;
+          } else if (dejarKeptLinks.length) {
+            detail.links = dejarKeptLinks;
           }
         } else if (action === 'echar') {
           const chats = chatsToRun;
@@ -873,7 +917,7 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
         log.error(`audit decision falló: ${e.message}`);
       }
       if (action === 'echar' || action === 'dejar_volver') {
-        for (const cid of finalChatIds) if (!(detail.chats || []).some(c => c.chatId === cid)) detail.chats = [...(detail.chats || []), { chatId: cid, ok: false, error }];
+        for (const cid of runChatIds) if (!(detail.chats || []).some(c => c.chatId === cid)) detail.chats = [...(detail.chats || []), { chatId: cid, ok: false, error }];
       }
       return { ok: outcome === 'ok', outcome, id: decisionId, action, error, detail };
     });

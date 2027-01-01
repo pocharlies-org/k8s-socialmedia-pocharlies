@@ -113,6 +113,14 @@ GRANT SELECT, INSERT, DELETE ON sauvage_banned_snapshot TO sauvage_admin;
 GRANT USAGE, SELECT ON SEQUENCE
   sauvage_admin_access_log_id_seq, sauvage_admin_audit_id_seq
 TO sauvage_admin;
+-- Si la 064 ya estaba aplicada (o para repetir sus permisos):
+GRANT SELECT, INSERT, UPDATE ON sauvage_admin_decisions TO sauvage_admin;
+GRANT USAGE, SELECT ON SEQUENCE sauvage_admin_decisions_id_seq TO sauvage_admin;
+GRANT EXECUTE ON FUNCTION
+  sauvage_admin_add_savage_action(text, text, boolean, text),
+  sauvage_admin_moderation_open(text, text, text, text, text),
+  sauvage_admin_moderation_close(bigint, text, text)
+TO sauvage_admin;
 ```
 
 El rol no recibe permisos sobre `messages`,
@@ -254,14 +262,20 @@ se registra también en `sauvage_admin_audit`.
   «Se queda» guarda la excepción de foto en `savage_actions` (la única verdad
   de las decisiones de foto) y la de presentación en
   `sauvage_admin_exemptions`; no llama a Telegram y quita la tarjeta entera
-  (con todos sus motivos) y baja el número del título. «Avisar» enseña el
+  (con todos sus motivos) y baja el número del título. Se puede cambiar con
+  «Cambiar» (aviso de resultado y Personas; acción `cambiar_se_queda`): quita
+  la excepción/exención y devuelve la persona a Hoy, con permiso. «Avisar» enseña el
   texto exacto y editable antes de confirmar y lo manda por privado desde
   @sauvageadminbot; si no se entrega, dice «No se le ha podido avisar.» y no
   se marca como hecho. Una cuenta eliminada de Telegram no enseña «Avisar».
   «Echar» enseña qué va a pasar, pide un motivo de la lista
   («Sin foto o no se le ve la cara», …) y ofrece «Echar de los dos grupos» sin
   marcar. Tras «Avisar» la tarjeta se esconde 7 días y vuelve con «Se le
-  avisó hace 7 días y sigue igual.»; no se avisa sola.
+  avisó hace 7 días y sigue igual.»; no se avisa sola. Un «Echar» parcial deja
+  la tarjeta en Hoy, dice en qué grupo sigue y la confirmación apunta al grupo
+  que falta. Una «Se queda» de un admin que no sea Luca/Dani también se puede
+  cambiar; el candado va en Personas y la atribución de la exención usa el
+  actor real.
 - **Baneados** (`GET/POST /decision/dejar-volver`,
   `POST /decision/que-siga-fuera`): la ficha ofrece «Dejar volver» y «Que
   siga fuera». «Dejar volver» explica antes de confirmar que quita el bloqueo
@@ -271,8 +285,11 @@ se registra también en `sauvage_admin_audit`.
   24 h; nunca el fijo del grupo) por cada grupo donde lo quitó y lo guarda en
   la decisión para que la ficha lo muestre copiable; la web no lo envía. Solo
   quita el bloqueo donde consta el baneo, con `moderation_audit` abierto antes
-  y cerrado al aceptar el conector. «Que siga fuera» solo guarda el no. La
-  ficha muestra el resultado.
+  y cerrado al aceptar el conector. Un resultado parcial dice en qué grupo
+  puede volver y en cuál sigue fuera, conserva el enlace bueno y deja «Dejar
+  volver» para el que falta; si la persona vuelve a ser expulsada después, la
+  ficha muestra los botones otra vez (no «Ya puede volver»). «Que siga fuera»
+  solo guarda el no. La ficha muestra el resultado.
 - **Última palabra**: si la última decisión relevante es de Luca o Dani, otro
   admin no ve la tarjeta en Hoy y en Personas ve el candado («Lo decidió Luca.
   Solo Luca o Dani pueden cambiarlo.»); el worker rechaza la acción
@@ -281,7 +298,9 @@ se registra también en `sauvage_admin_audit`.
 - **Sin dobles**: el worker toma un advisory lock de Postgres por persona y
   acción; dos clics, una recarga o dos admins a la vez se serializan y el
   segundo recibe la decisión del primero (`duplicate: true`) sin volver a
-  llamar a Telegram. Un aviso no se repite dentro de los 7 días.
+  llamar a Telegram. Un aviso no se repite dentro de los 7 días; un «dejar
+  volver» ya hecho no repite unbans ni crea otro enlace aunque la instantánea
+  siga vieja; un «echar» parcial reintenta solo el grupo pendiente.
 - **Rutas internas del worker** (`POST /internal/decisions/decide`, con
   `SAUVAGE_INTERNAL_TOKEN`): la web solo manda la petición después del POST
   confirmado; el worker valida permiso, candado, destinatario y campos antes

@@ -69,3 +69,5 @@ a.chip[aria-current=true]{color:#fff}
 .enlace-copiar{user-select:all;word-break:break-all;font-size:16px}
 .dijo.candado-fila{display:inline-flex;align-items:center;gap:6px;margin-top:4px}
 .dijo.candado-fila .ico{width:16px;height:16px;flex:0 0 auto}
+
+.cambiar-fila{display:inline-block;margin-top:8px}

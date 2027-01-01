@@ -848,7 +848,11 @@ export function createRouter(
           res.json(result);
         } catch (e) {
           logger.error(`Error creating Telegram chat invite: ${String(e)}`);
-          res.status(500).json({ error: String(e) });
+          const status = (e as { statusCode?: number }).statusCode === 400 ? 400 : 500;
+          res.status(status).json({
+            error: String(e),
+            ...(status === 400 ? { failureClass: 'invalid_request' } : {}),
+          });
         }
       })();
     }

@@ -179,7 +179,10 @@ export function hoyPage(d) {
   <div class="tarjeta"><div class="pila"><h3>Sauvage Club</h3><p>${msgCount(yesterday.open)}</p></div></div></section>`
     : '';
   const privado = `<p class="apoyo privacidad">${icon('eye-slash')}<span>Aquí hay cosas privadas de la gente. No las enseñes ni las reenvíes.</span></p>`;
-  const flashHtml = flash ? `<div class="nota ${flash.kind === 'error' ? 'roja' : ''}" role="${flash.kind === 'error' ? 'alert' : 'status'}">${icon(flash.kind === 'error' ? 'warning' : 'check-circle')}<div>${esc(flash.text)}</div></div>` : '';
+  const cambio = flash?.change
+    ? `<form method="post" action="/decision/cambiar-se-queda" class="cambiar-fila"><input type="hidden" name="csrf" value="${esc(csrf)}"><input type="hidden" name="userId" value="${esc(flash.change.userId)}"><input type="hidden" name="kinds" value="${esc((flash.change.kinds || []).join(','))}"><button class="btn corto" type="submit">Cambiar</button></form>`
+    : '';
+  const flashHtml = flash ? `<div class="nota ${flash.kind === 'error' ? 'roja' : ''}" role="${flash.kind === 'error' ? 'alert' : 'status'}">${icon(flash.kind === 'error' ? 'warning' : 'check-circle')}<div>${esc(flash.text)}${cambio}</div></div>` : '';
 
   const body = `<div class="ancho pila gr"><header><h1 tabindex="-1">${esc(tit)}</h1><p class="apoyo">${sub}</p></header>${flashHtml}<div class="pila">${cuerpo}</div>${resumen}${privado}</div>`;
   return layout({ title: tit, body, user, current: 'hoy', csrf });
@@ -225,12 +228,16 @@ export function personasPage(d) {
       ].join('');
       let stayTag = '';
       if (p.stay) stayTag = `<span class="dijo">Se queda porque lo dijo ${esc(p.stay.actor || 'un admin')}</span>`;
-      else if (p.exempt && !p.hasPres) stayTag = `<span class="dijo">Se queda sin presentarse porque lo dijo ${esc(exemptionActorLabel(p.exempt, baselineBy))}</span>`;
+      else if (p.exempt && !p.hasPres) stayTag = `<span class="dijo">Se queda sin presentarse porque lo dijo ${esc(exemptionActorLabel(p.exemption, baselineBy))}</span>`;
       const lock = d.lockedByByUser instanceof Map ? d.lockedByByUser.get(String(p.userId)) : null;
       const lockTag = lock
         ? `<span class="dijo candado-fila">${icon('lock-simple')} Lo decidió ${esc(lock)}. Solo Luca o Dani pueden cambiarlo.</span>`
         : '';
-      return `<div class="fila" id="p-${esc(p.userId)}">${photoDiv(p.userId, p.m, 'm')}<div><b>${esc(p.name)}</b><span class="sino">${tags}</span>${stayTag}${lockTag}</div></div>`;
+      const seQueda = d.seQuedaByUser instanceof Map ? d.seQuedaByUser.get(String(p.userId)) : null;
+      const cambiar = seQueda && !lock
+        ? `<form method="post" action="/decision/cambiar-se-queda" class="cambiar-fila"><input type="hidden" name="csrf" value="${esc(csrf)}"><input type="hidden" name="userId" value="${esc(p.userId)}"><input type="hidden" name="kinds" value="${esc((seQueda.kinds || []).join(','))}"><button class="btn corto" type="submit">Cambiar</button></form>`
+        : '';
+      return `<div class="fila" id="p-${esc(p.userId)}">${photoDiv(p.userId, p.m, 'm')}<div><b>${esc(p.name)}</b><span class="sino">${tags}</span>${stayTag}${lockTag}${cambiar}</div></div>`;
     })
     .join('');
 
@@ -386,6 +393,8 @@ export function baneadoDetailPage({ user, csrf, person, motivo, chats, messages,
     : `<div class="nota">${icon('chat-circle-dots')}<div>No tenemos mensajes suyos guardados en los grupos.</div></div>`;
 
   const esDejarVolver = latestDecision?.action === 'dejar_volver' && (latestDecision.outcome === 'ok' || latestDecision.outcome === 'partial');
+  const esDejarVolverOk = esDejarVolver && latestDecision.outcome === 'ok';
+  const esDejarVolverParcial = esDejarVolver && latestDecision.outcome === 'partial';
   const esQueSiga = latestDecision?.action === 'que_siga_fuera' && latestDecision.outcome === 'ok';
   let estado = '';
   if (esDejarVolver) {
@@ -396,13 +405,23 @@ export function baneadoDetailPage({ user, csrf, person, motivo, chats, messages,
           return `<div class="pila"><p><b>Enlace de un solo uso para ${esc(grupo)}</b>${l.expiresAt ? ` <span class="apoyo">(caduca el ${esc(formatDateTimeYearMadrid(l.expiresAt))})</span>` : ''}</p><p class="carta enlace-copiar" id="enlace-${esc(l.chatId)}">${esc(l.link)}</p><button type="button" class="btn corto" data-copiar="${esc(l.link)}">Copiar enlace</button><p class="apoyo">La web no lo envía: mándaselo tú. Solo vale para una persona.</p></div>`;
         }).join('')
       : `<p class="apoyo">No se ha podido conseguir el enlace. Pídeselo al conector o crea uno desde Telegram.</p>`;
-    estado = `<div class="nota">${icon('check-circle')}<div><b>Ya puede volver.</b><p>${esc(latestDecision.actor_name || 'Un admin')} le quitó el bloqueo ${latestDecision.at ? `el ${esc(formatDateTimeYearMadrid(latestDecision.at))}` : ''}. No se le envió ningún aviso.</p></div></div>
+    if (esDejarVolverOk) {
+      estado = `<div class="nota">${icon('check-circle')}<div><b>Ya puede volver.</b><p>${esc(latestDecision.actor_name || 'Un admin')} le quitó el bloqueo ${latestDecision.at ? `el ${esc(formatDateTimeYearMadrid(latestDecision.at))}` : ''}. No se le envió ningún aviso.</p></div></div>
 <section class="pila"><h2>Si hace falta el enlace</h2>${linkHtml}</section>`;
+    } else {
+      const results = Array.isArray(latestDecision.detail?.chats) ? latestDecision.detail.chats : [];
+      const okIds = results.filter(r => r?.ok).map(r => String(r.chatId));
+      const leftIds = results.filter(r => r && !r.ok).map(r => String(r.chatId));
+      const okNames = okIds.map(chatName).join(' y ');
+      const leftNames = leftIds.map(chatName).join(' y ');
+      const enlaces = links.length ? `<section class="pila"><h2>Si hace falta el enlace</h2>${linkHtml}</section>` : '';
+      estado = `<div class="nota ambar">${icon('warning')}<div><b>Sigue expulsado de ${esc(leftNames || 'algún grupo')}.</b><p>${okNames ? `Ya puede volver a ${esc(okNames)}. ` : ''}Pulsa «Dejar volver» para terminar. No se le ha enviado ningún aviso.</p></div></div>${enlaces}`;
+    }
   } else if (esQueSiga) {
     estado = `<div class="nota">${icon('prohibit')}<div><b>Decidieron que siga fuera.</b><p>${esc(latestDecision.actor_name || 'Un admin')}${latestDecision.at ? ` · ${esc(formatDateTimeYearMadrid(latestDecision.at))}` : ''}. No se le ha quitado el bloqueo.</p></div></div>`;
   }
   let acciones = '';
-  if (!esDejarVolver) {
+  if (!esDejarVolverOk) {
     if (lockedBy) {
       acciones = `<div class="nota candado">${icon('lock-simple')}<div><b>Lo decidió ${esc(lockedBy)}.</b> Solo Luca o Dani pueden cambiarlo.</div></div>`;
     } else {
@@ -424,7 +443,7 @@ export function decisionAvisoPage({ user, csrf, targetId, name, kinds, text, bac
   const body = `<div class="ancho pila gr"><header><a class="volver" href="${esc(back)}">${icon('arrow-left')}Volver</a><h1 tabindex="-1">¿Avisar a ${esc(name)}?</h1></header>
 <section class="pila"><h2>Este es el mensaje, tal cual le llega</h2>
 <form method="post" action="/decision/avisar" class="pila"><input type="hidden" name="csrf" value="${esc(csrf)}"><input type="hidden" name="userId" value="${esc(targetId)}">
-<label class="sr" for="texto-aviso">Texto del aviso</label><textarea id="texto-aviso" name="text" maxlength="2000" required>${esc(text)}</textarea>
+<label class="sr" for="texto-aviso">Texto del aviso</label><textarea id="texto-aviso" name="text" maxlength="2000" rows="8" required>${esc(text)}</textarea>
 <p class="apoyo">Lo manda Sauvage por privado desde @sauvageadminbot. Nadie más del grupo lo ve. Puedes cambiar el texto antes de enviarlo.</p>
 <div class="pila"><button class="btn si" type="submit">Avisar a ${esc(name)}</button><a class="btn" href="${esc(back)}">No avisar</a></div></form></section>
 ${privado()}</div>`;

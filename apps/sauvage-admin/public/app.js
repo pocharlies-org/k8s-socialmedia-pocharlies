@@ -158,6 +158,18 @@
       });
   }
 
+  // S4: el cuadro del aviso crece con el texto para que se lea entero antes
+  // de confirmar, también en móvil y con letra grande.
+  document.querySelectorAll('textarea').forEach(function (ta) {
+    function ajustar() {
+      ta.style.height = 'auto';
+      ta.style.height = ta.scrollHeight + 2 + 'px';
+    }
+    ajustar();
+    ta.addEventListener('input', ajustar);
+    window.addEventListener('resize', ajustar);
+  });
+
   // S4: copiar el enlace de invitación sin enviarlo.
   document.querySelectorAll('[data-copiar]').forEach(function (btn) {
     btn.addEventListener('click', function () {

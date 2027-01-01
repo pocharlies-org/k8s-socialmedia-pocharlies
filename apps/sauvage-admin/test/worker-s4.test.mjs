@@ -288,3 +288,69 @@ test('worker S4: una cuenta eliminada no se puede avisar', async () => {
     assert.equal(conn.postCalls.some(c => c.url.includes('/messages/')), false);
   });
 });
+
+test('worker S4: dejar volver no repite ni crea otro enlace si la instantánea sigue vieja', async () => {
+  await withWorker({}, async ({ post, store, conn }) => {
+    const first = await post('/internal/decisions/decide', { ...actor(), targetUserId: '501', action: 'dejar_volver', kinds: ['baneo'], reason: 'dejar volver' });
+    assert.equal((await first.json()).outcome, 'ok');
+    // La instantánea vieja sigue teniendo a la persona: una recarga no repite.
+    const second = await post('/internal/decisions/decide', { ...actor(), targetUserId: '501', action: 'dejar_volver', kinds: ['baneo'], reason: 'dejar volver' });
+    const j = await second.json();
+    assert.equal(j.duplicate, true);
+    assert.equal(j.outcome, 'ok');
+    assert.equal(conn.postCalls.filter(c => c.url.includes('/unban')).length, 1, 'un solo unban');
+    assert.equal(conn.postCalls.filter(c => c.url.includes('/invite-create')).length, 1, 'un solo enlace');
+    assert.equal(store.decisions.length, 1, 'una sola decisión');
+  });
+});
+
+test('worker S4: dejar volver parcial reintenta solo el grupo que falta y conserva el enlace bueno', async () => {
+  const store = makeStore();
+  store.bannedSnapshots.push({ snapshot_at: new Date('2027-01-01T07:00:00Z'), chatId: OPEN, userId: '501', username: 'baneada', displayName: 'Persona Baneada', kickedById: '1', kickedByName: 'Admin', kickedByUsername: null, kickedAt: '2026-12-20T10:00:00Z' });
+  const unbanFails = [OPEN];
+  const conn = fakeConnector({ unbanFails });
+  await withWorker({ store, conn }, async ({ post }) => {
+    const a = await post('/internal/decisions/decide', { ...actor(), targetUserId: '501', action: 'dejar_volver', kinds: ['baneo'], reason: 'dejar volver' });
+    const ja = await a.json();
+    assert.equal(ja.outcome, 'partial');
+    assert.equal(ja.detail.links.length, 1);
+    assert.equal(ja.detail.links[0].chatId, VERIFIED);
+    assert.equal(conn.postCalls.filter(c => c.url.includes('/unban')).length, 2);
+    unbanFails.length = 0;
+    const b = await post('/internal/decisions/decide', { ...actor(), targetUserId: '501', action: 'dejar_volver', kinds: ['baneo'], reason: 'dejar volver' });
+    const jb = await b.json();
+    assert.equal(jb.outcome, 'ok');
+    assert.equal(jb.duplicate, undefined);
+    const unbans = conn.postCalls.filter(c => c.url.includes('/unban'));
+    assert.equal(unbans.length, 3, 'solo se reintenta el grupo que faltaba');
+    assert.match(unbans[2].url, /-1003672565710\/unban/);
+    assert.equal(jb.detail.chats.length, 2);
+    assert.equal(jb.detail.chats.every(r => r.ok), true);
+    assert.deepEqual(jb.detail.links.map(l => l.chatId).sort(), [OPEN, VERIFIED].sort());
+    assert.equal(conn.postCalls.filter(c => c.url.includes('/invite-create')).length, 2);
+  });
+});
+
+test('worker S4: cambiar «Se queda» lo devuelve a Hoy y solo con permiso', async () => {
+  await withWorker({}, async ({ post, store }) => {
+    await post('/internal/decisions/decide', { ...actor(), targetUserId: '10', action: 'se_queda', kinds: ['foto', 'presentacion'], reason: 'x' });
+    assert.equal(store.exemptions.length, 1);
+    const r = await post('/internal/decisions/decide', { ...actor(), targetUserId: '10', action: 'cambiar_se_queda', kinds: ['foto', 'presentacion'], reason: 'cambiar se queda' });
+    const j = await r.json();
+    assert.equal(j.outcome, 'ok');
+    assert.equal(store.decisions.at(-1).action, 'cambiar_se_queda');
+    assert.equal(store.exemptions.length, 0);
+    assert.equal(store.savageActionLog.at(-1).action, 'candidato');
+    const dup = await post('/internal/decisions/decide', { ...actor(), targetUserId: '10', action: 'cambiar_se_queda', kinds: ['foto', 'presentacion'], reason: 'cambiar se queda' });
+    assert.equal((await dup.json()).duplicate, true);
+    assert.equal(store.decisions.filter(d => d.action === 'cambiar_se_queda').length, 1);
+  });
+  const cfg = makeCfg({ allowedIdsRaw: `${LUCA},${OTHER}` });
+  await withWorker({ cfg, conn: fakeConnector({ admins: [LUCA, OTHER] }) }, async ({ post, store }) => {
+    await post('/internal/decisions/decide', { ...actor(LUCA, 'Luca'), targetUserId: '10', action: 'se_queda', kinds: ['foto'], reason: 'x' });
+    const no = await post('/internal/decisions/decide', { ...actor(OTHER, 'Marta'), targetUserId: '10', action: 'cambiar_se_queda', kinds: ['foto'], reason: 'cambiar se queda' });
+    assert.equal(no.status, 403);
+    assert.match((await no.json()).error, /locked_last_word:Luca/);
+    assert.equal(store.decisions.filter(d => d.action === 'cambiar_se_queda').length, 0);
+  });
+});

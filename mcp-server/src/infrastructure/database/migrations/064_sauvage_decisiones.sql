@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS sauvage_admin_decisions (
   actor_name text,
   actor_username text,
   target_user_id bigint NOT NULL,
-  action text NOT NULL CHECK (action IN ('se_queda', 'avisar', 'echar', 'dejar_volver', 'que_siga_fuera')),
+  action text NOT NULL CHECK (action IN ('se_queda', 'avisar', 'echar', 'dejar_volver', 'que_siga_fuera', 'cambiar_se_queda')),
   kinds text[] NOT NULL DEFAULT '{}',
   reason text,
   text text,

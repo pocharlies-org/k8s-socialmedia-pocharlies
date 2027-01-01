@@ -207,7 +207,7 @@ export function isLastWordActor(telegramId) {
 
 // ---- Decisiones de la web (INFRA-2502, S4) ----
 
-export const DECISION_ACTIONS = ['se_queda', 'avisar', 'echar', 'dejar_volver', 'que_siga_fuera'];
+export const DECISION_ACTIONS = ['se_queda', 'avisar', 'echar', 'dejar_volver', 'que_siga_fuera', 'cambiar_se_queda'];
 export const CASE_KINDS = ['foto', 'presentacion'];
 export const BAN_KIND = 'baneo';
 export const ECHAR_MOTIVES = [
@@ -338,4 +338,45 @@ export function exemptionActorLabel(exemption, fallback = 'un admin') {
   const r = String(exemption?.reason || '');
   if (r.startsWith('se_queda:')) return r.slice('se_queda:'.length).trim() || fallback;
   return fallback;
+}
+
+/** Grupos en los que una decisión de moderación (echar / dejar volver) tuvo éxito. */
+export function okChatsOf(decision) {
+  const ok = new Set();
+  for (const r of decision?.detail?.chats || []) if (r && r.ok) ok.add(String(r.chatId));
+  if (decision?.outcome === 'ok' && Array.isArray(decision?.chat_ids)) {
+    for (const c of decision.chat_ids) ok.add(String(c));
+  }
+  return ok;
+}
+
+/** ¿La entrada de la instantánea es una expulsión posterior a la decisión? */
+export function kickedAfter(kickedAt, decisionAt) {
+  const k = Date.parse(kickedAt);
+  const d = Date.parse(decisionAt);
+  return Number.isFinite(k) && Number.isFinite(d) && k > d;
+}
+
+/**
+ * ¿Una decisión de «dejar volver» sigue valiendo para la instantánea actual?
+ * No vale si la persona vuelve a estar expulsada con una fecha posterior.
+ */
+export function decisionStillCoversBan(decision, person) {
+  if (!decision || decision.action !== 'dejar_volver') return false;
+  if (decision.outcome !== 'ok' && decision.outcome !== 'partial') return false;
+  const ok = okChatsOf(decision);
+  const entries = Array.isArray(person?.entries) ? person.entries : [];
+  if (!entries.length) return decision.outcome === 'ok';
+  return entries.every(e => ok.has(String(e.chatId)) && !kickedAfter(e.kickedAt, decision.at));
+}
+
+/**
+ * Grupos que siguen pendientes de quitar el bloqueo: los que no quedaron
+ * resueltos en la última decisión o que se volvieron a expulsar después.
+ */
+export function pendingBanChats(prior, person) {
+  const ok = okChatsOf(prior);
+  const entries = Array.isArray(person?.entries) ? person.entries : [];
+  const chats = entries.length ? entries.map(e => ({ chatId: String(e.chatId), kickedAt: e.kickedAt })) : (person?.chats || []).map(c => ({ chatId: String(c), kickedAt: null }));
+  return chats.filter(e => !(ok.has(e.chatId) && !kickedAfter(e.kickedAt, prior?.at))).map(e => e.chatId);
 }
