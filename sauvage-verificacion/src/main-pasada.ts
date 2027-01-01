@@ -1,5 +1,6 @@
 import { Pool } from 'pg';
 import { configDesdeEntorno, ejecutarPasada } from './pasada';
+import { describirError } from './conector-espera';
 
 /**
  * Entrada del CronJob (lanzada por la sesion de opencode):
@@ -16,6 +17,6 @@ async function main(): Promise<void> {
 }
 
 main().catch(e => {
-  console.error(`pasada fallo: ${String(e)}`);
+  console.error(`pasada fallo: ${describirError(e)}`);
   process.exit(1);
 });

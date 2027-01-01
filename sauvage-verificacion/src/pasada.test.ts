@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { ejecutarPasada } from './pasada';
-import { configBase, dbFalsa, ejecutarConLogsSilenciados, fetchTelegram } from './test-harness';
+import { configBase, dbFalsa, ejecutarConLogsSilenciados, fetchTelegram, respuestaSalud } from './test-harness';
 
 /**
  * INFRA-745 (qa, 70-qa.md de INFRA-125): el barrido se topaba a la primera
@@ -91,6 +91,7 @@ test('INFRA-1655: la cara en la foto secundaria da cara (el miembro no es expuls
   const cfg = configBase();
   const vision: string[] = [];
   const fetchImpl = async (url: string, init?: { body?: string }) => {
+    if (url.endsWith('/health')) return respuestaSalud();
     if (url.includes('/photos')) {
       return {
         status: 200,
@@ -144,6 +145,7 @@ test('INFRA-1777: el bot @sauvageadminbot (8425738595) no se audita (ni fotos ni
 test('INFRA-1831: un 403 por privacidad no cuenta como «sin fotos visibles» (no_auditar, no dudoso)', async () => {
   const db = dbFalsa();
   const fetchImpl = async (url: string) => {
+    if (url.endsWith('/health')) return respuestaSalud();
     if (url.includes('/photos')) return { status: 403, text: async () => '{"error":"Photos not visible (privacy)"}' };
     if (url.includes('/participants')) {
       return {
@@ -176,6 +178,7 @@ test('INFRA-1950: respaldo personal por username y por id, y la causa real cuand
   const conFoto = { status: 200, text: async () => JSON.stringify({ photos: [{ data: 'Rk9UTw==', size: 4 }] }) };
   const fetchImpl = async (url: string) => {
     llamadas.push(url);
+    if (url.endsWith('/health')) return respuestaSalud();
     const personal = url.startsWith('http://personal.local');
     if (url.includes('/participants')) {
       if (personal) cacheCaliente = true;
@@ -228,6 +231,7 @@ test('INFRA-2496: @SauvagePunisherBot y los administradores no se auditan (ni fo
   const llamadas: string[] = [];
   const fetchImpl = async (url: string) => {
     llamadas.push(url);
+    if (url.endsWith('/health')) return respuestaSalud();
     if (url.includes('/participants')) {
       return {
         status: 200,
@@ -249,4 +253,89 @@ test('INFRA-2496: @SauvagePunisherBot y los administradores no se auditan (ni fo
   assert.equal(db.queries.filter(q => q.sql.includes('INSERT INTO savage_verdicts')).length, 1, 'solo el miembro');
   assert.ok(!llamadas.some(u => u.includes('8367454381') || u.includes('3000001')));
   assert.ok(!db.queries.some(q => q.params.includes('8367454381') || q.params.includes('3000001')));
+});
+
+// INFRA-2496 (pasada 01-01): los conectores se reinician con el pin. La pasada
+// debe esperar a que AMBOS esten conectados, no caerse en el primer fetch.
+const tresIds = ['1000001', '1000002', '1000003'];
+
+test('INFRA-2496: espera a los dos conectores conectados antes de barrer', async () => {
+  const db = dbFalsa();
+  const cfg = { ...configBase(), conectorEsperaMs: 1000, conectorSondeoMs: 2 };
+  const llamadas: string[] = [];
+  const base = fetchTelegram({ ids: tresIds });
+  let personalListo = 0;
+  const logs: string[] = [];
+  const logReal = console.log;
+  console.log = (...a: unknown[]) => logs.push(a.join(' '));
+  try {
+    const fetchImpl = async (url: string, init?: Parameters<typeof base>[1]) => {
+      llamadas.push(url);
+      if (url.startsWith('http://personal.local') && url.endsWith('/health')) {
+        personalListo++;
+        if (personalListo < 3) return respuestaSalud(false);
+      }
+      return base(url, init);
+    };
+    const res = await ejecutarPasada(cfg, db, fetchImpl);
+    assert.equal(res.total, 3);
+  } finally {
+    console.log = logReal;
+  }
+  assert.equal(personalListo, 3, 'espero hasta el tercer /health de personal');
+  const primerParticipante = llamadas.findIndex(u => u.includes('/participants'));
+  assert.ok(primerParticipante >= 0);
+  const antes = llamadas.slice(0, primerParticipante);
+  assert.equal(antes.filter(u => u.startsWith('http://personal.local') && u.endsWith('/health')).length, 3);
+  assert.ok(logs.some(l => l.startsWith('esperando conectores:')));
+  assert.ok(logs.some(l => l.startsWith('conectores listos: professional, personal')));
+});
+
+test('INFRA-2496: un fetch failed puntual en el conector se espera y se reintenta', async () => {
+  const db = dbFalsa();
+  const cfg = { ...configBase(), conectorEsperaMs: 1000, conectorSondeoMs: 2 };
+  const llamadas: string[] = [];
+  const base = fetchTelegram({ ids: tresIds, llamadas });
+  let fallo = 1;
+  const logs: string[] = [];
+  const logReal = console.log;
+  console.log = (...a: unknown[]) => logs.push(a.join(' '));
+  try {
+    const fetchImpl = async (url: string, init?: Parameters<typeof base>[1]) => {
+      if (url.includes('/participants') && fallo > 0) {
+        fallo--;
+        const cause = Object.assign(new Error('connect ECONNREFUSED 10.43.89.151:3002'), { code: 'ECONNREFUSED' });
+        throw Object.assign(new TypeError('fetch failed'), { cause });
+      }
+      return base(url, init);
+    };
+    const res = await ejecutarPasada(cfg, db, fetchImpl);
+    assert.equal(res.total, 3, 'el barrido termina tras reintentar');
+  } finally {
+    console.log = logReal;
+  }
+  assert.equal(fallo, 0);
+  assert.ok(logs.some(l => /llamada al conector fallo .*ECONNREFUSED.*reintento 2\/3/.test(l)));
+});
+
+test('INFRA-2496: si ningun conector conecta en el plazo, falla con el motivo real', async () => {
+  const db = dbFalsa();
+  const cfg = { ...configBase(), conectorEsperaMs: 20, conectorSondeoMs: 2 };
+  const llamadas: string[] = [];
+  const base = fetchTelegram({ ids: tresIds, llamadas });
+  const logReal = console.log;
+  console.log = () => {};
+  try {
+    const fetchImpl = async (url: string, init?: Parameters<typeof base>[1]) => {
+      if (url.endsWith('/health')) return respuestaSalud(false);
+      return base(url, init);
+    };
+    await assert.rejects(
+      () => ejecutarPasada(cfg, db, fetchImpl),
+      /conectores no conectados tras 20 ms: professional=HTTP 200 connected=false; personal=HTTP 200 connected=false/
+    );
+  } finally {
+    console.log = logReal;
+  }
+  assert.equal(llamadas.filter(u => u.includes('/participants')).length, 0, 'no barre sin conectores');
 });
