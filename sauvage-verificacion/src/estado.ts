@@ -68,11 +68,12 @@ export async function guardarVeredicto(
 }
 
 /**
- * INFRA-1777 (Dani, 14-12: «si, excluye al bot»): cuentas fuera de la
- * verificacion. @sauvageadminbot (8425738595) es el propio bot de la pasada:
- * no se audita y su veredicto antiguo no lo hace incumplidor ni candidato.
+ * INFRA-1777 (Dani, 14-12: «si, excluye al bot») e INFRA-2496: cuentas fuera
+ * del control de fotos. @sauvageadminbot (8425738595) es el propio bot de la
+ * pasada y @SauvagePunisherBot (8367454381) es el bot de Sauvage Shield: no se
+ * auditan y su veredicto antiguo no los hace incumplidores ni candidatos.
  */
-export const EXCLUIDOS = new Set(['8425738595']);
+export const EXCLUIDOS = new Set(['8425738595', '8367454381']);
 
 export interface VeredictoActual {
   userId: string;
@@ -138,13 +139,16 @@ export function ultimoIndice(acts: Accion[], p: (a: Accion) => boolean): number 
 }
 
 /**
- * INFRA-1756: la pasada NO expulsa por si sola. Registra al incumplidor como
- * candidato (fila `candidato` con motivo y fecha) y la expulsion ocurre en la
- * pasada siguiente SOLO si hay una decision registrada despues (fila `decision`
- * con confirmed=true; false = rechazado). El ciclo de candidato es el mismo de
- * la guia: se cierra con la ultima readmision confirmada, y una decision
- * quedada sin efecto porque el miembro cumplio (`pendiente`/`cumplido` detras)
- * no expulsa ni rechaza un incumplimiento posterior.
+ * INFRA-1756 + INFRA-2496: la pasada NO expulsa por si sola. Registra al
+ * incumplidor como candidato (fila `candidato`) y la accion externa (ban,
+ * unban, add, enlace) ocurre solo con una `decision` de Dani posterior y para
+ * esa persona (confirmed=true; false = «dejar»).
+ *
+ * El caso se cierra con la ultima readmision confirmada o con `pendiente` /
+ * `cumplido` (el miembro ya muestra cara) posterior a la apertura del caso. Una
+ * decision sin `candidato` tambien cuenta: un «dejar» sin alta previa cierra el
+ * caso por esa foto y el miembro no vuelve a salir como candidato mientras siga
+ * sin cara. Un caso cumplido queda cerrado (sin) aunque no haya decision.
  */
 export type EstadoCandidato = 'sin' | 'pendiente' | 'confirmada' | 'rechazada';
 
@@ -152,15 +156,13 @@ export function estadoCandidato(acts: Accion[]): EstadoCandidato {
   const desde = ultimoIndice(acts, a => a.action === 'confirmado' && a.confirmed);
   const cola = acts.slice(desde + 1);
   const iCand = ultimoIndice(cola, a => a.action === 'candidato');
-  if (iCand === -1) return 'sin';
-  const iDec = ultimoIndice(cola.slice(iCand + 1), a => a.action === 'decision');
-  if (iDec === -1) return 'pendiente';
-  const iCierre = ultimoIndice(
-    cola.slice(iCand + 1 + iDec + 1),
-    a => a.action === 'pendiente' && a.motivo === 'cumplido'
-  );
-  if (iCierre !== -1) return 'sin';
-  return cola[iCand + 1 + iDec].confirmed ? 'confirmada' : 'rechazada';
+  const iDec = ultimoIndice(cola, a => a.action === 'decision');
+  const iApertura = Math.max(iCand, iDec);
+  if (iApertura === -1) return 'sin';
+  const iCierre = ultimoIndice(cola, a => a.action === 'pendiente' && a.motivo === 'cumplido');
+  if (iCierre > iApertura) return 'sin'; // cumplido: caso cerrado aunque no hubiera decision
+  if (iDec > iCand) return cola[iDec].confirmed ? 'confirmada' : 'rechazada';
+  return 'pendiente';
 }
 
 /**
@@ -262,7 +264,9 @@ export interface EstadoModeracion {
 export async function estadoModeracion(
   db: EstadoDb,
   account: string,
-  enGrupo: Set<string>
+  enGrupo: Set<string>,
+  /** Fuera del control de fotos (administradores; los bots ya van en EXCLUIDOS). */
+  sinControl: Set<string> = new Set()
 ): Promise<EstadoModeracion> {
   const veredictos = await veredictosActuales(db, account);
   const acciones = await accionesPorUsuario(db);
@@ -274,7 +278,7 @@ export async function estadoModeracion(
     candidatosDetalle: [],
   };
   for (const [userId, verdict] of veredictos) {
-    if (verdict !== 'sin_cara' || !enGrupo.has(userId)) continue;
+    if (verdict !== 'sin_cara' || !enGrupo.has(userId) || sinControl.has(userId)) continue;
     const acts = acciones.get(userId) ?? [];
     if (anulacionManual(acts)) continue; // anulado a mano: la moderacion lo omite (INFRA-1777)
     const estado = estadoCandidato(acts);

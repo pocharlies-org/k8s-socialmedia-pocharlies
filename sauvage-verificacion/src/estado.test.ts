@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { auditadosHoy, cargarEstado, guardarVeredicto, type EstadoDb } from './estado';
+import { auditadosHoy, cargarEstado, estadoCandidato, guardarVeredicto, type Accion, type EstadoDb } from './estado';
 
 // C6: la pasada arranca cargando el estado previo y lo dice con esta linea.
 test('cargarEstado loggea `estado cargado: N veredictos previos`', async () => {
@@ -49,4 +49,50 @@ test('guardarVeredicto escribe cuenta, miembro, veredicto y texto bruto', async 
   });
   assert.match(sqlVista, /INSERT INTO savage_verdicts/);
   assert.deepEqual(paramsVistas, ['professional', '42', 'no_auditar', 'vision_http_504 :: Gateway Timeout']);
+});
+
+
+const A = (action: string, extra: Partial<Accion> = {}): Accion => ({
+  userId: '100',
+  action,
+  at: '2026-12-01T00:00:00.000Z',
+  confirmed: false,
+  motivo: null,
+  ...extra,
+});
+
+test('estadoCandidato: sin filas → sin; candidato solo → pendiente; decision tras candidato → confirmada/rechazada', () => {
+  assert.equal(estadoCandidato([]), 'sin');
+  assert.equal(estadoCandidato([A('candidato')]), 'pendiente');
+  assert.equal(
+    estadoCandidato([A('candidato'), A('decision', { confirmed: true, at: '2026-12-02T00:00:00.000Z' })]),
+    'confirmada'
+  );
+  assert.equal(
+    estadoCandidato([A('candidato'), A('decision', { confirmed: false, at: '2026-12-02T00:00:00.000Z' })]),
+    'rechazada'
+  );
+});
+
+test('INFRA-2496: un «dejar» (decision=false) sin candidato previo cierra el caso como rechazada', () => {
+  assert.equal(estadoCandidato([A('decision', { confirmed: false })]), 'rechazada');
+});
+
+test('INFRA-2496: un caso cumplido (pendiente/cumplido) queda cerrado aunque no haya decision', () => {
+  assert.equal(
+    estadoCandidato([
+      A('candidato'),
+      A('pendiente', { motivo: 'cumplido', at: '2026-12-02T00:00:00.000Z' }),
+    ]),
+    'sin'
+  );
+  // Un candidato nuevo posterior a la cara vuelve a abrir el caso.
+  assert.equal(
+    estadoCandidato([
+      A('candidato'),
+      A('pendiente', { motivo: 'cumplido', at: '2026-12-02T00:00:00.000Z' }),
+      A('candidato', { at: '2026-12-10T00:00:00.000Z' }),
+    ]),
+    'pendiente'
+  );
 });

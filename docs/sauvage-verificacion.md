@@ -78,22 +78,15 @@ nada que apagar en base.
 
 Con `on`, cada pasada, después del informe:
 
-1. **Aviso y candidatos (C3, INFRA-1756)**: la pasada **no expulsa por sí
-   sola**. A cada miembro con veredicto actual `sin_cara` que siga dentro se le
-   envía la guía (`/sauvage-prompt/guia-dm.md`, ConfigMap
-   `sauvage-verificacion-prompt`) por DM de la cuenta `professional`, con el
-   vídeo explicativo como media nueva (`SAUVAGE_GUIA_VIDEO_URL`; el grupo tiene
-   `CHAT_FORWARDS_RESTRICTED`, así que nunca se reenvía tal cual), y queda
-   registrado como **candidato** (`candidato ID=... motivo=sin_cara`; fila
-   `candidato` en `savage_actions` con motivo y fecha). El perfil sigue dentro.
-   Cada `ban ID=` va precedido de su `dm ID=`; una guía por usuario mientras no
-   cumpla. `dudoso` y `no_auditar` **nunca** se expulsan. El fallo de un miembro
-   no silencia a los demás (INFRA-1561): cada miembro se procesa aislado, el
-   aviso enviado sin expulsión queda registrado como `pendiente` y la pasada
-   siguiente lo cierra (lo cierra como `cumplido` si ya cumple). El informe a
-   Dani lleva el recuento `moderacion (candidatos=… avisados=… expulsados=…)`
-   con los candidatos sin acción listados y la **sección `candidatos`** con
-   user_id y motivo de cada uno, para que la mesa Sauvage pregunte a Dani.
+1. **Candidatos (INFRA-1756 / INFRA-2496)**: la pasada **no hace nada
+   externo por sí sola**. A cada miembro con veredicto actual `sin_cara` que
+   siga dentro se le registra como **candidato** (`candidato ID=... motivo=sin_cara`;
+   fila `candidato` en `savage_actions` con motivo y fecha) y **no se le manda
+   DM de guía ni se le expulsa**. `dudoso` y `no_auditar` no se tocan.
+   `@sauvageadminbot`, `@SauvagePunisherBot` (`EXCLUIDOS`) y los
+   administradores del grupo (`isAdmin` de `/chats/:id/participants`) quedan
+   fuera del control de fotos. Cuando un candidato vuelve a mostrar `cara`, el
+   caso se cierra con `pendiente/cumplido` aunque no hubiera decisión.
 
    **Decisión de Dani (mesa Sauvage)**: se registra como fila `decision` tras
    el último `candidato` (igual que la cancelación de C7, por SQL contra la BD
@@ -103,23 +96,26 @@ Con `on`, cada pasada, después del informe:
    -- confirmar (expulsión en la siguiente pasada):
    INSERT INTO savage_actions (user_id, action, confirmed, motivo)
    VALUES ('<id>', 'decision', true, 'dani');
-   -- rechazar (deja de ser candidato, no se expulsa):
+   -- rechazar / «dejar» (cierra el caso por esa foto, no se expulsa):
    INSERT INTO savage_actions (user_id, action, confirmed, motivo)
    VALUES ('<id>', 'decision', false, 'dani');
    ```
 
    Con la confirmación registrada, la siguiente pasada expulsa con
-   `POST /api/v1/chats/:id/ban` (sin reenviar la guía); con el rechazo, el
-   miembro sale de la sección de candidatos y no se expulsa ni se re-registra
-   mientras siga el incumplimiento (si cumple y vuelve a incumplir, la pasada
-   siguiente lo vuelve a proponer). Una `decision` sin candidato detrás no
-   expulsa a nadie.
-2. **Seguimiento y readmisión (C4)**: los expulsados se re-auditan cada pasada
-   (foto + visión). Si su veredicto pasa a `cara`: `POST /chats/:id/unban` →
-   `POST /chats/:id/members`; si el add responde `missing` (la privacidad del
-   objetivo lo bloquea) se exporta el enlace con `POST /chats/:id/invite-export`
-   y se le manda por DM. La confirmación es **siempre** la lista de
-   participantes (`GET /chats/:id/participants`), nunca el retorno del add:
+   `POST /api/v1/chats/:id/ban` (solo a esa persona; sin DM). Con el rechazo,
+   el miembro sale de candidatos y no se expulsa ni se re-registra mientras
+   siga el incumplimiento; un `decision=false` sin candidato previo también
+   cierra el caso. Sin `decision`, ninguna llamada externa. Una decisión
+   confirmada sin candidato previo también expulsa.
+2. **Seguimiento y readmisión (C4)**: los expulsados **solo se re-auditan si
+   tienen una decisión de Dani (`decision`, confirmed=true) posterior al último
+   `ban`**; sin ella se loggea `esperando-decision` y no se toca a nadie (ni
+   re-auditar, ni unban, ni add, ni enlace/DM). Con decisión: foto + visión; si
+   pasa a `cara`: `POST /chats/:id/unban` → `POST /chats/:id/members`; si el
+   add responde `missing` (privacidad del objetivo) se exporta el enlace con
+   `POST /chats/:id/invite-export` y se le manda por DM (una sola vez por
+   decisión). La confirmación es **siempre** la lista de participantes
+   (`GET /chats/:id/participants`), nunca el retorno del add:
    `confirmado ID=... true` solo si está en la lista.
 3. **Anulación manual del dueño (C7)**: prevalece. Si el dueño desbanea o
    readmite a un expulsado a mano, la siguiente pasada emite
@@ -202,9 +198,17 @@ opencode, `k8s/base/sauvage-verificacion/opencode.json` (formato de opencode 2:
 `providers`, `permissions`). Ese modelo declara `capabilities.input` con `image`:
 sin eso opencode no le pasa al modelo las fotos que el agente lee con `read`
 (SKIRM-885). `websearch: false` deja al agente sin búsqueda web, como con
-opencode 1 (opencode 2 la trae activada). La guía del aviso
-(`k8s/base/sauvage-verificacion/guia-dm.md`) está en el mismo ConfigMap: se
-edita igual, sin rebuild. Cambiar el modelo de visión requiere además que la
+opencode 1 (opencode 2 la trae activada). La guía (`k8s/base/sauvage-verificacion/guia-dm.md`)
+sigue en el mismo ConfigMap pero INFRA-2496 quitó el DM automático: ya no se
+envía. El agente que lleva la IA corre en su propio initContainer sin
+`CONNECTOR_SHARED_SECRET` ni `DATABASE_URL`/`DB_USER`/`DB_PASSWORD` (y sin token
+de cuenta de servicio): solo lee el log, mira fotos y deja su decisión en
+`/tmp/sauvage-veredictos-agente.jsonl`, que el contenedor final aplica con
+`veredicto.ts --file --log` tratándolo como dato (solo ids `dudoso`/`no_auditar`
+de hoy y veredictos permitidos; el resto se descarta y se apunta). La pasada
+corre antes en otro initContainer con claves; los tres comparten solo `/tmp`. Cambiar el modelo de visión
+requiere además que la clave `socialmedia` de LiteLLM tenga el alias alta (ver
+abajo). Cambiar el modelo de visión requiere además que la
 clave `socialmedia` de LiteLLM tenga el alias alta (ver abajo).
 
 ## Destino del informe
@@ -216,7 +220,9 @@ líneas en varios mensajes: Telegram rechaza los de más de 4096 (el informe del
 fija otro chat si el operador lo prefiere.
 `SAUVAGE_REPORT_DANI_CHAT_ID` (prod: `33285833`, el DM de Dani con el bot
 `professional`) añade un destino que va PRIMERO, por el conector
-`professional`; después sale el de la cuenta personal. Un fallo en un destino
+`professional`; después sale el de la cuenta personal.**INFRA-2496**: prod ya no
+fija `SAUVAGE_REPORT_CHAT_ID` (antes el grupo de admins), así que el segundo
+destino es el self-chat de la cuenta personal, y `SAUVAGE_MODERATION=off`. Un fallo en un destino
 no impide el otro; la pasada termina en error si alguno falló (INFRA-1777).
 
 Cada cuenta del informe sale como `id (Nombre Apellido @usuario)`, con los

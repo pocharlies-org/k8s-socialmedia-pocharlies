@@ -122,13 +122,15 @@ export async function reunirInforme(
    */
   enGrupo?: Set<string>,
   /** `total` que declara Telegram para el grupo (INFRA-1777). */
-  totalDeclarado?: number
+  totalDeclarado?: number,
+  /** Administradores y bots excluidos del control de fotos (INFRA-2496). */
+  sinControl?: Set<string>
 ): Promise<ApartadosInforme> {
   const hoy = await auditadosDesde(db, account);
   const reingresos = await reingresosHoy(db);
   // El id va siempre primero (la mesa Sauvage lo usa para registrar la decision).
   const nombre = (id: string) => (nombres.get(id) ? `${id} (${nombres.get(id)})` : id);
-  const moderacion = enGrupo ? await estadoModeracion(db, account, enGrupo) : undefined;
+  const moderacion = enGrupo ? await estadoModeracion(db, account, enGrupo, sinControl) : undefined;
   if (moderacion) {
     moderacion.sinAccion = moderacion.sinAccion.map(nombre);
     moderacion.candidatosDetalle = moderacion.candidatosDetalle.map(c => ({ ...c, userId: nombre(c.userId) }));

@@ -103,6 +103,8 @@ export interface Participante {
   lastName: string | null;
   username: string | null;
   isBot: boolean;
+  /** true si es creador o admin del grupo (lo añade el conector; ausente en versiones viejas). */
+  isAdmin?: boolean;
 }
 
 /**

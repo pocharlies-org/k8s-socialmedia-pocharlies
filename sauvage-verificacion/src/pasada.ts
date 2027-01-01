@@ -88,8 +88,11 @@ export async function ejecutarPasada(
     fetchImpl,
   });
 
-  // INFRA-1777: los excluidos (el propio bot) ni se auditan ni cuentan en el total.
-  const participantes = (await listarParticipantes(pro, cfg.group)).filter(p => !EXCLUIDOS.has(p.id));
+  // INFRA-1777: los excluidos (los propios bots) ni se auditan ni cuentan en el total.
+  // INFRA-2496: los administradores del grupo tampoco entran en el control de fotos.
+  const participantes = (await listarParticipantes(pro, cfg.group)).filter(
+    p => !EXCLUIDOS.has(p.id) && !p.isAdmin
+  );
   const total = participantes.length;
   const yaHoy = await auditadosHoy(db, cfg.account);
   mkdirSync(cfg.fotosDir, { recursive: true });

@@ -4,6 +4,7 @@ import {
   accionesPorUsuario,
   anulacionManual,
   estadoCandidato,
+  EXCLUIDOS,
   guardarVeredicto,
   registrarAccion,
   ultimoIndice,
@@ -25,33 +26,35 @@ import { veredictoHastaCara, type Veredicto } from './vision';
  *
  * Todo pasa por las rutas HTTP del conector `professional` (el bot no abre
  * clientes MTProto: lo afirma sin-mtproto.test.ts):
- *   aviso DM        POST /messages/:chatId        (texto) + POST /messages/media/send (video)
- *   expulsion       POST /chats/:id/ban            (nueva, chats-ban.v1)
- *   readmision      POST /chats/:id/unban (nueva) → POST /chats/:id/members
- *                   (chats-members.v1, la existente) → si `missing` (privacidad
- *                   del objetivo) POST /chats/:id/invite-export (nueva) y el
- *                   enlace por DM. La confirmacion es SIEMPRE la lista de
- *                   participantes (GET /chats/:id/participants), nunca el
- *                   retorno del add.
+ *   expulsion       POST /chats/:id/ban            (chats-ban.v1)
+ *   readmision      POST /chats/:id/unban → POST /chats/:id/members
+ *                   (chats-members.v1) → si `missing` (privacidad del
+ *                   objetivo) POST /chats/:id/invite-export y el enlace por DM.
+ *                   La confirmacion es SIEMPRE la lista de participantes
+ *                   (GET /chats/:id/participants), nunca el retorno del add.
  *
- * Reglas del spec:
- *  - INFRA-1756: la pasada NO expulsa por si sola. El incumplidor (`sin_cara`
- *    dentro del grupo) queda registrado como CANDIDATO (fila `candidato` en
- *    savage_actions con motivo y fecha) y sigue dentro. Solo se expulsa en la
- *    pasada siguiente si la mesa Sauvage registro su confirmacion (fila
- *    `decision` con confirmed=true despues del ultimo `candidato`); con
- *    confirmed=false queda rechazado: deja de ser candidato y no se expulsa.
- *  - Solo se expulsa a quien el veredicto actual marca `sin_cara`; `dudoso` y
- *    `no_auditar` nunca se expulsan (van al informe de Dani).
- *  - Cada expulsion lleva su DM previo (C3): el ban no se intenta si no hay
- *    una accion `dm` registrada para el miembro. Una guia por usuario mientras
- *    no cumpla (no se repite el aviso entre pasadas).
- *  - El grupo tiene CHAT_FORWARDS_RESTRICTED: el video de la guia viaja como
- *    media nueva (media/send con la URL; el conector la descarga y la sube),
- *    nunca como forward.
- *  - Anulacion manual del dueño (C7): cancelacion registrada, o ultimo `ban`
- *    del bot y el miembro esta otra vez dentro → `omitido ... motivo=
- *    anulacion_manual` y NUNCA se repite el ban.
+ * INFRA-2496: ninguna accion externa (DM de guia, ban, unban, add, enlace)
+ * ocurre sin una decision de Dani (`decision`, confirmed=true) posterior y
+ * para esa persona. La pasada automatica solo detecta y REGISTRA el candidato
+ * (y cierra el caso con `pendiente/cumplido` cuando vuelve a tener cara).
+ * El DM de guia de la rama A ya no se manda nunca; en la rama B el unico DM
+ * posible es el enlace de invitacion, y solo con decision de readmision.
+ *
+ * Reglas (INFRA-1756 + INFRA-2496):
+ *  - Rama A (sin_cara dentro del grupo): la pasada solo REGISTRA el candidato
+ *    (`candidato ID=... motivo=sin_cara`); no manda DM ni expulsa. Solo con
+ *    una `decision` confirmed=true posterior y para esa persona se llama a
+ *    `ban`; con confirmed=false queda `omitido motivo=rechazado`. `dudoso` y
+ *    `no_auditar` no se tocan. Si vuelve a tener `cara`, el caso se cierra
+ *    con `pendiente motivo=cumplido` aunque no hubiera decision.
+ *  - Rama B (expulsados): sin `decision` confirmed=true posterior al ultimo
+ *    `ban` no se hace NADA (ni re-auditar, ni unban, ni add, ni enlace/DM).
+ *    Con ella: re-auditar; si sigue `sin_cara`, `omitido sigue_sin_cara`; si
+ *    hay `cara`, unban → add (o enlace de invitacion por DM una sola vez si
+ *    `missing`) y confirmacion SOLO por la lista de participantes. Un
+ *    readmitido confirmado, anulado a mano o con decision rechazada no se toca.
+ *  - Bots (`EXCLUIDOS`) y administradores del grupo (`isAdmin`) quedan fuera
+ *    del control de fotos en las dos ramas.
  *
  * Formas de log exigidas por los criterios (grep del 00-spec):
  *   dm ID= | candidato ID= | ban ID= | unban ID= | add ID= | link ID= |
@@ -69,26 +72,12 @@ export interface ConfigModeracion {
   litellmKey: string;
   visionModel: string;
   promptVision: string;
-  guiaTexto: string;
-  /** URL del video explicativo ('' = guia solo texto). */
-  guiaVideoUrl: string;
 }
 
 export function configModeracionDesdeEntorno(env: NodeJS.ProcessEnv): ConfigModeracion {
   const moderation = env.SAUVAGE_MODERATION === 'on';
   const comun = configComun(env);
   if (!comun.connectorSecret) throw new Error('CONNECTOR_SHARED_SECRET vacio');
-  const guiaFile = env.SAUVAGE_GUIA_FILE ?? '/sauvage-prompt/guia-dm.md';
-  let guiaTexto = '';
-  try {
-    guiaTexto = readFileSync(guiaFile, 'utf8');
-  } catch {
-    guiaTexto = '';
-  }
-  if (moderation && !guiaTexto.trim()) {
-    // Fail-closed: sin guia no se avisa, y sin aviso no se expulsa (C3).
-    throw new Error(`guia de aviso vacia o ilegible en ${guiaFile}: moderacion no arranca`);
-  }
   if (moderation && !comun.litellmKey) throw new Error('OPENAI_API_KEY vacio (re-auditoria de expulsados)');
   if (!env.DATABASE_URL) throw new Error('DATABASE_URL vacio');
   return {
@@ -102,20 +91,16 @@ export function configModeracionDesdeEntorno(env: NodeJS.ProcessEnv): ConfigMode
         return '';
       }
     })(),
-    guiaTexto,
-    guiaVideoUrl: env.SAUVAGE_GUIA_VIDEO_URL ?? '',
   };
 }
 
 /** Cara del conector que usa la moderacion. Inyectable para los tests. */
 export interface ModerationApi {
-  /** Ids actuales del grupo (GET /chats/:id/participants). */
-  participantes(): Promise<Set<string>>;
+  /** Ids actuales del grupo y administradores (GET /chats/:id/participants). */
+  participantes(): Promise<{ ids: Set<string>; admins: Set<string> }>;
   /** Foto + vision de un miembro (tambien de los que ya no estan dentro). */
   reauditar(userId: string): Promise<{ verdict: Veredicto; rawText: string }>;
   dm(userId: string, texto: string): Promise<void>;
-  /** Video de la guia como media nueva (el grupo no admite forwards). */
-  video(userId: string): Promise<void>;
   ban(userId: string): Promise<void>;
   unban(userId: string): Promise<void>;
   /** `missing: true` = el objetivo lo bloquea su privacidad → hay que mandar enlace. */
@@ -139,38 +124,35 @@ export interface ResultadoModeracion {
   fallos: number;
 }
 
-/**
- * INFRA-1561: dm enviado y sin expulsion (ni cierre) detras = pendiente del
- * diseno. Se mide tras la ultima readmision confirmada (la cuenta de guias
- * vuelve a cero cuando el bot readmite). Un `pendiente/ban_fallo` detras del dm
- * NO lo cierra: lo confirma.
- */
-function pendienteAbierto(acts: Accion[]): boolean {
+/** Hay un caso abierto (candidato o decision) sin cerrar por cumplido? */
+function casoAbierto(acts: Accion[]): boolean {
   const desde = ultimoIndice(acts, a => a.action === 'confirmado' && a.confirmed);
   const cola = acts.slice(desde + 1);
-  const iDm = ultimoIndice(cola, a => a.action === 'dm');
-  if (iDm === -1) return false;
-  return !cola
-    .slice(iDm + 1)
-    .some(a => a.action === 'ban' || (a.action === 'pendiente' && a.motivo === 'cumplido'));
-}
-
-/** Ya existe un `pendiente/ban_fallo` tras la ultima readmision confirmada? */
-function pendienteYaRegistrado(acts: Accion[]): boolean {
-  const desde = ultimoIndice(acts, a => a.action === 'confirmado' && a.confirmed);
-  return acts
-    .slice(desde + 1)
-    .some(a => a.action === 'pendiente' && a.motivo === 'ban_fallo');
+  const iApertura = Math.max(
+    ultimoIndice(cola, a => a.action === 'candidato'),
+    ultimoIndice(cola, a => a.action === 'decision')
+  );
+  if (iApertura === -1) return false;
+  const iCierre = ultimoIndice(cola, a => a.action === 'pendiente' && a.motivo === 'cumplido');
+  return iCierre < iApertura;
 }
 
 /**
- * Hay guia enviada para el incumplimiento actual? Las acciones posteriores a
- * la ultima readmision confirmada son las que cuentan (un readmitido que
- * vuelve a quedarse sin cara recibe su guia de nuevo).
+ * INFRA-2496: readmision solo con una decision de Dani (confirmed=true)
+ * posterior al ultimo ban del bot. Una decision que autorizo el ban es
+ * anterior al ban, asi que no sirve para readmitir.
  */
-function guiaYaEnviada(acts: Accion[]): boolean {
-  const desde = ultimoIndice(acts, a => a.action === 'confirmado' && a.confirmed);
-  return acts.slice(desde + 1).some(a => a.action === 'dm');
+function decisionReadmision(acts: Accion[]): boolean {
+  const idxBan = ultimoIndice(acts, a => a.action === 'ban');
+  if (idxBan === -1) return false;
+  const idxDec = ultimoIndice(acts, a => a.action === 'decision');
+  return idxDec > idxBan && acts[idxDec].confirmed;
+}
+
+/** El enlace de invitacion ya se mando con esta misma decision? */
+function linkYaEnviado(acts: Accion[]): boolean {
+  const idxDec = ultimoIndice(acts, a => a.action === 'decision');
+  return ultimoIndice(acts, a => a.action === 'link') > idxDec;
 }
 
 export async function ejecutarModeracion(
@@ -188,12 +170,6 @@ export async function ejecutarModeracion(
     pendientes: 0,
     fallos: 0,
   };
-  // INFRA-1561: el fallo de un miembro no puede silenciar a los que vienen
-  // despues en el orden de iteracion (fue la causa medida: el ban que fallo
-  // del 6468280801 abortaba la pasada y los doce candidatos que caian detras
-  // no recibieron nunca ni dm ni ban). Cada miembro se procesa aislado y los
-  // fallos se acumulan: la pasada los reporta al final (main-moderacion sale 1)
-  // pero ninguno se queda sin su oportunidad.
   const fallos: string[] = [];
 
   if (!cfg.moderation) {
@@ -202,82 +178,65 @@ export async function ejecutarModeracion(
     return res;
   }
 
-  const enGrupo = await api.participantes();
+  const { ids: enGrupo, admins } = await api.participantes();
   const veredictos = await veredictosActuales(db, cfg.account);
   const acciones = await accionesPorUsuario(db);
 
-  // A) sin_cara dentro del grupo: aviso con guia y alta como candidato, una vez
-  // por usuario; expulsion solo con la decision de Dani registrada (INFRA-1756).
-  // Candidatos = ultimo veredicto por miembro (veredictosActuales, sin corte de
-  // fecha): un incumplidor de una pasada anterior sigue siendo candidato mientras
-  // siga dentro y sin cumplir (INFRA-1561).
+  // A) sin_cara dentro del grupo: solo se apunta el candidato (base de datos).
+  // INFRA-2496: sin decision de Dani NO hay DM, ban ni ninguna llamada externa.
   for (const [userId, verdict] of veredictos) {
+    if (EXCLUIDOS.has(userId) || admins.has(userId)) continue; // bots y administradores fuera del control
     if (!enGrupo.has(userId)) continue;
     const acts = acciones.get(userId) ?? [];
     if (verdict !== 'sin_cara') {
-      // C2 (INFRA-1561): aviso enviado en una pasada anterior y sin expulsion
-      // detras. Si el ultimo veredicto ya es `cara`, el pendiente se cierra
-      // como cumplido sin tocarle; `dudoso`/`no_auditar` no es cumplir (nunca
-      // se expulsan): el pendiente sigue abierto y visible en el informe.
-      if (verdict === 'cara' && pendienteAbierto(acts)) {
+      if (verdict === 'cara' && casoAbierto(acts)) {
         console.log(`pendiente-cerrado ID=${userId} motivo=cumplido`);
         await registrarAccion(db, { userId, action: 'pendiente', motivo: 'cumplido' });
       }
       continue;
     }
     if (anulacionManual(acts)) {
-      console.log(`omitido ID=${userId} motivo=anulacion_manual`);
-      await registrarAccion(db, { userId, action: 'omitido', motivo: 'anulacion_manual' });
+      // Se registra una sola vez mientras siga anulado.
+      const iOmit = ultimoIndice(acts, a => a.action === 'omitido' && a.motivo === 'anulacion_manual');
+      const iCausa = Math.max(
+        ultimoIndice(acts, a => a.action === 'cancelacion'),
+        ultimoIndice(acts, a => a.action === 'ban')
+      );
+      if (iOmit <= iCausa) {
+        console.log(`omitido ID=${userId} motivo=anulacion_manual`);
+        await registrarAccion(db, { userId, action: 'omitido', motivo: 'anulacion_manual' });
+      }
       res.omitidos++;
       continue;
     }
-    // INFRA-1756: la pasada no expulsa. Sin candidato registrado: guia (una por
-    // ciclo) y alta como candidato. Candidato pendiente: se espera a Dani.
-    // Rechazado: omitido, no se expulsa ni se re-registra. Confirmada: expulsar.
     const estado = estadoCandidato(acts);
     if (estado === 'pendiente') continue;
     if (estado === 'rechazada') {
-      console.log(`omitido ID=${userId} motivo=rechazado`);
-      await registrarAccion(db, { userId, action: 'omitido', motivo: 'rechazado' });
+      // El rechazo se registra una vez por decision (no en cada pasada).
+      const iDec = ultimoIndice(acts, a => a.action === 'decision');
+      const iOmit = ultimoIndice(acts, a => a.action === 'omitido' && a.motivo === 'rechazado');
+      if (iOmit <= iDec) {
+        console.log(`omitido ID=${userId} motivo=rechazado`);
+        await registrarAccion(db, { userId, action: 'omitido', motivo: 'rechazado' });
+      }
       res.omitidos++;
       continue;
     }
-    // C3: el ban no se intenta sin su dm registrado. Si la guia ya esta enviada
-    // (pasada interrumpida entre dm y alta/cierre) no se repite: una guia por
-    // usuario mientras no cumpla.
-    const guiaPrevia = guiaYaEnviada(acts);
-    let dmEstaPasada = false;
+    if (estado === 'sin') {
+      console.log(`candidato ID=${userId} motivo=sin_cara`);
+      await registrarAccion(db, { userId, action: 'candidato', motivo: 'sin_cara' });
+      res.candidatos++;
+      continue;
+    }
+    // confirmada: unica accion externa, y solo la decidida para este miembro.
     try {
-      if (!guiaPrevia) {
-        await api.dm(userId, cfg.guiaTexto);
-        if (cfg.guiaVideoUrl) {
-          try {
-            await api.video(userId);
-          } catch (e) {
-            // La guia escrita ya esta enviada: el video es complemento, no corta el aviso.
-            console.log(`dm_video_fallo ID=${userId} ${String(e)}`);
-          }
-        }
-        console.log(`dm ID=${userId}`);
-        await registrarAccion(db, { userId, action: 'dm' });
-        res.dm++;
-        dmEstaPasada = true;
-      }
-      if (estado === 'sin') {
-        console.log(`candidato ID=${userId} motivo=sin_cara`);
-        await registrarAccion(db, { userId, action: 'candidato', motivo: 'sin_cara' });
-        res.candidatos++;
-        continue;
-      }
       await api.ban(userId);
       console.log(`ban ID=${userId}`);
       await registrarAccion(db, { userId, action: 'ban' });
       res.ban++;
     } catch (e) {
       // Un admin del grupo (USER_ADMIN_INVALID) o la cuenta del propio bot
-      // (PARTICIPANT_ID_INVALID) no son expulsables por el bot: se registran
-      // para el informe y la pasada sigue sin contarlos como fallo. Si el admin
-      // deja de serlo, la pasada siguiente si lo expulsa.
+      // (PARTICIPANT_ID_INVALID) no son expulsables por el bot.
       if (/USER_ADMIN_INVALID|PARTICIPANT_ID_INVALID/.test(String(e))) {
         console.log(`omitido ID=${userId} motivo=no_expulsable`);
         await registrarAccion(db, { userId, action: 'omitido', motivo: 'no_expulsable' });
@@ -288,21 +247,13 @@ export async function ejecutarModeracion(
       console.log(linea);
       fallos.push(linea);
       res.fallos++;
-      // El aviso quedo registrado (de una pasada anterior o de esta) y el ban no
-      // se completo: el miembro queda registrado con el estado pendiente del
-      // diseno y la pasada siguiente lo cierra (INFRA-1561). Una fila por aviso.
-      if ((guiaPrevia || dmEstaPasada) && !pendienteYaRegistrado(acts)) {
-        console.log(`pendiente ID=${userId} motivo=ban_fallo`);
-        await registrarAccion(db, { userId, action: 'pendiente', motivo: 'ban_fallo' });
-        res.pendientes++;
-      }
     }
   }
 
-  // B) expulsados (ban del bot sin readmision confirmada todavia): re-auditar
-  // la foto cada pasada; si ahora es valida, readmitir. Un miembro que el
-  // dueno volvio a meter dentro lo registra el caso A como anulacion manual.
+  // B) expulsados: solo se toca a quien tiene una decision de Dani posterior al
+  // ultimo ban. Sin decision: ni re-auditoria ni unban/add/enlace/DM.
   for (const [userId, acts] of acciones) {
+    if (EXCLUIDOS.has(userId) || admins.has(userId)) continue;
     const idxBan = ultimoIndice(acts, a => a.action === 'ban');
     if (idxBan === -1) continue;
     if (enGrupo.has(userId)) continue;
@@ -322,6 +273,10 @@ export async function ejecutarModeracion(
     ) {
       continue;
     }
+    if (!decisionReadmision(acts)) {
+      console.log(`esperando-decision ID=${userId} motivo=readmision`);
+      continue;
+    }
     try {
       const v = await api.reauditar(userId);
       await guardarVeredicto(db, { account: cfg.account, userId, verdict: v.verdict, rawText: v.rawText });
@@ -338,7 +293,7 @@ export async function ejecutarModeracion(
       const { missing } = await api.add(userId);
       console.log(`add ID=${userId}${missing ? ' missing=true' : ''}`);
       await registrarAccion(db, { userId, action: 'add', motivo: missing ? 'missing' : null });
-      if (missing) {
+      if (missing && !linkYaEnviado(acts)) {
         const link = await api.inviteLink();
         await api.dm(
           userId,
@@ -346,6 +301,7 @@ export async function ejecutarModeracion(
         );
         console.log(`link ID=${userId}`);
         await registrarAccion(db, { userId, action: 'link' });
+        res.dm++;
       }
       // Confirmacion SOLO por la lista de participantes (C4).
       const dentro = await api.esParticipante(userId);
@@ -353,8 +309,6 @@ export async function ejecutarModeracion(
       await registrarAccion(db, { userId, action: 'confirmado', confirmed: dentro });
       if (dentro) res.readmitidos++;
     } catch (e) {
-      // Mismo aislamiento que el caso A (INFRA-1561): un fallo re-auditar o en
-      // la cadena de readmision no puede dejar sin procesar al resto.
       const linea = `fallo ID=${userId} ${String(e)}`;
       console.log(linea);
       fallos.push(linea);
@@ -365,16 +319,12 @@ export async function ejecutarModeracion(
   console.log(
     `moderacion dm=${res.dm} candidatos=${res.candidatos} ban=${res.ban} readmitidos=${res.readmitidos} omitidos=${res.omitidos} pendientes=${res.pendientes} fallos=${res.fallos}`
   );
-  // La pasada termina en fallo si algun miembro no pudo procesarse (main-
-  // moderacion sale 1 y el CronJob lo marca), pero DESPUES de haber intentado
-  // a todos: el fallo de uno ya no silencia a los que vienen detras.
   if (fallos.length) {
     throw new Error(`moderacion con ${fallos.length} fallos: ${fallos.join(' | ')}`);
   }
   return res;
 }
 
-/** Implementacion de produccion: todo por las rutas firmadas del conector. */
 export function crearApiModeracion(
   cfg: ConfigModeracion,
   fetchImpl: FetchFn
@@ -398,7 +348,10 @@ export function crearApiModeracion(
   return {
     async participantes() {
       const ps = await listarParticipantes(pro, cfg.group);
-      return new Set(ps.map(p => p.id));
+      return {
+        ids: new Set(ps.map(p => p.id)),
+        admins: new Set(ps.filter(p => p.isAdmin).map(p => p.id)),
+      };
     },
     async reauditar(userId) {
       // INFRA-1655: la cara puede estar en cualquier foto del perfil; se
@@ -416,14 +369,6 @@ export function crearApiModeracion(
     },
     async dm(userId, texto) {
       ok(await pro.post(`/messages/${encodeURIComponent(userId)}`, { text: texto }), 'dm');
-    },
-    async video(userId) {
-      // filePath admite URL (el conector la descarga y la sube como media
-      // nueva): el grupo tiene CHAT_FORWARDS_RESTRICTED y un forward fallaria.
-      ok(
-        await pro.post('/messages/media/send', { chatId: userId, filePath: cfg.guiaVideoUrl }),
-        'video'
-      );
     },
     async ban(userId) {
       ok(await pro.post(`/chats/${chat}/ban`, { userId }), 'ban');
