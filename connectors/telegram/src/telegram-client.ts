@@ -1938,7 +1938,28 @@ export class TelegramClientWrapper extends EventEmitter {
           await client.getPeer(toMtcutePeer(chatId));
           peer = await client.resolvePeer(toMtcutePeer(chatId));
         }
-        await client.deleteHistory(peer, { mode: 'clear' });
+        if (String(peer?._ || '').startsWith('inputPeerChannel')) {
+          // mtcute 0.29.7 deleteHistory siempre llama a messages.deleteHistory («for private chats
+          // and legacy groups»): en un supergrupo/canal Telegram la rechaza con PEER_ID_INVALID
+          // (QA en vivo). Se usa la RPC channels.deleteHistory sin forEveryone (borra solo para
+          // esta cuenta y el chat sigue en la lista) y se aplica su Updates como mtcute.
+          const res = await client.call({
+            _: 'channels.deleteHistory',
+            channel: { _: 'inputChannel', channelId: peer.channelId, accessHash: peer.accessHash },
+            maxId: 0,
+          });
+          const r = res as unknown as { pts?: number; ptsCount?: number };
+          client.handleClientUpdate({
+            _: 'updates',
+            seq: 0,
+            date: 0,
+            chats: [],
+            users: [],
+            updates: [{ _: 'mtcute.dummyUpdate', channelId: peer.channelId, pts: r.pts ?? 0, ptsCount: r.ptsCount ?? 0 }],
+          } as unknown as tl.TypeUpdates);
+        } else {
+          await client.deleteHistory(peer, { mode: 'clear' });
+        }
       } catch (e) {
         throw peerActionError(e, 'telegram clear chat');
       }

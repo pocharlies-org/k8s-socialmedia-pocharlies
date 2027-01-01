@@ -38,6 +38,13 @@ class ClearMtcute {
   async deleteHistory(peer: unknown, params: unknown) {
     this.calls.push(['deleteHistory', [peer, params]]);
   }
+  async call(req: Record<string, unknown>) {
+    this.calls.push(['call', req]);
+    return { _: 'updates', seq: 0, date: 0, chats: [], users: [], updates: [], pts: 7, ptsCount: 1 };
+  }
+  handleClientUpdate(upd: unknown) {
+    this.calls.push(['handleClientUpdate', upd]);
+  }
 }
 
 test('POST /chats/:id/clear vacía el historial con deleteHistory mode clear', async () => {
@@ -57,17 +64,38 @@ test('POST /chats/:id/clear vacía el historial con deleteHistory mode clear', a
   ]);
 });
 
-test('POST /chats/:id/clear: un canal usa el peer de canal y sólo borra para esta cuenta', async () => {
+test('POST /chats/:id/clear: un supergrupo/canal usa channels.deleteHistory sin forEveryone', async () => {
   process.env.ENABLE_SENDING = 'true';
   const fake = new ClearMtcute();
   fake.peer = { _: 'inputPeerChannel', channelId: 123, accessHash: 1 };
   const base = await serve(fake);
   const res = await callFirmado(base, 'POST', '/api/v1/chats/-100123/clear', SECRET, { confirm: true });
   assert.equal(res.status, 200);
+  assert.deepEqual(res.body, { chatId: '-100123', cleared: true, confirmed: true });
+  assert.deepEqual(
+    fake.calls.map(c => c[0]),
+    ['resolvePeer', 'call', 'handleClientUpdate']
+  );
   assert.deepEqual(fake.calls[1], [
-    'deleteHistory',
-    [{ _: 'inputPeerChannel', channelId: 123, accessHash: 1 }, { mode: 'clear' }],
+    'call',
+    {
+      _: 'channels.deleteHistory',
+      channel: { _: 'inputChannel', channelId: 123, accessHash: 1 },
+      maxId: 0,
+    },
   ]);
+  assert.deepEqual(fake.calls[2], [
+    'handleClientUpdate',
+    {
+      _: 'updates',
+      seq: 0,
+      date: 0,
+      chats: [],
+      users: [],
+      updates: [{ _: 'mtcute.dummyUpdate', channelId: 123, pts: 7, ptsCount: 1 }],
+    },
+  ]);
+  assert.ok(!fake.calls.some(c => c[0] === 'deleteHistory'), 'un canal no pasa por messages.deleteHistory');
 });
 
 test('POST /chats/:id/clear: sin confirm es 400 y con la puerta cerrada 403', async () => {
