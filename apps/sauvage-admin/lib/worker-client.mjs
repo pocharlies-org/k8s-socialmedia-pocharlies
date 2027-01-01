@@ -1,3 +1,4 @@
+// CONTRACT: http.sauvage-admin.internal-worker.v1
 // Cliente de la web hacia el proceso interno (INFRA-2497). La web no tiene
 // token del bot ni secreto de conectores: todo eso vive en el worker.
 import { fetchWithTimeout } from './http.mjs';

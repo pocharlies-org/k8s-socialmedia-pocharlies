@@ -5,7 +5,7 @@ import { createHmac } from 'node:crypto';
 import { createWebHandler } from '../lib/app.mjs';
 import { parseEnv } from '../lib/config.mjs';
 import { FakeStore } from './fake-store.mjs';
-import { LUCA_TELEGRAM_ID, DANI_TELEGRAM_ID, verifyInitData, verifyWidget } from '../lib/verify-telegram.mjs';
+import { LUCA_TELEGRAM_ID, DANI_TELEGRAM_ID, verifyInitData } from '../lib/verify-telegram.mjs';
 
 const BOT_TOKEN = '123456:TEST';
 const DANI = String(DANI_TELEGRAM_ID);
@@ -38,7 +38,7 @@ function fakeWorker({ allow = true, initOk = true, photo = Buffer.from([0xff, 0x
     async verifyLogin(payload) {
       calls.push(['verifyLogin', payload.method]);
       if (!initOk) return { ok: false, reason: 'invalid_signature' };
-      const v = payload.method === 'miniapp' ? verifyInitData(payload.initData, BOT_TOKEN) : verifyWidget(payload.fields, BOT_TOKEN);
+      const v = payload.method === 'miniapp' ? verifyInitData(payload.initData, BOT_TOKEN) : { ok: false, reason: 'method' };
       if (!v.ok) return { ok: false, reason: v.reason };
       const id = v.user.id;
       return {
@@ -113,7 +113,11 @@ test('web: /health y /robots.txt; / sin sesión manda a /entrada', async () => {
     assert.equal(e.status, 200);
     assert.match(e.headers.get('x-robots-tag'), /noindex/);
     assert.equal(e.headers.get('cache-control'), 'no-store, max-age=0');
-    assert.match(await e.text(), /Entrar con Telegram/);
+    const ehtml = await e.text();
+    assert.match(ehtml, /Ábrela desde Telegram/);
+    assert.match(ehtml, /Abrir Telegram/);
+    assert.match(ehtml, /https:\/\/t\.me\/SauvagePunisherBot/);
+    assert.doesNotMatch(ehtml, /telegram-widget\.js/);
   });
 });
 
@@ -187,22 +191,14 @@ test('web: quien deja de ser admin deja de entrar (revalidación en cada petici�
   });
 });
 
-test('web: widget GET con firma; firma mala redirige a error', async () => {
+test('web: /auth/widget ya no existe (sin Login Widget)', async () => {
   const store = new FakeStore();
   const worker = fakeWorker();
   await withWeb({ store, worker }, async ({ base }) => {
-    const fields = { id: String(DANI_TELEGRAM_ID), first_name: 'Dani', auth_date: String(Math.floor(Date.now() / 1000)) };
-    const lines = Object.keys(fields).sort().map(k => `${k}=${fields[k]}`).join('\n');
-    const { createHash } = await import('node:crypto');
-    const secret = createHash('sha256').update(BOT_TOKEN).digest();
-    const hash = createHmac('sha256', secret).update(lines).digest('hex');
-    const qs = new URLSearchParams({ ...fields, hash }).toString();
-    const ok = await fetch(`${base}/auth/widget?${qs}`, { redirect: 'manual' });
-    assert.equal(ok.status, 303);
-    assert.equal(ok.headers.get('location'), '/hoy');
-    const bad = await fetch(`${base}/auth/widget?id=1&auth_date=1&hash=00`, { redirect: 'manual' });
-    assert.equal(bad.status, 303);
-    assert.equal(bad.headers.get('location'), '/entrada?error=1');
+    const r = await fetch(`${base}/auth/widget?id=${DANI_TELEGRAM_ID}&auth_date=${Math.floor(Date.now() / 1000)}&hash=00`, { redirect: 'manual' });
+    assert.equal(r.status, 401);
+    assert.equal(r.headers.get('set-cookie'), null);
+    assert.deepEqual(worker.calls.filter(c => c[0] === 'verifyLogin'), []);
   });
 });
 

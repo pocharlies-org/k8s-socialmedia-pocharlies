@@ -16,7 +16,6 @@ export function parseEnv(env = process.env) {
     cookieName: env.SAUVAGE_ADMIN_COOKIE_NAME || '__Host-sauvage_session',
     cookieSecure: env.SAUVAGE_ADMIN_COOKIE_SECURE !== 'false',
     botUsername: (env.TELEGRAM_BOT_USERNAME || 'SauvagePunisherBot').replace(/^@/, ''),
-    miniAppName: env.SAUVAGE_ADMIN_MINIAPP_NAME || 'admin',
     timezone: 'Europe/Madrid',
     // Solo worker:
     internalToken: env.SAUVAGE_INTERNAL_TOKEN || '',

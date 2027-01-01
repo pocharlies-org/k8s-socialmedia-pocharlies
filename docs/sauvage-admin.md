@@ -12,7 +12,7 @@ Preguntar (INFRA-2503) y privacidad/acabado (INFRA-2504).
 | Deployment | Puerto | Qué hace | Secretos |
 |---|---|---|---|
 | `sauvage-admin` (web) | 3090 | Lo único expuesto a internet (`sauvage-admin.e-dani.com`). Sirve HTML; habla con Postgres y con el worker. | `DB_PASSWORD`, `SAUVAGE_INTERNAL_TOKEN` |
-| `sauvage-admin-worker` (interno) | 3092 | Sin entrada desde internet. Verifica la firma de Telegram (Mini App y Login Widget), consulta `getChatAdministrators` en vivo, refresca los miembros del verificado y baja fotos por los conectores. | `DB_PASSWORD`, `SAUVAGE_INTERNAL_TOKEN`, `TELEGRAM_BOT_TOKEN` (bot @SauvagePunisherBot), `CONNECTOR_SHARED_SECRET` |
+| `sauvage-admin-worker` (interno) | 3092 | Sin entrada desde internet. Verifica la firma del `initData` de la Mini App, consulta `getChatAdministrators` en vivo, refresca los miembros del verificado, pone y quita el botón de menú `web_app` por chat privado (`setChatMenuButton`) y baja fotos por los conectores. | `DB_PASSWORD`, `SAUVAGE_INTERNAL_TOKEN`, `TELEGRAM_BOT_TOKEN` (bot @SauvagePunisherBot), `CONNECTOR_SHARED_SECRET` |
 
 Red (NetworkPolicy, `k8s/base/sauvage-admin.yaml` + exclusión en
 `whatsapp-mcp-allow-same-namespace`):
@@ -42,11 +42,21 @@ tiene CREATEROLE). Lo crea el operador/security-local una vez, con una
 contraseña aleatoria alfanumérica (sin caracteres que haya que escapar en la
 URL) que va en el item 1Password `sauvage-admin` como `DB_PASSWORD`.
 
+Orden: primero se crea el rol (y solo `CONNECT`/`USAGE`); después se aplica la
+migración 062, cuyo bloque `DO` concede las vistas, tablas y secuencias si el
+rol ya existe. Si la 062 se aplicó antes de crear el rol, repite los `GRANT`
+de abajo después (son idempotentes).
+
 ```sql
--- Como postgres en la base whatsappmcp:
+-- Como postgres en la base whatsappmcp, ANTES de la migración 062:
 CREATE ROLE sauvage_admin LOGIN PASSWORD '<DB_PASSWORD>';
 GRANT CONNECT ON DATABASE whatsappmcp TO sauvage_admin;
 GRANT USAGE ON SCHEMA public TO sauvage_admin;
+```
+
+Si la 062 ya estaba aplicada (o para repetir los permisos), como postgres:
+
+```sql
 GRANT SELECT ON
   sauvage_messages, sauvage_verdicts, sauvage_latest_verdicts,
   sauvage_actions, sauvage_pasadas, sauvage_moderation_audit
@@ -60,8 +70,7 @@ GRANT USAGE, SELECT ON SEQUENCE
 TO sauvage_admin;
 ```
 
-Si la migración 062 se aplicó antes de existir el rol, repite los `GRANT`
-(son idempotentes). El rol no recibe permisos sobre `messages`,
+El rol no recibe permisos sobre `messages`,
 `savage_verdicts` ni `savage_actions` directas: solo sobre las vistas y sus
 tablas propias. La prueba automática es
 `apps/sauvage-admin/test/migration-role.test.mjs` (corre en CI con un Postgres
@@ -83,18 +92,38 @@ El ExternalSecret `sauvage-admin-secrets` lee además `TELEGRAM_TOKEN` del item
 
 ## Entrada con Telegram
 
-- **Móvil:** Mini App del bot @SauvagePunisherBot. La app abre el enlace
-  `https://t.me/SauvagePunisherBot/admin`; al cargar `/entrada`, manda
-  el `initData` a `POST /auth/miniapp` y el worker valida la firma oficial
-  (`HMAC-SHA256("WebAppData", token)` sobre las líneas ordenadas) y la fecha.
-- **Ordenador:** Login Widget de Telegram (`telegram-widget.js`) en `/entrada`,
-  que redirige a `GET /auth/widget`; el worker valida la firma oficial del
-  widget (`HMAC-SHA256(SHA256(token), líneas ordenadas)`).
-- **Quién entra:** administradores del grupo verificado en vivo
-  (`getChatAdministrators` del bot, caché ≤ 45 s en el worker) **más Luca**
-  (`670221471`), y además la lista `SAUVAGE_ADMIN_ALLOWED_IDS`. Hasta que el
-  operador lo pida, en producción esa lista es solo Dani (`33285833`): abrirlo
-  a los demás admins es cambiar ese valor en
+Solo hay **Mini App**; no hay Login Widget mientras el bot no tenga un dominio
+propio (el dominio de @SauvagePunisherBot ya es `sauvage.e-dani.com`, el de otra
+web, y no se toca). En móvil y en ordenador se entra igual: desde el chat
+privado del bot, con el botón de menú.
+
+- **Botón de menú por chat (`web_app`).** El proceso interno lo pone con
+  `setChatMenuButton` **siempre con `chat_id`**, apuntando a
+  `https://sauvage-admin.e-dani.com/` (`SAUVAGE_ADMIN_PUBLIC_URL`), y solo en
+  el chat privado de quien puede entrar (con la lista de permitidos de prod,
+  solo Dani; Luca entra siempre). Nunca usa el botón por defecto del bot, que
+  lo vería cualquiera. Antes de ponerlo mira con `getChatMenuButton` el botón de
+  ese chat y el del bot: si ese chat ya tiene otro botón propio que no es
+  nuestro, **no lo pisa** y lo registra como conflicto; si la API dice «chat
+  not found», esa persona tiene que abrir antes el bot y queda en `needsStart`.
+  Cuando alguien deja de estar autorizado, se le devuelve el botón a
+  `default` si el que tenía era el nuestro. Los chats gestionados se guardan en
+  `sauvage_admin_settings` (`webapp_menu_chats`); no manda ningún mensaje.
+- **Validación del `initData`.** Al cargar `/entrada` dentro de Telegram, la
+  página manda el `initData` a `POST /auth/miniapp`; el worker valida la firma
+  oficial de Telegram Mini Apps (`HMAC-SHA256("WebAppData", token del bot)`
+  sobre las líneas ordenadas `clave=valor` sin `hash` ni `signature`), el
+  `auth_date` reciente (máximo 1 h) y el usuario; después aplica quién puede
+  entrar. Es la misma validación tanto desde el botón de menú en móvil como en
+  Telegram de escritorio.
+- **Fuera de Telegram** (`/entrada` sin `initData`): la pantalla dice «Ábrela
+  desde Telegram» y lleva a `https://t.me/SauvagePunisherBot`; desde ese chat
+  se pulsa el botón de abajo.
+- **Quién entra:** **Luca** (`670221471`) siempre; y el resto, si no hay lista
+  `SAUVAGE_ADMIN_ALLOWED_IDS` o está en ella, además administrador en vivo del
+  grupo verificado (`getChatAdministrators` del bot, caché ≤ 45 s en el
+  worker). Hasta que el operador lo pida, en producción la lista es solo Dani
+  (`33285833`) más Luca: abrirlo a los demás admins es cambiar ese valor en
   `k8s/overlays/prod/patch-sauvage-admin.yaml`. Sin lista (vacía) entran todos
   los admins del verificado más Luca.
 - Si `SAUVAGE_ADMIN_ALLOWED_IDS` viene con un valor no vacío que no produce ningún id válido, no entra nadie (se registra el error al arrancar).
@@ -108,21 +137,20 @@ El ExternalSecret `sauvage-admin-secrets` lee además `TELEGRAM_TOKEN` del item
   (`SAUVAGE_ADMIN_SESSION_TTL_HOURS`). CSRF: campo derivado del token de sesión
   en todo POST de formulario.
 
-### Cambios en BotFather (una vez, cuando la web esté desplegada)
+### Botón de menú: cómo se comprueba
 
-Con la skill `telegram-botfather-ajustes` y **sin pisar lo que ya haya**:
-
-1. `/setdomain` de @SauvagePunisherBot → `sauvage-admin.e-dani.com` (Login
-   Widget). Mirar antes si ya tiene un dominio y reportar el cambio exacto.
-2. `/newapp` → Mini App con nombre corto `admin` y URL
-   `https://sauvage-admin.e-dani.com/`. El botón/menú de la Mini App debe verlo
-   solo quien sea admin (no se publica a todos).
+Tras cada refresco de miembros (cada `SAUVAGE_MEMBERS_REFRESH_MINUTES`, 15 min
+en prod, y al arrancar), el worker llama a `getChatMenuButton` y
+`setChatMenuButton` y devuelve el resumen en `menuButtons` de la respuesta de
+`POST /internal/members/refresh` (`set`, `kept`, `reset`, `conflicts`,
+`needsStart`, `defaultType`, `error`). El botón por defecto del bot no se toca.
 
 ## Rutas HTTP
 
 Públicas (sin sesión): `GET /health`, `GET /robots.txt`,
-`GET /estatico/*`, `GET /entrada`, `POST /auth/miniapp`,
-`GET|POST /auth/widget`.
+`GET /estatico/*`, `GET /entrada`, `POST /auth/miniapp`. El antiguo Login
+Widget (`GET|POST /auth/widget` y `telegram-widget.js`) se retiró: fuera de
+Telegram, `/entrada` remite a `https://t.me/SauvagePunisherBot`.
 
 Con sesión: `GET /hoy`, `GET /personas?filtro=todos|foto|presentacion|queda`,
 `GET /personas/baseline` (solo última palabra: Luca o Dani),
@@ -134,14 +162,16 @@ grupo verificado, con lista blanca jpeg/png/webp detectada por bytes y CSP
 `sandbox`; la foto no sale del cluster).
 
 Límite en memoria por IP solo para lo anónimo: 60/min en `/entrada`, 30/min
-en cada ruta de login y 120/min en el resto sin cookie (antes de tocar la BD);
+en `/auth/miniapp` y 120/min en el resto sin cookie (antes de tocar la BD);
 con sesión válida no hay límite (una lista larga de fotos lo agotaría). La IP
 del registro sale de `X-Real-IP` (la fija Traefik en el edge), no de
 `X-Forwarded-For`.
 
 Worker (`Authorization: Bearer $SAUVAGE_INTERNAL_TOKEN`): `POST
-/internal/verify-login`, `POST /internal/check-admin`, `POST
-/internal/members/refresh`, `GET /internal/photo/:userId`. `GET /health` libre.
+/internal/verify-login` (solo `method: "miniapp"`), `POST
+/internal/check-admin`, `POST /internal/members/refresh` (incluye el
+`menuButtons` del botón de menú), `GET /internal/photo/:userId`. `GET /health`
+libre.
 
 ## Qué enseña la historia 1
 
@@ -153,7 +183,7 @@ Worker (`Authorization: Bearer $SAUVAGE_INTERNAL_TOKEN`): `POST
   tarjetas solo para los nuevos sin presentación; resumen de ayer con el número
   de mensajes de cada grupo.
 - **Personas**: miembros del verificado con foto (último veredicto), «Con
-  presentación» / «no consta presentación» (tema 906 del verificado o tema 3
+  presentación» / «No consta presentación» (tema 906 del verificado o tema 3
   del abierto, en cualquiera de las cuentas) y «Se queda porque lo dijo
   <quien>» (de `savage_actions`, única verdad de las decisiones de foto, y de la
   línea base de presentación). Filtros con contador. Botón «Se quedan todos los
@@ -178,22 +208,32 @@ tablas).
 ## Despliegue
 
 1. `security-local` crea el item 1Password `sauvage-admin` (`DB_PASSWORD`,
-   `SAUVAGE_INTERNAL_TOKEN`) y el rol `sauvage_admin` + GRANTs en la base
-   `whatsappmcp`.
+   `SAUVAGE_INTERNAL_TOKEN`) y el rol `sauvage_admin` (LOGIN) con `CONNECT` y
+   `USAGE` en la base `whatsappmcp`. Los `GRANT` sobre vistas y tablas propias
+   los concede el bloque `DO` de la migración 062 al aplicarse (si el rol es
+   anterior; ver arriba). El item `sauvage-bot` ya tiene `TELEGRAM_TOKEN`
+   (comprobado: ExternalSecret `sauvage-bot-runtime` en `SecretSynced`).
 2. Se fusiona la PR de la historia y se despacha `Release Production` con un
    `image_tag` nuevo (norma del tronco): construye
    `harbor.e-dani.com/homelab/whatsappmcp-sauvage-admin:<tag>` y la migración
    062 la aplica el Job PreSync `whatsapp-mcp-migrate` (va con la imagen de
-   mcp-server del mismo release).
-3. El job `manifests` fija el pin `tag@digest` en el overlay prod. Comprobar en
-   ArgoCD que `sauvage-admin` y `sauvage-admin-worker` quedan Ready y
-   `ExternalSecret sauvage-admin-secrets` está `SecretSynced`.
+   mcp-server del mismo release). El overlay prod ya lleva la entrada `images:`
+   de `whatsappmcp-sauvage-admin` con ese tag (sin digest hasta que exista la
+   imagen); el PR siguiente fija `tag@digest`.
+3. Comprobar en ArgoCD que `sauvage-admin` y `sauvage-admin-worker` quedan
+   Ready, `ExternalSecret sauvage-admin-secrets` está `SecretSynced` y el
+   resumen `menuButtons` del worker no tiene `conflicts` ni errores.
 4. Ruta edge en `k8s-infra-pocharlies`:
    `networking/traefik-edge/sauvage-admin-public.yaml` (Service ExternalName a
    `sauvage-admin.whatsapp-mcp.svc.cluster.local:3090` e IngressRoute
    `sauvage-admin.e-dani.com`, external-dns proxied; sin middleware de auth,
    la autenticación es la de Telegram en la app).
-5. BotFather (ver arriba) y prueba en vivo con la cuenta de Dani.
+5. El botón de menú lo pone solo el worker para el chat de Dani (y Luca); si
+   sale en `needsStart`, Dani tiene que abrir antes el chat con
+   @SauvagePunisherBot y volver a abrirlo tras el siguiente refresco. No hay
+   que tocar BotFather ni el dominio (`sauvage.e-dani.com` es de otra web).
+   Prueba en vivo con la cuenta de Dani desde el botón del bot (móvil o
+   Telegram de escritorio).
 
 Rollback: revertir el fichero de la ruta edge y, si hace falta, llevar los dos
 Deployments a `replicas: 0` por PR. Las vistas y tablas de la 062 son aditivas

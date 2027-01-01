@@ -1,3 +1,4 @@
+-- CONTRACT: db.sauvage-admin.v1
 -- 062: web de Sauvage para admins (INFRA-2497 S1).
 --
 -- El rol `sauvage_admin` (que usan la web y su proceso interno) NO se crea aquí:

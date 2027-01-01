@@ -125,13 +125,16 @@ test('Personas: el botón de la línea base solo con última palabra y sin líne
   assert.match(conf, /name="csrf"/);
 });
 
-test('Entrada: enlace a la Mini App y widget; aviso de cuenta que no es admin', () => {
-  const html = entradaPage({ denied: true, botUsername: 'SauvagePunisherBot', miniAppName: 'admin' });
-  assert.match(html, /https:\/\/t\.me\/SauvagePunisherBot\/admin/);
-  assert.match(html, /telegram-widget\.js/);
+test('Entrada: fuera de Telegram dice Ábrela desde Telegram y lleva al bot; aviso de cuenta que no es admin', () => {
+  const html = entradaPage({ denied: true, botUsername: 'SauvagePunisherBot' });
+  assert.match(html, /Ábrela desde Telegram/);
+  assert.match(html, /https:\/\/t\.me\/SauvagePunisherBot/);
+  assert.doesNotMatch(html, /telegram-widget\.js/);
+  assert.doesNotMatch(html, /oauth\.telegram\.org/);
   assert.match(html, /No puedes entrar con esta cuenta/);
   assert.match(html, /habla con Luca/);
-  const ok = entradaPage({ denied: false, botUsername: 'SauvagePunisherBot', miniAppName: 'admin' });
+  const ok = entradaPage({ denied: false, botUsername: 'SauvagePunisherBot' });
   assert.doesNotMatch(ok, /No puedes entrar/);
-  assert.match(ok, /Entrar con Telegram/);
+  assert.match(ok, /Abrir Telegram/);
+  assert.match(ok, /telegram-web-app\.js/);
 });

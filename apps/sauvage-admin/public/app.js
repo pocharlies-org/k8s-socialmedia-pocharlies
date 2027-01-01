@@ -43,13 +43,9 @@
     slot.appendChild(box);
   }
   var tg = window.Telegram && window.Telegram.WebApp;
-  var btn = document.getElementById('entrar-telegram');
   if (tg && tg.initData) {
-    if (btn) btn.style.display = 'none';
-    var sep = document.querySelector('.entrada .sep');
-    if (sep) sep.style.display = 'none';
-    var w = document.getElementById('widget-login');
-    if (w) w.style.display = 'none';
+    var fuera = document.getElementById('entrada-fuera');
+    if (fuera) fuera.style.display = 'none';
     var slot = document.getElementById('entrada-error');
     if (slot) {
       slot.innerHTML = '';
