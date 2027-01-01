@@ -43,7 +43,7 @@ test('miniapp: initData firmado entra; manipulado o caducado no', () => {
   assert.equal(verifyInitData('', TOKEN, { nowMs: NOW }).ok, false);
 });
 
-test('quién entra: admins en vivo, Luca siempre, y lista de permitidos manda', () => {
+test('quién entra: admins en vivo; la lista de permitidos manda también sobre Luca; vacía = admins + Luca', () => {
   const admins = new Set([DANI_TELEGRAM_ID, 1797068633]);
   assert.equal(isEntitled(DANI_TELEGRAM_ID, admins).allowed, true);
   assert.equal(isEntitled(1797068633, admins).allowed, true);
@@ -54,7 +54,10 @@ test('quién entra: admins en vivo, Luca siempre, y lista de permitidos manda', 
   // Hasta nuevo aviso solo Dani: abrirlo es cambiar el valor de la lista.
   const onlyDani = parseAllowedIds(String(DANI_TELEGRAM_ID));
   assert.equal(isEntitled(DANI_TELEGRAM_ID, admins, onlyDani).allowed, true);
-  assert.equal(isEntitled(LUCA_TELEGRAM_ID, admins, onlyDani).allowed, true); // Luca entra siempre
+  assert.equal(isEntitled(LUCA_TELEGRAM_ID, admins, onlyDani).allowed, false); // la lista manda sobre Luca
+  assert.equal(isEntitled(LUCA_TELEGRAM_ID, admins, onlyDani).reason, 'not_allowed');
+  // Abrir a Luca es añadir su id a la lista, sin tocar código.
+  assert.equal(isEntitled(LUCA_TELEGRAM_ID, admins, [...onlyDani, LUCA_TELEGRAM_ID]).allowed, true);
   assert.equal(isEntitled(HAS_BAD, admins, onlyDani).reason, 'malformed');
   // Lista vacía = todos los admins + Luca.
   assert.deepEqual(parseAllowedIds(''), []);
