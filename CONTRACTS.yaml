@@ -1564,7 +1564,8 @@ contracts:
       of channelParticipantBanned.kicked_by as a string, that admin name/username when the response
       includes it, and the record date as ISO UTC, not reinterpreted (the exact ban time is only in the
       admin log). Any of them may be null. {id, firstName, lastName, username, isBot, deleted} and
-      count are unchanged.'
+      count are unchanged. Consumed by the sauvage-admin worker (apps/sauvage-admin, INFRA-2500 S2,
+      /internal/banned/refresh) for both Sauvage groups, paginating by count.'
   - id: http.telegram-connector.chats-bot-commands.v1
     kind: http-route
     value: /chats/:id/bot-commands
@@ -3584,13 +3585,21 @@ contracts:
       botón de menú web_app por chat privado (setChatMenuButton con chat_id, solo autorizados; nunca el
       botón por defecto) y POST /auth/miniapp valida el initData oficial (HMAC-SHA256("WebAppData", token)
       sobre líneas ordenadas sin hash/signature, auth_date ≤ 1 h) y la lista de quién entra (Luca siempre;
-      admins del verificado en vivo + SAUVAGE_ADMIN_ALLOWED_IDS). Fuera de Telegram, GET /entrada dice
+      admins del verificado en vivo + SAUVAGE_ADMIN_ALLOWED_IDS; con la lista no vacía manda sobre todos,
+      también sobre Luca). Fuera de Telegram, GET /entrada dice
       «Ábrela desde Telegram» y enlaza https://t.me/SauvagePunisherBot; no hay Login Widget (GET/POST
       /auth/widget retirado). Públicas: GET /health, /robots.txt (Disallow: /), /estatico/*, /entrada,
       POST /auth/miniapp. Con sesión (cookie __Host-sauvage_session HttpOnly/Secure/SameSite=Lax, token
-      aleatorio, sha256 en BD, revalidación admin por petición, CSRF derivado): GET /hoy, /personas
+      aleatorio, sha256 en BD, revalidación admin por petición, CSRF derivado): GET /hoy (aviso ámbar si
+      la revisión de fotos de hoy no se hizo o falló, con el día de los datos), /personas
       (filtros todos|foto|presentacion|queda), /personas/baseline GET/POST (solo última palabra Luca o
-      Dani), POST /logout, GET /foto/:userId (solo miembros, jpeg/png/webp por bytes, CSP sandbox).
+      Dani), GET /baneados?q&ver (lista de expulsados con quién lo echó y el día; ficha con motivo
+      guardado o suposición de la IA, mensajes y enlace t.me/c), POST /logout, GET /foto/:userId (solo
+      miembros o baneados de la última instantánea, jpeg/png/webp por bytes, CSP sandbox; petición solo
+      al entrar la foto en pantalla por IntersectionObserver; 404 solo si no hay foto, 502/403 si no se
+      pudo cargar; la web reintenta una vez y no enseña el icono roto: un 404 confirmado muestra las
+      iniciales en el hueco; cualquier otro fallo (502/503/403 o red caída) muestra un icono neutro y
+      dice «No se ha podido cargar la foto» a 16 px en la fila/tarjeta y en la ficha).
       Cabeceras: noindex/nofollow, no-store, CSP sin frame-src (script-src self + telegram.org,
       frame-ancestors self + Telegram web). Límite en memoria por IP solo lo anónimo (60/min /entrada,
       30/min /auth/miniapp, 120/min resto sin cookie). Registro de accesos en sauvage_admin_access_log.
@@ -3611,15 +3620,27 @@ contracts:
       allowed, reason}; POST /internal/members/refresh → refresca sauvage_members_cache desde
       /chats/:id/participants del conector professional (por `total`, no por página corta) y sincroniza
       el botón de menú (respuesta con menuButtons {at, error, defaultType, authorized, set, kept, reset,
-      conflicts, needsStart}); GET /internal/photo/:userId → imagen del perfil (professional y si no
-      personal, por /peers/:id/photos, jpeg/png/webp sniffed, ≤ 2 MiB, caché 16 MiB/200). GET /health
-      libre. Sin esto, la web no arranca (503/error). Cambiar rutas o formas es breaking: nueva .vN+1.'
+      conflicts, needsStart}); POST /internal/banned/refresh → instantánea diaria de baneados de los dos
+      grupos (GET /chats/:id/banned, chats-banned.v2, professional y si no personal, por count);
+      POST /internal/banned/deduce {userId} → suposición de motivo con LiteLLM local (fallo blando,
+      caché 1 h, null sin modelo o sin mensajes); GET /internal/photo/:userId → imagen del perfil por el
+      mismo camino que la pasada (professional por id; si no, personal primero por @usuario y luego por
+      id tras calentar participantes, peticiones espaciadas en cola, reintento ante corte de red/5xx,
+      espera corta de 429; jpeg/png/webp sniffed, ≤ 2 MiB; caché en memoria 16 MiB/500 invalidada
+      cuando la pasada es más nueva y al salir del grupo; 404 solo si ambas cuentas dicen 404, 502/403
+      si no se pudo cargar). La lista de Baneados pide solo las fotos visibles (IntersectionObserver);
+      un 404 confirmado muestra iniciales, un fallo real icono neutro y «No se ha podido cargar la foto»
+      (nunca el icono roto). GET /health libre. Env del worker: SAUVAGE_BANNED_REFRESH_HOURS,
+      LITELLM_BASE_URL, SAUVAGE_BANNED_MODEL, OPENAI_API_KEY, SAUVAGE_PHOTO_MIN_INTERVAL_MS y
+      SAUVAGE_PHOTO_CACHE_TTL_MINUTES. Sin esto, la web no arranca (503/error). Cambiar rutas o formas
+      es breaking: nueva .vN+1.'
   - id: db.sauvage-admin.v1
     kind: schema
     value: sauvage_admin
     role: provider
     files:
       - mcp-server/src/infrastructure/database/migrations/062_sauvage_admin.sql
+      - mcp-server/src/infrastructure/database/migrations/063_sauvage_baneados.sql
       - apps/sauvage-admin/lib/store.mjs
     status: active
     note:
@@ -3630,8 +3651,8 @@ contracts:
       sauvage_moderation_audit (solo los dos grupos), y las tablas propias sauvage_admin_sessions,
       sauvage_admin_access_log, sauvage_admin_audit, sauvage_admin_settings, sauvage_members_cache y
       sauvage_admin_exemptions; el bloque DO concede GRANT a sauvage_admin si el rol ya existe. La 063
-      (INFRA-2500, S2) añade sauvage_banned_snapshot en su rama. Lectura/escritura de la web y su worker; nunca
-      accede a mensajes personales.'
+      (INFRA-2500, S2) añade sauvage_banned_snapshot con GRANT SELECT, INSERT, DELETE al mismo rol. Lectura y
+      escritura de la web y su worker; nunca accede a mensajes personales.'
   - id: db.ficha-opciones.v1
     kind: schema
     value: dispositivos_restringidos

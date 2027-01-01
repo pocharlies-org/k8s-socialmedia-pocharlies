@@ -63,7 +63,7 @@ test('reconnect backfill caps total volume at MAX_MESSAGES in batches of <=50, f
   const restoreEnv = useBackfillEnv({
     CONNECTOR_ACCOUNT: 'professional',
     WA_RECONNECT_BACKFILL_MAX_MESSAGES: '120',
-    WA_RECONNECT_BACKFILL_BATCH_TIMEOUT_MS: '5',
+    WA_RECONNECT_BACKFILL_BATCH_TIMEOUT_MS: '5000',
   });
   resetDurableStoreStateForTests();
   const fetchCalls: FetchCall[] = [];
@@ -79,6 +79,12 @@ test('reconnect backfill caps total volume at MAX_MESSAGES in batches of <=50, f
   );
   try {
     const { client, handlers } = makeClientWithSock(fetchCalls);
+    // The phone answers each request with an empty history.
+    priv(client).sock.fetchMessageHistory = async (count: number, key: any, ts: number) => {
+      fetchCalls.push({ count, key, oldestTimestamp: ts });
+      setImmediate(() => void handlers['messaging-history.set']({ chats: [], messages: [] }));
+      return 'stub';
+    };
     await fireOpenAwaitBackfill(client, handlers);
 
     assert.equal(fetchCalls.length, 3, 'one fetch per chat anchor, stopping at the volume cap');
@@ -181,12 +187,19 @@ test('a cut longer than the old 6h window closes: pages backwards from the right
       fetchCalls.length >= 4,
       `keeps paging past the old 6h window (got ${fetchCalls.length} batches)`
     );
-    assert.equal(fetchCalls[0].key.id, '', 'starts from the right edge, never the old newest stored');
+    assert.equal(
+      fetchCalls[0].key.id,
+      '',
+      'starts from the right edge, never the old newest stored'
+    );
     assert.ok(
       Math.abs(fetchCalls[0].oldestTimestamp - nowSec) <= 5,
       `first request anchors at the reconnect edge in seconds (got ${fetchCalls[0].oldestTimestamp})`
     );
-    assert.ok(fetchCalls.every(c => c.oldestTimestamp < 1e11), 'every anchor timestamp is seconds');
+    assert.ok(
+      fetchCalls.every(c => c.oldestTimestamp < 1e11),
+      'every anchor timestamp is seconds'
+    );
     assert.equal(ingestCalls.length, 170, 'the whole 20h hole closed');
     assert.equal(result.chats, 1);
   } finally {
@@ -432,7 +445,11 @@ test('connected but silent: after 12h with the phone still unanswered the watchd
     priv(safety.client).lastLiveMessageAt = Date.now() - 12 * 60 * 60 * 1000 - 60_000;
     await priv(safety.client).runWatchdog();
     assert.equal(pings.length, 1, 'the phone is probed before the safety reconnect');
-    assert.equal(safety.reconnects.length, 1, '12h silent with the phone unanswered forces a reconnect');
+    assert.equal(
+      safety.reconnects.length,
+      1,
+      '12h silent with the phone unanswered forces a reconnect'
+    );
     assert.match(safety.reconnects[0], /safety reconnect/);
     assert.equal(priv(safety.client).forceBackfillOnNextOpen, true, 'with its catch-up');
     assert.equal(
@@ -806,13 +823,17 @@ test('DGX-2268 C1/C2: a message newer than the newest stored one enters through 
   try {
     const { client, handlers } = makeClientWithSock(fetchCalls);
     stubIngest(client, ingestCalls);
-    priv(client).sock.fetchMessageHistory = makePhone(handlers, {
-      '34600@c.us': [
-        { id: 'OLD', fromMe: false, tsSec: oldSec },
-        { id: 'HOLA', fromMe: true, tsSec: holaSec },
-        { id: 'PERDIDO', fromMe: true, tsSec: perdidoSec },
-      ],
-    }, fetchCalls);
+    priv(client).sock.fetchMessageHistory = makePhone(
+      handlers,
+      {
+        '34600@c.us': [
+          { id: 'OLD', fromMe: false, tsSec: oldSec },
+          { id: 'HOLA', fromMe: true, tsSec: holaSec },
+          { id: 'PERDIDO', fromMe: true, tsSec: perdidoSec },
+        ],
+      },
+      fetchCalls
+    );
     await client.backfillReconnectWindow();
     assert.ok(
       ingestCalls.some(c => c.msg.key.id === 'PERDIDO'),
@@ -855,13 +876,17 @@ test('DGX-2268 C3: the request carries the user (PN) JID and timestamp in second
   try {
     const { client, handlers } = makeClientWithSock(fetchCalls);
     stubIngest(client, ingestCalls);
-    priv(client).sock.fetchMessageHistory = makePhone(handlers, {
-      '34600000001@c.us': [
-        { id: 'OLD', fromMe: false, tsSec: nowSec - 3600 },
-        { id: 'HOLA', fromMe: true, tsSec: nowSec - 600 },
-        { id: 'PERDIDO', fromMe: true, tsSec: nowSec - 300 },
-      ],
-    }, fetchCalls);
+    priv(client).sock.fetchMessageHistory = makePhone(
+      handlers,
+      {
+        '34600000001@c.us': [
+          { id: 'OLD', fromMe: false, tsSec: nowSec - 3600 },
+          { id: 'HOLA', fromMe: true, tsSec: nowSec - 600 },
+          { id: 'PERDIDO', fromMe: true, tsSec: nowSec - 300 },
+        ],
+      },
+      fetchCalls
+    );
     await client.backfillReconnectWindow();
     assert.ok(fetchCalls.length >= 1, 'the backfill asked the phone');
     const first = fetchCalls[0];
@@ -911,9 +936,13 @@ test('DGX-2268 C3: a @lid chat without wa_chat_id resolves its PN through Bailey
     priv(client).sock.signalRepository = {
       lidMapping: { getPNForLID: async (jid: string) => (jid === lid ? pn : null) },
     };
-    priv(client).sock.fetchMessageHistory = makePhone(handlers, {
-      '34600000002@c.us': [{ id: 'PERDIDO', fromMe: true, tsSec: nowSec - 300 }],
-    }, fetchCalls);
+    priv(client).sock.fetchMessageHistory = makePhone(
+      handlers,
+      {
+        '34600000002@c.us': [{ id: 'PERDIDO', fromMe: true, tsSec: nowSec - 300 }],
+      },
+      fetchCalls
+    );
     await client.backfillReconnectWindow();
     assert.ok(fetchCalls.length >= 1);
     assert.equal(fetchCalls[0].key.remoteJid, pn, 'LID resolved to PN before the wire');
@@ -957,9 +986,13 @@ test('DGX-2268 C2/C4: pages backwards in batches until the window mark and stops
     const logs = captureBackfillLogs(client);
     stubIngest(client, ingestCalls);
     priv(client).lastDisconnectedAt = new Date((nowSec - 3600) * 1000);
-    priv(client).sock.fetchMessageHistory = makePhone(handlers, {
-      '34600@c.us': phoneMessages,
-    }, fetchCalls);
+    priv(client).sock.fetchMessageHistory = makePhone(
+      handlers,
+      {
+        '34600@c.us': phoneMessages,
+      },
+      fetchCalls
+    );
     const result = await client.backfillReconnectWindow();
     assert.equal(result.chats, 1);
     assert.ok(result.requested <= 200, `bounded by MAX_MESSAGES (got ${result.requested})`);

@@ -14,6 +14,9 @@ export class FakeStore {
     this.yesterday = { verified: 3, open: 10, total: 13 };
     this.fetchedAt = new Date('2027-01-01T07:05:00Z');
     this.membersFetchedAt = new Date('2027-01-01T07:05:00Z');
+    this.bannedSnapshots = [];
+    this.moderation = [];
+    this.userMessages = [];
   }
 
   async createSession(s) {
@@ -93,5 +96,47 @@ export class FakeStore {
   async replaceMembers(list) {
     this.members = new Map(list.map(m => [m.id, { user_id: m.id, display_name: m.displayName, username: m.username, is_bot: m.isBot, is_admin: m.isAdmin, fetched_at: new Date() }]));
     this.fetchedAt = new Date();
+  }
+
+  async saveBannedSnapshot(snapshotAt, rows) {
+    for (const r of rows) this.bannedSnapshots.push({ snapshot_at: snapshotAt, ...r });
+    return rows.length;
+  }
+  async getBannedLatest() {
+    const latest = new Map();
+    for (const r of this.bannedSnapshots) {
+      const k = `${r.chatId}:${r.userId}`;
+      const prev = latest.get(k);
+      if (!prev || String(r.snapshot_at) > String(prev.snapshot_at)) latest.set(k, r);
+    }
+    const byUser = new Map();
+    for (const r of latest.values()) {
+      const uid = String(r.userId);
+      if (!byUser.has(uid)) byUser.set(uid, { userId: uid, username: r.username || null, displayName: r.displayName || null, chats: [], entries: [] });
+      const p = byUser.get(uid);
+      if (r.username && !p.username) p.username = r.username;
+      if (r.displayName && !p.displayName) p.displayName = r.displayName;
+      p.chats.push(String(r.chatId));
+      p.entries.push({ chatId: String(r.chatId), kickedById: r.kickedById || null, kickedByName: r.kickedByName || null, kickedByUsername: r.kickedByUsername || null, kickedAt: r.kickedAt || null });
+    }
+    return [...byUser.values()];
+  }
+  async getBannedSnapshotAt() {
+    const ats = this.bannedSnapshots.map(b => new Date(b.snapshot_at).getTime()).filter(Number.isFinite);
+    return ats.length ? new Date(Math.max(...ats)) : null;
+  }
+  async isBannedUser(userId) {
+    const latest = new Map();
+    for (const b of this.bannedSnapshots) {
+      const at = new Date(b.snapshot_at).getTime();
+      if (!latest.has(b.chatId) || at > latest.get(b.chatId)) latest.set(b.chatId, at);
+    }
+    return this.bannedSnapshots.some(b => String(b.userId) === String(userId) && new Date(b.snapshot_at).getTime() === latest.get(b.chatId));
+  }
+  async getModerationFor(userIds) {
+    return this.moderation.filter(m => userIds.map(String).includes(String(m.userId)));
+  }
+  async getLastMessagesForUser(userId, limit = 10) {
+    return this.userMessages.filter(m => String(m.userId) === String(userId)).slice(0, limit);
   }
 }

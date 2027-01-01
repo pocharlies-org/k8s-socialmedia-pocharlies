@@ -44,13 +44,25 @@ export class WorkerClient {
     return r.json;
   }
 
+  async deduceBanned(userId) {
+    try {
+      const r = await this.call('/internal/banned/deduce', { body: { userId: String(userId) }, timeoutMs: 25000 });
+      return r.status === 200 && r.json ? r.json : { deduction: null, reason: 'error' };
+    } catch {
+      return { deduction: null, reason: 'error' };
+    }
+  }
+
   async getPhoto(userId) {
     const res = await fetchWithTimeout(
       `${this.baseUrl}/internal/photo/${encodeURIComponent(userId)}`,
       { method: 'GET', headers: { Authorization: `Bearer ${this.token}` } },
-      12000
+      25000
     );
-    if (res.status !== 200) return { status: res.status === 404 ? 404 : 502, contentType: null, body: null };
+    if (res.status !== 200) {
+      const st = res.status === 404 || res.status === 403 ? res.status : 502;
+      return { status: st, contentType: null, body: null };
+    }
     const buf = Buffer.from(await res.arrayBuffer());
     if (buf.length > 6 * 1024 * 1024) return { status: 404, contentType: null, body: null };
     const raw = String(res.headers.get('content-type') || '').split(';')[0].trim();

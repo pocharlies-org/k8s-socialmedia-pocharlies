@@ -156,6 +156,15 @@ Tres piezas, todas por GitOps (rama `feat/infra-112-p6-integration` → PR → `
   `lastDisconnectedAt`) pide siempre; la reconexión del watchdog por sesión muda fuerza el catch-up
   aunque el socket caiga segundos (`forceBackfillOnNextOpen`), porque el agujero real es la ventana
   de silencio. El gate decide CUÁNDO, nunca CUÁNTO: el presupuesto de Dani intacto.
+  **Marca de última conexión (MSG-66)**: el conector guarda en `<SESSION_PATH>/last-connected-at` la
+  última vez que la sesión estuvo conectada (cada tick del watchdog, al caer y al apagar; no mientras
+  corre un catch-up), así que el gate de 15 min vale también para el primer `open` de un proceso: un
+  despliegue ya no pide la puesta al día completa y una caída larga pagina desde la marca. Sin fichero
+  (primer arranque) se usa el fichero más reciente de `baileys-auth`. Solo la caída de una sesión viva
+  mueve el inicio del corte (los reintentos fallidos no). Si el móvil no contesta la primera petición,
+  la pasada termina (`stopped=phone_not_answering`): sin respuesta, cada chat costaba 20 s y contaba
+  50 mensajes contra el presupuesto hasta `max_messages`. Lo que llega durante un corte corto lo
+  entrega WhatsApp al volver (`messages.upsert` tipo `append`).
   Se ingresa con el marcador que ya existía: `source=baileys_history_sync`
   (`connectors/whatsapp-web/src/baileys-client.ts`) — nunca un marcador nuevo.
   Los env se declaran en el registro de cuentas `k8s/base/social-accounts.json` (bloque `deploy.env`

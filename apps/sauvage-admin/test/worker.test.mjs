@@ -22,6 +22,7 @@ function makeCfg(extra = {}) {
     allowedIdsRaw: String(DANI),
     adminCacheSeconds: 45,
     publicUrl: 'https://sauvage-admin.e-dani.com',
+    photoMinIntervalMs: 0,
     ...extra,
   };
 }
@@ -75,8 +76,8 @@ function fakeFetch({ admins = [DANI], participants = [], photos = { pro: null, p
   return { fn, calls, menu: menuState };
 }
 
-async function withServer(cfg, store, fetchImpl, fn) {
-  const handler = createWorkerHandler({ cfg, store, fetchImpl });
+async function withServer(cfg, store, fetchImpl, fn, extra = {}) {
+  const handler = createWorkerHandler({ cfg, store, fetchImpl, ...extra });
   const server = createServer((req, res) => handler(req, res));
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -203,13 +204,99 @@ test('worker: lista de permitidos malformada no deja entrar a nadie', async () =
   });
 });
 
+test('worker: foto prueba personal por @usuario antes que por id (como la pasada)', async () => {
+  const store = new FakeStore();
+  store.members.set('880', { user_id: '880', username: 'usuario_ejemplo', display_name: 'Ejemplo', is_bot: false, is_admin: false });
+  const img = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  const calls = [];
+  const fn = async url => {
+    calls.push(String(url));
+    if (String(url).includes('/participants')) return new Response(JSON.stringify({ total: 0, participants: [] }), { status: 200 });
+    if (String(url).includes('/photos')) {
+      if (String(url).startsWith('http://pro.test')) return new Response(JSON.stringify({ error: 'No photos' }), { status: 404 });
+      if (decodeURIComponent(String(url)).includes('/peers/usuario_ejemplo/photos')) {
+        return new Response(JSON.stringify({ photos: [{ data: img.toString('base64'), size: img.length }] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: 'No photos' }), { status: 404 });
+    }
+    return new Response('{}', { status: 404 });
+  };
+  await withServer(makeCfg(), store, fn, async base => {
+    const r = await fetch(`${base}/internal/photo/880`, { headers: { Authorization: `Bearer ${INTERNAL}` } });
+    assert.equal(r.status, 200);
+    assert.ok(calls.some(u => u.includes('http://per.test/api/v1/peers/usuario_ejemplo/photos')));
+    assert.ok(!calls.some(u => u.includes('http://per.test/api/v1/peers/880/photos')), 'no pide por id si ya encontró por @usuario');
+  });
+});
+
+test('worker: una conexión rechazada se reintenta y si sigue fallando da 502 (no 404)', async () => {
+  const store = new FakeStore();
+  store.members.set('881', { user_id: '881', username: null, display_name: 'Ejemplo', is_bot: false, is_admin: false });
+  const img = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  let intentos = 0;
+  const fn = async url => {
+    if (String(url).includes('/photos')) {
+      intentos++;
+      if (intentos < 3) throw new TypeError('fetch failed: ECONNREFUSED');
+      return new Response(JSON.stringify({ photos: [{ data: img.toString('base64'), size: img.length }] }), { status: 200 });
+    }
+    if (String(url).includes('/participants')) return new Response(JSON.stringify({ total: 0, participants: [] }), { status: 200 });
+    return new Response('{}', { status: 404 });
+  };
+  await withServer(makeCfg(), store, fn, async base => {
+    const r = await fetch(`${base}/internal/photo/881`, { headers: { Authorization: `Bearer ${INTERNAL}` } });
+    assert.equal(r.status, 200);
+    assert.equal(intentos, 3);
+  });
+  const store2 = new FakeStore();
+  store2.members.set('882', { user_id: '882', username: null, display_name: 'Ejemplo', is_bot: false, is_admin: false });
+  const log = { log() {}, error() {} };
+  const fn2 = async url => {
+    if (String(url).includes('/participants')) return new Response(JSON.stringify({ total: 0, participants: [] }), { status: 200 });
+    throw new TypeError('fetch failed: ECONNREFUSED');
+  };
+  await withServer(makeCfg(), store2, fn2, async base => {
+    const r = await fetch(`${base}/internal/photo/882`, { headers: { Authorization: `Bearer ${INTERNAL}` } });
+    assert.equal(r.status, 502);
+  }, { log });
+});
+
+test('worker: la foto se guarda en memoria y se tira cuando la pasada es más nueva', async () => {
+  const store = new FakeStore();
+  store.members.set('883', { user_id: '883', username: null, display_name: 'Ejemplo', is_bot: false, is_admin: false });
+  const img = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  let proCalls = 0;
+  const fn = async url => {
+    if (String(url).includes('/photos')) {
+      if (String(url).startsWith('http://pro.test')) proCalls++;
+      return new Response(JSON.stringify({ photos: [{ data: img.toString('base64'), size: img.length }] }), { status: 200 });
+    }
+    if (String(url).includes('/participants')) return new Response(JSON.stringify({ total: 0, participants: [] }), { status: 200 });
+    return new Response('{}', { status: 404 });
+  };
+  let t = Date.now();
+  store.lastPasada = new Date(t - 60_000);
+  const now = () => t;
+  await withServer(makeCfg(), store, fn, async base => {
+    const h = { headers: { Authorization: `Bearer ${INTERNAL}` } };
+    assert.equal((await fetch(`${base}/internal/photo/883`, h)).status, 200);
+    assert.equal((await fetch(`${base}/internal/photo/883`, h)).status, 200);
+    assert.equal(proCalls, 1, 'la segunda vez sale de la caché');
+    t += 60_000;
+    store.lastPasada = new Date(t - 1000);
+    assert.equal((await fetch(`${base}/internal/photo/883`, h)).status, 200);
+    assert.equal(proCalls, 2, 'otra pasada invalida la foto guardada');
+  }, { now });
+});
+
 test('worker: no sirve una foto que no sea jpeg/png/webp de verdad', async () => {
   const store = new FakeStore();
   const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
   const { fn } = fakeFetch({ photos: { pro: svg, per: svg } });
   await withServer(makeCfg(), store, fn, async base => {
     const r = await fetch(`${base}/internal/photo/${LUCA}`, { headers: { Authorization: `Bearer ${INTERNAL}` } });
-    assert.equal(r.status, 404);
+    assert.equal(r.status, 502);
+    assert.doesNotMatch(await r.text(), /<svg/);
   });
 });
 
@@ -312,5 +399,31 @@ test('worker: allowlist malformada no entra nadie (ni Dani ni Luca) y no pone bo
     const j = await (await fetch(`${base}/internal/members/refresh`, { method: 'POST', headers: authHeaders, body: '{}' })).json();
     assert.deepEqual(j.menuButtons.set, []);
     assert.equal(f.menu.set.length, 0);
+  });
+});
+
+test('worker: baneados snapshot y deducción IA', async () => {
+  const store = new FakeStore();
+  store.userMessages = [{ userId: '501', conversation_id: 'tg_-1003365295248', content: 'hola', wa_timestamp: new Date(), telegram_message_id: 1 }];
+  const fn = async (url, opts = {}) => {
+    if (String(url).includes('/banned')) {
+      return new Response(JSON.stringify({ count: 1, participants: [{ id: 501, firstName: 'Persona', username: 'spamero', kickedBy: 900, kickedByName: 'Admin Ejemplo', date: '2026-12-30T10:00:00Z' }] }), { status: 200 });
+    }
+    if (String(url).includes('/chat/completions')) {
+      return new Response(JSON.stringify({ choices: [{ message: { content: 'Probable publicidad.' } }] }), { status: 200 });
+    }
+    return new Response('{}', { status: 404 });
+  };
+  const cfg = makeCfg({ openChatId: '-1003672565710', llmBaseUrl: 'http://llm.test/v1', llmApiKey: 'k', llmModel: 'm' });
+  await withServer(cfg, store, fn, async base => {
+    const r = await fetch(`${base}/internal/banned/refresh`, { method: 'POST', headers: authHeaders, body: '{}' });
+    assert.equal(r.status, 200);
+    const j = await r.json();
+    assert.equal(j.banned, 2);
+    assert.equal(store.bannedSnapshots.length, 2);
+    assert.ok(store.bannedSnapshots.some(b => b.chatId === '-1003672565710'));
+    const d = await fetch(`${base}/internal/banned/deduce`, { method: 'POST', headers: authHeaders, body: JSON.stringify({ userId: '501' }) });
+    const dj = await d.json();
+    assert.equal(dj.deduction, 'Probable publicidad.');
   });
 });

@@ -3,6 +3,7 @@ import { directReceiptStatus } from './receipt-status';
 import { chatPinState } from './chat-pin-state';
 import {
   AppStateKeyRequestSocket,
+  logAppStateKeyShares,
   requestMissingAppStateKeys,
   withAppStateKeyRequests,
 } from './app-state-key-request';
@@ -92,7 +93,7 @@ import {
   type ReceiptIdentity,
 } from './message-receipts';
 import { ReceiptHistoryRecovery } from './receipt-history-recovery';
-import { promises as fsp } from 'fs';
+import { promises as fsp, writeFileSync } from 'fs';
 import { join } from 'path';
 import QRCode from 'qrcode';
 import qrcodeTerminal from 'qrcode-terminal';
@@ -1834,6 +1835,8 @@ export class BaileysClient extends EventEmitter {
     Math.max(0, parseInt(process.env.WA_RECONNECT_SAFETY_MINUTES || '720', 10)) * 60_000;
   private lastLiveMessageAt = 0;
   private lastStaleCheckAt = 0;
+  // MSG-66: the stored "last connected" mark is read once per process.
+  private lastConnectedLoaded = false;
   // DGX-2237: a received message whose store has not finished within this window
   // turns the account's sync to «pendiente» until every late one is persisted. On
   // 14-12 the shared Postgres held every INSERT for 33 min while Messages+ said «al día».
@@ -1994,6 +1997,8 @@ export class BaileysClient extends EventEmitter {
 
       const authDir = this.authDir();
       await fsp.mkdir(authDir, { recursive: true });
+      // MSG-66: before anything below writes into the auth dir (see loadLastConnected).
+      if (this.ingest) await this.loadLastConnected(authDir);
       // DGX-2128: a truncated auth file (relic of the pre-atomic writes on the
       // long-lived PVC) makes useMultiFileAuthState throw AuthFileCorruptError
       // on every access to that identity. Drop the unrecoverable ones first so
@@ -2009,7 +2014,9 @@ export class BaileysClient extends EventEmitter {
       // the keystore read: 7.1.0's park line no longer names the missing key ids (SKIRM-867).
       const requestedAppStateKeys = new Set<string>();
       const authKeys = withAppStateKeyRequests(
-        makeCacheableSignalKeyStore(state.keys, baileysLogger),
+        logAppStateKeyShares(makeCacheableSignalKeyStore(state.keys, baileysLogger), line =>
+          this.logger.info(line)
+        ),
         keyIds => {
           if (!this.sock || !this.meJid) return;
           void requestMissingAppStateKeys(
@@ -2061,9 +2068,13 @@ export class BaileysClient extends EventEmitter {
       this.reconnectTimer = null;
     }
     this.stopWatchdog();
+    // MSG-66: synchronous and before the first await — the shutdown handler exits
+    // without waiting for this method.
+    const wasReady = this.ready;
+    if (wasReady) this.saveLastConnected();
     await this.destroyCurrentSocket('manual disconnect');
     this.lastState = 'DISCONNECTED';
-    this.lastDisconnectedAt = new Date();
+    if (wasReady || !this.lastDisconnectedAt) this.lastDisconnectedAt = new Date();
     this.ready = false;
     // SC-1394: stays true until the next connect(). Baileys emits the
     // socket's `close` after sock.end() returns; lowering the flag here made
@@ -2191,10 +2202,15 @@ export class BaileysClient extends EventEmitter {
       }
 
       if (connection === 'close') {
+        // MSG-66: only the drop of a live session starts an outage; the failed
+        // retries that follow must not move it forward.
+        if (this.ready) {
+          this.saveLastConnected();
+          this.lastDisconnectedAt = new Date();
+        }
         this.ready = false;
         this.resetPresence();
         this.blocklistCache.clear();
-        this.lastDisconnectedAt = new Date();
         const statusCode = (lastDisconnect?.error as Boom | undefined)?.output?.statusCode;
         const reason = lastDisconnect?.error?.message || `close (${statusCode || 'unknown'})`;
         this.lastState = `CLOSED:${statusCode || 'unknown'}`;
@@ -2848,6 +2864,43 @@ export class BaileysClient extends EventEmitter {
   // Watchdog / reconnect
   // ---------------------------------------------------------------------------
 
+  // ---------------------------------------------------------------------------
+  // MSG-66: last time the session was connected, kept on the session volume
+  // ---------------------------------------------------------------------------
+
+  /** Without it every process start looked like an endless outage and asked the
+   * phone for the full catch-up, whatever WA_RECONNECT_BACKFILL_MIN_DOWNTIME_MINUTES
+   * said. A version that never wrote the mark left one anyway: Baileys writes
+   * into the auth dir all the time while connected. */
+  private async loadLastConnected(authDir: string): Promise<void> {
+    if (this.lastConnectedLoaded) return;
+    this.lastConnectedLoaded = true;
+    let at = 0;
+    try {
+      at = Date.parse(await fsp.readFile(this.lastConnectedPath(), 'utf8'));
+    } catch {
+      for (const name of await fsp.readdir(authDir).catch(() => [] as string[])) {
+        const stat = await fsp.stat(join(authDir, name)).catch(() => null);
+        if (stat) at = Math.max(at, stat.mtimeMs);
+      }
+    }
+    if (at > 0 && !this.lastDisconnectedAt) this.lastDisconnectedAt = new Date(at);
+  }
+
+  /** Not while a catch-up runs: a restart in the middle of it must ask again. */
+  private saveLastConnected(): void {
+    if (!this.ingest || this.reconnectBackfillInFlight) return;
+    try {
+      writeFileSync(this.lastConnectedPath(), new Date().toISOString());
+    } catch (e: any) {
+      this.logger.warn(`could not store the last connected time: ${e?.message || e}`);
+    }
+  }
+
+  private lastConnectedPath(): string {
+    return join(this.sessionPath, 'last-connected-at');
+  }
+
   private startWatchdog(): void {
     if (!this.watchdogIntervalMs || this.watchdogIntervalMs < 10000 || this.watchdogTimer) return;
     this.watchdogTimer = setInterval(() => {
@@ -2869,6 +2922,7 @@ export class BaileysClient extends EventEmitter {
     const now = Date.now();
 
     if (this.ready) {
+      if (this.ingest) this.saveLastConnected();
       // INFRA-1665: "open" is not "receiving" — on 01-12 the socket stayed
       // CONNECTED from 02:00 while nothing arrived. INFRA-1740: but a quiet
       // account is silent for hours too, so silence only triggers a probe; a
@@ -9778,6 +9832,7 @@ export class BaileysClient extends EventEmitter {
       let requested = 0;
       let chats = 0;
       let stopped = 'done';
+      let answered = false;
       for (const row of anchors) {
         if (requested >= maxMessages) {
           stopped = 'max_messages';
@@ -9827,6 +9882,13 @@ export class BaileysClient extends EventEmitter {
             insertedCount: 0,
             status: 'requested',
           });
+          // MSG-66: a phone that has not answered once is not going to answer the
+          // next 39 chats either (13 minutes of requests, nothing recovered).
+          answered ||= batch.answered;
+          if (!answered) {
+            stopped = 'phone_not_answering';
+            break;
+          }
           if (requested >= maxMessages) {
             stopped = 'max_messages';
             break;
@@ -9843,7 +9905,7 @@ export class BaileysClient extends EventEmitter {
           anchorSeconds = Math.floor(oldest.timestampMs / 1000);
           if (Date.now() < deadline) await this.backfillBatchPause();
         }
-        if (stopped === 'error') break;
+        if (stopped === 'error' || stopped === 'phone_not_answering') break;
       }
       this.logger.info(
         `reconnect backfill requested=${requested} chats=${chats} maxMessages=${maxMessages} maxRunMs=${maxRunMs} stopped=${stopped}`
