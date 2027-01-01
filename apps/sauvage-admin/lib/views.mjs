@@ -8,6 +8,7 @@ import { formatDateTimeMadrid, formatTimeMadrid } from './decisions.mjs';
 const TABS = [
   { key: 'hoy', label: 'Hoy', icon: 'sun' },
   { key: 'personas', label: 'Personas', icon: 'users' },
+  { key: 'baneados', label: 'Baneados', icon: 'prohibit' },
 ];
 
 export function displayNameOf(member, userId) {
@@ -35,7 +36,7 @@ function photoDiv(userId, member, size = '') {
 export function layout({ title, body, user, current, csrf, extraHead = '' }) {
   const nav =
     (user &&
-    `<nav class="menu dos" aria-label="Pantallas">${TABS.map(
+    `<nav class="menu tres" aria-label="Pantallas">${TABS.map(
       t => `<a class="menu-btn" href="/${t.key}" ${current === t.key ? 'aria-current="page"' : ''}>${icon(t.icon)}${t.label}</a>`
     ).join('')}</nav>`) || '';
   const cab = user
@@ -250,6 +251,109 @@ ${baselineBox}
 ${listaHtml}
 ${privado()}</div>`;
   return layout({ title: 'Personas', body, user, current: 'personas', csrf });
+}
+
+
+const CHAT_NAMES = {
+  '-1003365295248': 'Verificados',
+  '-1003672565710': 'Sauvage Club',
+};
+
+function chatName(chatId) {
+  return CHAT_NAMES[String(chatId)] || 'el grupo';
+}
+
+function tgLink(conversationId, telegramMessageId) {
+  const m = String(conversationId || '').match(/-100(\d+)/);
+  const msg = Number(telegramMessageId);
+  if (!m || !Number.isFinite(msg) || msg <= 0) return null;
+  return `https://t.me/c/${m[1]}/${msg}`;
+}
+
+function normalizeSearch(s) {
+  return String(s || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/^@/, '')
+    .trim();
+}
+
+export function baneadosPage({ user, csrf, q, people, fetchedAt }) {
+  const query = normalizeSearch(q);
+  const list = query
+    ? people.filter(p => {
+        const name = normalizeSearch(p.displayName || '');
+        const uname = normalizeSearch(p.username || '');
+        return name.includes(query) || uname.includes(query) || String(p.userId).includes(query);
+      })
+    : people;
+
+  const rows = list
+    .slice(0, 200)
+    .map(p => {
+      const nombre = p.displayName || (p.username ? '@' + p.username : `Persona ${p.userId}`);
+      const uname = p.username ? `<span class="apoyo">@${esc(p.username)}</span>` : '';
+      const grupos = p.chats.map(c => chatName(c)).join(' y ');
+      return `<a class="fila fila-enlace" href="/baneados?ver=${encodeURIComponent(p.userId)}${q ? `&q=${encodeURIComponent(q)}` : ''}"><div class="foto m" role="img" aria-label="Foto de ${esc(nombre)}"><img src="/foto/${encodeURIComponent(p.userId)}" alt="" loading="lazy" data-iniciales="${esc(initials(nombre))}"></div><div><b>${esc(nombre)}</b>${uname ? ' ' + uname : ''}<span class="sino"><span>${esc(grupos)}</span></span></div></a>`;
+    })
+    .join('');
+
+  let listaHtml;
+  if (!people.length) {
+    listaHtml = `<div class="nota">${icon('prohibit')}<div><b>Todavía no hay baneados guardados.</b><p>Se llena con el próximo repaso automático de los dos grupos.</p></div></div>`;
+  } else if (!list.length) {
+    listaHtml = `<div class="nota">${icon('magnifying-glass')}<div><b>No hay nadie que coincida.</b><a class="btn" href="/baneados">Ver todos</a></div></div>`;
+  } else {
+    listaHtml = `<div class="lista">${rows}</div>`;
+  }
+
+  const total = people.length;
+  const body = `<div class="ancho pila gr"><header><h1 tabindex="-1">Baneados</h1><p class="apoyo">Quién ha sido expulsado de ${esc('Verificados')} o ${esc('Sauvage Club')}${fetchedAt ? `. Datos del ${esc(formatDateTimeMadrid(fetchedAt))}` : ''}</p></header>
+<form method="get" action="/baneados" class="busca" role="search"><label class="sr" for="q">Buscar por nombre o @usuario</label><input id="q" name="q" type="search" value="${esc(q || '')}" placeholder="Nombre o @usuario" autocomplete="off"><button class="btn" type="submit" aria-label="Buscar">${icon('magnifying-glass')}Buscar</button></form>
+${q && people.length ? `<p class="apoyo">${list.length === 1 ? 'Una persona' : `${list.length} personas`} de ${total}${list.length > 200 ? '. Se ven las primeras 200: afina la búsqueda' : ''}.</p>` : ''}
+${listaHtml}
+${privado()}</div>`;
+  return layout({ title: 'Baneados', body, user, current: 'baneados', csrf });
+}
+
+export function baneadoDetailPage({ user, csrf, person, motivo, kickedBy, kickedAt, chats, messages, deduction, backQ }) {
+  const nombre = person.displayName || (person.username ? '@' + person.username : `Persona ${person.userId}`);
+  const volver = `/baneados${backQ ? `?q=${encodeURIComponent(backQ)}` : ''}`;
+  const filasGrupo = person.entries
+    .map(e => {
+      const quien = e.kickedByName || (e.kickedByUsername ? '@' + e.kickedByUsername : e.kickedById ? `Persona ${e.kickedById}` : null);
+      const cuando = e.kickedAt ? formatDateTimeMadrid(e.kickedAt) : null;
+      return `<li><b>${esc(chatName(e.chatId))}</b>: ${quien ? `lo echó ${esc(quien)}` : 'no consta quién lo echó'}${cuando ? `, el ${esc(cuando)}` : ''}.</li>`;
+    })
+    .join('');
+  const motivoHtml = motivo
+    ? `<p><b>Motivo:</b> ${esc(motivo)}</p>`
+    : `<p><b>Motivo no guardado.</b> Nadie apuntó por qué se le echó.</p>`;
+  const dedupeHtml =
+    !motivo && deduction?.deduction
+      ? `<div class="nota ambar">${icon('warning')}<div><b>Suposición de la IA, no es un hecho.</b><p>${esc(deduction.deduction)}</p></div></div>`
+      : '';
+  const msgs = (messages || [])
+    .map(m => {
+      const href = tgLink(m.conversation_id, m.telegram_message_id);
+      const cuando = m.wa_timestamp ? formatDateTimeMadrid(m.wa_timestamp) : '';
+      const texto = String(m.content || '').trim();
+      const cuerpo = `<span class="apoyo">${esc(cuando)}</span><p>${esc(texto.length > 600 ? texto.slice(0, 600) + '…' : texto)}</p>`;
+      return href
+        ? `<li><a class="msg" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${cuerpo}<span class="apoyo">Abrir en Telegram ${icon('arrow-square-out')}</span></a></li>`
+        : `<li><div class="msg">${cuerpo}</div></li>`;
+    })
+    .join('');
+  const mensajesHtml = msgs
+    ? `<ul class="mensajes">${msgs}</ul>`
+    : `<div class="nota">${icon('chat-circle-dots')}<div>No tenemos mensajes suyos guardados en los grupos.</div></div>`;
+
+  const body = `<div class="ancho pila gr"><header><a class="volver" href="${volver}">${icon('arrow-left')}Volver a Baneados</a><h1 tabindex="-1">${esc(nombre)}</h1>${person.username ? `<p class="apoyo">@${esc(person.username)}</p>` : ''}</header>
+<section class="ficha pila"><h2>Quién lo echó y cuándo</h2><ul class="lista-simple">${filasGrupo}</ul>${motivoHtml}${dedupeHtml}</section>
+<section class="pila"><h2>Sus últimos mensajes</h2>${mensajesHtml}</section>
+${privado()}</div>`;
+  return layout({ title: nombre, body, user, current: 'baneados', csrf });
 }
 
 function privado() {

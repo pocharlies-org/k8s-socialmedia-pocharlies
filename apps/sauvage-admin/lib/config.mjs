@@ -26,6 +26,10 @@ export function parseEnv(env = process.env) {
     verifiedChatId: env.SAUVAGE_VERIFIED_CHAT_ID || '-1003365295248',
     openChatId: env.SAUVAGE_OPEN_CHAT_ID || '-1003672565710',
     membersRefreshMinutes: num(env.SAUVAGE_MEMBERS_REFRESH_MINUTES, 15),
+    bannedRefreshHours: num(env.SAUVAGE_BANNED_REFRESH_HOURS, 24),
+    llmBaseUrl: (env.LITELLM_BASE_URL || 'http://litellm.litellm.svc.cluster.local:4000/v1').replace(/\/+$/, ''),
+    llmApiKey: env.OPENAI_API_KEY || '',
+    llmModel: env.SAUVAGE_BANNED_MODEL || 'local-flash-uncensored',
     adminCacheSeconds: num(env.SAUVAGE_ADMIN_CACHE_SECONDS, 45),
     allowedIdsRaw: env.SAUVAGE_ADMIN_ALLOWED_IDS ?? '',
   };

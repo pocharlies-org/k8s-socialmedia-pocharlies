@@ -293,7 +293,7 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
         return send(res, 503, securityHeaders('text/html; charset=utf-8'), views.errorPage({ message: 'No se ha podido comprobar tu cuenta. Prueba otra vez.' }));
       }
       if (!a.user) {
-        if (path === '/' || path === '/hoy' || path === '/personas') {
+        if (path === '/' || path === '/hoy' || path === '/personas' || path === '/baneados') {
           status = 303;
           return redirect(res, a.denegado ? '/entrada?negado=1' : '/entrada');
         }
@@ -333,6 +333,57 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
             baselineBy: d.baseline?.by_name || null,
           })
         );
+      }
+
+      if (path === '/baneados' && method === 'GET') {
+        const q = url.searchParams.get('q') || '';
+        const ver = url.searchParams.get('ver');
+        const people = await store.getBannedLatest();
+        if (ver) {
+          if (!/^\d{1,20}$/.test(ver)) throw new HttpError(400, 'bad_id');
+          const person = people.find(p => p.userId === ver);
+          if (!person) throw new HttpError(404, 'not_banned');
+          const [actions, mod, messages] = await Promise.all([
+            store.getActionsFor([ver]),
+            store.getModerationFor([ver]),
+            store.getLastMessagesForUser(ver, 10),
+          ]);
+          const acts = actions.get(ver) || [];
+          const bans = acts.filter(a => a.action === 'ban');
+          const lastBan = bans.length ? bans[bans.length - 1] : null;
+          let motivo = lastBan?.motivo || null;
+          if (!motivo) {
+            const mods = mod.filter(m => /^(ban|kick|expuls)/i.test(String(m.action || '')) && m.reason);
+            if (mods.length) motivo = mods[mods.length - 1].reason;
+          }
+          if (!motivo) {
+            const anyMotivo = [...acts].reverse().find(a => a.motivo);
+            if (anyMotivo) motivo = anyMotivo.motivo;
+          }
+          const deduction = motivo ? null : await worker.deduceBanned(ver);
+          const fetchedAt = await store.getMembersFetchedAt().catch(() => null);
+          status = 200;
+          return send(
+            res,
+            200,
+            securityHeaders('text/html; charset=utf-8'),
+            views.baneadoDetailPage({
+              user,
+              csrf,
+              person,
+              motivo,
+              kickedBy: null,
+              kickedAt: null,
+              chats: person.chats,
+              messages: messages.map(m => ({ ...m, wa_timestamp: m.wa_timestamp ? new Date(m.wa_timestamp).toISOString() : null })),
+              deduction,
+              backQ: q,
+            })
+          );
+        }
+        const fetchedAt = await store.getMembersFetchedAt().catch(() => null);
+        status = 200;
+        return send(res, 200, securityHeaders('text/html; charset=utf-8'), views.baneadosPage({ user, csrf, q, people, fetchedAt }));
       }
 
       if (path === '/personas/baseline' && method === 'GET') {
