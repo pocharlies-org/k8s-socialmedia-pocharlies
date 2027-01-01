@@ -492,6 +492,8 @@ images:
   # telegram-connector (PR #831), asi que el release se despacho con v1.3.315 (run 53101290710,
   # deploy/prod@1c4667c9, GREEN). Digest comprobado en Harbor (crane digest). Runbook:
   # docs/sauvage-admin.md.
+  # v1.3.316 (PR #834): la allowlist manda sobre Luca; botón de menú solo a quien
+  # esté autorizado y se devuelve a default al dejar de estarlo.
   - name: harbor.e-dani.com/homelab/whatsappmcp-sauvage-admin
-    newTag: v1.3.315
-    digest: sha256:15b08564ac778d1e0c1e55e26e98f15f057c5b8b94690a151eaf4d2b243a5c97
+    newTag: v1.3.316
+    digest: sha256:5e78d77f24fbeff3b873bc32902dadcfdd94c9622ebf30b04c30f9e86d061f3d
