@@ -59,10 +59,11 @@ red o 5xx y espera corta de un 429. La foto se guarda en memoria del worker
 se tira cuando la pasada diaria es más nueva o la persona sale del grupo. La
 web solo devuelve 404 si ambas cuentas dicen 404; un fallo es 502/403. Las
 páginas piden cada foto solo cuando entra en pantalla (IntersectionObserver):
-una lista de 200 no lanza 200 peticiones. Cuando no hay foto o no carga, el
-hueco enseña las iniciales (nunca el icono roto); si el fallo es 502/503/403,
-la ficha además dice «No se ha podido cargar la foto». La foto de un baneado
-de la última instantánea también se sirve aunque ya no esté en el grupo.
+una lista de 200 no lanza 200 peticiones. Nunca se ve el icono roto: un 404
+confirmado enseña las iniciales en el hueco; cualquier otro fallo (502/503/403
+o red caída) enseña un icono neutro y «No se ha podido cargar la foto» a 16 px
+en la fila o tarjeta, y en la ficha. La foto de un baneado de la última
+instantánea también se sirve aunque ya no esté en el grupo.
 
 ## Base de datos: rol propio `sauvage_admin`
 

@@ -30,7 +30,7 @@ function initials(name) {
 function photoDiv(userId, member, size = '') {
   const name = displayNameOf(member, userId);
   const src = `/foto/${encodeURIComponent(userId)}`;
-  return `<div class="foto ${size}" role="img" aria-label="Foto de ${esc(name)}" data-iniciales="${esc(initials(name))}"><img data-src="${src}" alt="" loading="lazy"></div>`;
+  return `<div class="foto ${size}" role="img" aria-label="Foto de ${esc(name)}" data-iniciales="${esc(initials(name))}"><img data-src="${src}" alt="" loading="lazy"><span class="foto-pendiente" hidden>${icon('user-circle')}</span><span class="foto-iniciales" hidden>${esc(initials(name))}</span></div>`;
 }
 
 export function layout({ title, body, user, current, csrf, extraHead = '' }) {
@@ -356,7 +356,7 @@ export function baneadoDetailPage({ user, csrf, person, motivo, kickedBy, kicked
   const msgs = (messages || [])
     .map(m => {
       const href = tgLink(m.conversation_id, m.telegram_message_id, m.topic_id);
-      const cuando = m.wa_timestamp ? formatDateTimeMadrid(m.wa_timestamp) : '';
+      const cuando = m.wa_timestamp ? formatDateTimeYearMadrid(m.wa_timestamp) : '';
       const texto = String(m.content || '').trim();
       const cuerpo = `<span class="apoyo">${esc(cuando)}</span><p>${esc(texto.length > 600 ? texto.slice(0, 600) + '…' : texto)}</p>`;
       return href
@@ -368,7 +368,7 @@ export function baneadoDetailPage({ user, csrf, person, motivo, kickedBy, kicked
     ? `<ul class="mensajes">${msgs}</ul>`
     : `<div class="nota">${icon('chat-circle-dots')}<div>No tenemos mensajes suyos guardados en los grupos.</div></div>`;
 
-  const body = `<div class="ancho pila gr"><header><a class="volver" href="${volver}">${icon('arrow-left')}Volver a Baneados</a><div class="quien"><div class="foto-caja">${photoDiv(person.userId, { display_name: nombre })}<p class="apoyo aviso-foto" hidden>No se ha podido cargar la foto</p></div><div><h1 tabindex="-1">${esc(nombre)}</h1>${person.username ? `<p class="apoyo">@${esc(person.username)}</p>` : ''}</div></div></header>
+  const body = `<div class="ancho pila gr"><header><a class="volver" href="${volver}">${icon('arrow-left')}Volver a Baneados</a><div class="quien">${photoDiv(person.userId, { display_name: nombre })}<div><h1 tabindex="-1">${esc(nombre)}</h1>${person.username ? `<p class="apoyo">@${esc(person.username)}</p>` : ''}</div></div><p class="apoyo aviso-foto" hidden>No se ha podido cargar la foto</p></header>
 <section class="ficha pila"><h2>Quién lo echó y cuándo</h2><ul class="lista-simple">${filasGrupo}</ul>${motivoHtml}${dedupeHtml}</section>
 <section class="pila"><h2>Sus últimos mensajes</h2>${mensajesHtml}</section>
 ${privado()}</div>`;

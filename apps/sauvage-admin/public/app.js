@@ -7,35 +7,67 @@
   applyDesk();
   window.addEventListener('resize', applyDesk);
 
-  // Fotos: solo se piden las que entran en pantalla. Si no hay foto o falla,
-  // el hueco enseña las iniciales (nunca el icono roto). Si falló de verdad
-  // (502/503/403), la ficha además dice «No se ha podido cargar la foto».
-  function mostrarIniciales(box) {
-    if (!box || box.classList.contains('letra')) return;
-    box.classList.add('letra');
-    box.textContent = box.getAttribute('data-iniciales') || '?';
-    box.removeAttribute('role');
+  // Fotos: solo se piden las que entran en pantalla. Mientras carga o
+  // reintenta no se ve el icono roto: hueco neutro con icono. Un 404
+  // confirmado enseña las iniciales; cualquier otro fallo (502/503/403 o red
+  // caída) enseña icono neutro y dice «No se ha podido cargar la foto».
+  function avisoFor(box) {
+    var header = box.closest('header');
+    if (header) {
+      var h = header.querySelector('.aviso-foto');
+      if (h) return h;
+    }
+    var cont = box.closest('.fila, .quien');
+    if (!cont) return null;
+    var existing = cont.querySelector('.aviso-foto');
+    if (existing) return existing;
+    var info = cont.querySelector(':scope > div:last-child') || cont;
+    var p = document.createElement('p');
+    p.className = 'apoyo aviso-foto';
+    p.textContent = 'No se ha podido cargar la foto';
+    p.hidden = true;
+    info.appendChild(p);
+    return p;
+  }
+  function estadoBox(box, estado) {
+    box.classList.remove('sin-ver', 'letra');
+    if (estado === 'cargando') return;
+    if (estado === 'fallo' || estado === 'espera') box.classList.add('sin-ver');
+    if (estado === 'iniciales') box.classList.add('letra');
   }
   function fallback(img) {
     var box = img.parentElement;
     if (!box) return;
     var base = String(img.getAttribute('data-src') || img.getAttribute('src') || '').split('?')[0];
-    if (!img.dataset.reintento) {
+    var aviso = avisoFor(box);
+    var paso = img.dataset.reintento || '0';
+    if (paso === '0') {
       img.dataset.reintento = '1';
-      setTimeout(function () {
-        img.src = base + '?r=1';
-      }, 1500);
+      estadoBox(box, 'espera');
+      setTimeout(function () { img.src = base + '?r=1'; }, 1500);
       return;
     }
-    mostrarIniciales(box);
-    if (base) {
-      fetch(base, { credentials: 'same-origin' }).then(function (r) {
-        if (r.status >= 500 || r.status === 403) {
-          var slot = box.parentElement && box.parentElement.querySelector('.aviso-foto');
-          if (slot) slot.hidden = false;
-        }
-      }).catch(function () {});
+    if (paso === '3') {
+      estadoBox(box, 'fallo');
+      if (aviso) aviso.hidden = false;
+      return;
     }
+    // Segundo fallo: por defecto es fallo (no «sin foto»). Solo un 404
+    // confirmado pasa a iniciales; si la tercera petición trae la foto, se ve.
+    img.dataset.reintento = '2';
+    estadoBox(box, 'fallo');
+    if (aviso) aviso.hidden = false;
+    if (!base) return;
+    fetch(base, { credentials: 'same-origin', cache: 'no-store' }).then(function (r) {
+      if (r.status === 404) {
+        estadoBox(box, 'iniciales');
+        if (aviso) aviso.hidden = true;
+      } else if (r.ok) {
+        if (aviso) aviso.hidden = true;
+        img.dataset.reintento = '3';
+        img.src = base + '?r=2';
+      }
+    }).catch(function () {});
   }
   function cargarFoto(img) {
     if (!img.getAttribute('src') && img.getAttribute('data-src')) img.src = img.getAttribute('data-src');
@@ -43,7 +75,13 @@
   var imgs = document.querySelectorAll('.foto img');
   imgs.forEach(function (img) {
     img.addEventListener('error', function () { fallback(img); });
-    img.addEventListener('load', function () { img.parentElement && img.parentElement.classList.remove('letra'); });
+    img.addEventListener('load', function () {
+      var box = img.parentElement;
+      if (!box) return;
+      estadoBox(box, 'cargando');
+      var aviso = avisoFor(box);
+      if (aviso) aviso.hidden = true;
+    });
   });
   if ('IntersectionObserver' in window) {
     var obs = new IntersectionObserver(function (entries) {

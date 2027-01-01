@@ -16,8 +16,13 @@ body{font-family:"Atkinson Hyperlegible Next",system-ui,sans-serif}
 .tarjeta .foto img,.quien .foto img{width:100%;height:100%;object-fit:cover}
 @media(min-width:900px){.desk .menu.dos,.desk .menu.tres{grid-template-columns:1fr}}
 
-.foto-caja{display:flex;flex-direction:column;gap:6px;align-items:center;flex:none}
-.aviso-foto{font-size:16px;text-align:center;margin:0}
+.aviso-foto{font-size:16px;text-align:left;margin:4px 0 0}
+.foto .foto-pendiente,.foto .foto-iniciales{display:none}
+.foto.sin-ver img{display:none}
+.foto.sin-ver .foto-pendiente{display:block;width:60%;height:60%;color:var(--color-tinta-2)}
+.foto.sin-ver .foto-pendiente .ico{width:100%;height:100%}
+.foto.letra img,.foto.letra .foto-pendiente{display:none}
+.foto.letra .foto-iniciales{display:block}
 
 /* Enlaces con aspecto de botón y utilidades (sin style inline: CSP estricta). */
 a.btn,a.menu-btn,a.chip,a.nota-enlace{text-decoration:none}
