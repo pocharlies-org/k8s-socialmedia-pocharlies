@@ -46,13 +46,14 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
   // Telegram. Con sesión válida no hay este límite (las fotos de una lista
   // larga lo agotarían enseguida).
   const buckets = new Map();
-  function allowed(ip, limit = 120, windowMs = 60000) {
+  function allowed(ip, scope = 'anon', limit = 120, windowMs = 60000) {
     if (!ip) return true;
+    const key = `${scope}:${ip}`;
     const t = now().getTime();
-    let b = buckets.get(ip);
+    let b = buckets.get(key);
     if (!b || t - b.start >= windowMs) {
       b = { start: t, n: 0 };
-      buckets.set(ip, b);
+      buckets.set(key, b);
       if (buckets.size > 5000) buckets.clear();
     }
     b.n++;
@@ -217,7 +218,7 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
 
       // ---- Entrada ----
       if (path === '/entrada' && method === 'GET') {
-        if (!allowed(ipNow, 60)) {
+        if (!allowed(ipNow, 'entrada', 60)) {
           status = 429;
           return send(res, 429, securityHeaders('text/html; charset=utf-8'), views.errorPage({ message: 'Demasiadas peticiones. Prueba en un minuto.', hint: '', back: false }));
         }
@@ -246,7 +247,7 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
       }
 
       if (path === '/auth/miniapp' && method === 'POST') {
-        if (!allowed(ipNow, 30)) {
+        if (!allowed(ipNow, 'miniapp', 30)) {
           status = 429;
           return send(res, 429, securityHeaders('application/json'), JSON.stringify({ ok: false, error: 'too_many_requests' }));
         }
@@ -280,7 +281,7 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
       }
 
       if (path === '/auth/widget' && (method === 'GET' || method === 'POST')) {
-        if (!allowed(ipNow, 30)) {
+        if (!allowed(ipNow, 'widget', 30)) {
           status = 429;
           return method === 'GET' ? redirect(res, '/entrada?error=1') : send(res, 429, securityHeaders('application/json'), JSON.stringify({ ok: false, error: 'too_many_requests' }));
         }
@@ -325,6 +326,11 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
       }
 
       // ---- Todo lo demás exige sesión ----
+      // Sin cookie de sesión, límite antes de tocar la base de datos.
+      if (!parseCookies(req.headers.cookie)[cfg.cookieName] && !allowed(ipNow, 'anon', 120)) {
+        status = 429;
+        return send(res, 429, securityHeaders('text/html; charset=utf-8'), views.errorPage({ message: 'Demasiadas peticiones. Prueba en un minuto.', hint: '', back: false }));
+      }
       const a = await auth(req);
       if (a.unavailable) {
         status = 503;
