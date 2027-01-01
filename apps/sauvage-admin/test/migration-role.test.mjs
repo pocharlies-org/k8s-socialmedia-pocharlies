@@ -14,6 +14,7 @@ const migration = readFileSync(join(here, '..', '..', '..', 'mcp-server', 'src',
 
 test('rol sauvage_admin: lee solo los dos grupos y no toca messages', { skip: !adminDsn && 'sin MIGRATION_TEST_ADMIN_DSN' }, async () => {
   const admin = new pg.Client({ connectionString: adminDsn });
+  const dbName = decodeURIComponent(new URL(adminDsn).pathname.replace(/^\//, '')) || 'postgres';
   await admin.connect();
   const rolePass = 'prueba-solo-local';
   try {
@@ -45,7 +46,7 @@ test('rol sauvage_admin: lee solo los dos grupos y no toca messages', { skip: !a
       ELSE
         ALTER ROLE sauvage_admin LOGIN PASSWORD '${rolePass}';
       END IF;
-      GRANT CONNECT ON DATABASE ${admin.database()} TO sauvage_admin;
+      GRANT CONNECT ON DATABASE "${dbName}" TO sauvage_admin;
     END $$;`);
     await admin.query('DROP VIEW IF EXISTS sauvage_messages, sauvage_verdicts, sauvage_latest_verdicts, sauvage_actions, sauvage_pasadas, sauvage_moderation_audit');
     await admin.query(migration);
