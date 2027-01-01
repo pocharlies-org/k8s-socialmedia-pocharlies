@@ -156,9 +156,10 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
 
   async function authorizedIds(admins) {
     if (allowedMisconfigured) return [];
-    // Mismo criterio que isEntitled: Luca siempre, aunque la allowlist no lo incluya.
-    const list = allowedIds.length > 0 ? allowedIds.filter(id => admins.has(id)) : [...admins];
-    return [...new Set([LUCA_TELEGRAM_ID, ...list])];
+    // Mismo criterio que isEntitled: si hay lista, manda sobre todos (también
+    // sobre Luca); con la lista vacía, admins en vivo más Luca.
+    if (allowedIds.length > 0) return [...new Set(allowedIds.filter(id => admins.has(id) || id === LUCA_TELEGRAM_ID))];
+    return [...new Set([...admins, LUCA_TELEGRAM_ID])];
   }
 
   async function syncMenuButtons() {

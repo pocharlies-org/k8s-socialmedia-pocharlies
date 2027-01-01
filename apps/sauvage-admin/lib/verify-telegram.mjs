@@ -7,8 +7,10 @@
 // - Además del hash: `auth_date` reciente (un login viejo no vale).
 //
 // Quién entra: administradores del grupo verificado en vivo (getChatAdministrators)
-// más Luca (670221471, siempre); y una lista de permitidos opcional (en producción
-// solo Dani hasta que el operador la cambie). Luca entra aunque no esté en la lista.
+// o Luca (670221471). Si hay lista de permitidos (SAUVAGE_ADMIN_ALLOWED_IDS),
+// manda sobre todos, también sobre Luca: solo entra quien esté en ella y
+// además sea admin en vivo o Luca. Con la lista vacía entran los admins en
+// vivo más Luca.
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 export const LUCA_TELEGRAM_ID = 670221471;
@@ -80,18 +82,18 @@ export function parseAllowedIds(value) {
 }
 
 /**
- * ¿Puede entrar esta persona ahora? Admins del grupo verificado (lista en vivo)
- * o Luca; y, si hay lista de permitidos, además tiene que estar en ella.
+ * ¿Puede entrar esta persona ahora? Si hay lista de permitidos, manda sobre
+ * todos (también sobre Luca): tiene que estar en ella y además ser admin del
+ * grupo verificado en vivo o Luca. Con la lista vacía: admins en vivo o Luca.
  */
 export function isEntitled(userId, adminIds, allowedIds = []) {
   const id = Number(userId);
   if (!Number.isSafeInteger(id) || id <= 0) return { allowed: false, reason: 'malformed' };
-  if (id === LUCA_TELEGRAM_ID) return { allowed: true, reason: null };
   if (Array.isArray(allowedIds) && allowedIds.length > 0 && !allowedIds.includes(id)) {
     return { allowed: false, reason: 'not_allowed' };
   }
   const admins = adminIds instanceof Set ? adminIds : new Set((adminIds || []).map(Number));
-  if (admins.has(id)) return { allowed: true, reason: null };
+  if (admins.has(id) || id === LUCA_TELEGRAM_ID) return { allowed: true, reason: null };
   return { allowed: false, reason: 'not_admin' };
 }
 

@@ -393,9 +393,13 @@ images:
   # INFRA-2322: v1.3.306 (run 52404880898, deploy/prod@725ac51): social_list_banned_members describe kickedBy y date (#796). Digest por crane.
   # INFRA-2374: v1.3.306 -> v1.3.309 (Release Production run 52911027409, deploy/prod@d755f064, GREEN): veta las escrituras personales a Hogar y a los bots de casa y oculta el chat de BotFather (93372553) en lecturas, diálogos, búsqueda global, resumen diario/semanal, digest de no leídos y banners (#811, #813). Digest por crane.
   # MSG-64: v1.3.309 -> v1.3.311 (Release Production run 53039611429, deploy/prod@7d5fe069, GREEN): migración 061 (conversations.cleared_at, conversation_favorites, chat_lists, chat_list_items), la aplica el PreSync whatsapp-mcp-migrate. Mueve también mcp-sse, social-api, brain-windows, voice-*, notification-digest y migrate. Digest por crane.
+  # INFRA-2499 01-01: v1.3.311 -> v1.3.315 (Release Production run 53101290710, deploy/prod@1c4667c9,
+  # GREEN): la imagen lleva la migración 062_sauvage_admin.sql (vistas filtradas y tablas del rol
+  # sauvage_admin) que el Job PreSync whatsapp-mcp-migrate aplica al desplegar la web de Sauvage.
+  # Digest comprobado en Harbor (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.311
-    digest: sha256:024e068ce7e80a0aae971b2064de5bb8ecc3e0248586e67ac87a0e0137767018
+    newTag: v1.3.315
+    digest: sha256:93894448fc87bcb1fd1131ee6def240afae7c5d720701b280f86d23050b46755
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).

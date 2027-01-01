@@ -110,7 +110,8 @@ test('worker: verify-login miniapp con lista solo Dani', async () => {
     assert.equal(dani.allowed, true);
     const luca = await (await post({ method: 'miniapp', initData: signInitData({ id: LUCA, first_name: 'L' }) })).json();
     assert.equal(luca.ok, true);
-    assert.equal(luca.allowed, true); // Luca entra siempre, aunque la lista sea solo Dani
+    assert.equal(luca.allowed, false); // la lista es solo Dani: Luca no entra
+    assert.equal(luca.reason, 'not_allowed');
     const malo = await (await post({ method: 'miniapp', initData: signInitData({ id: DANI }, 'otro:TOKEN') })).json();
     assert.equal(malo.ok, false);
     assert.equal(malo.reason, 'invalid_signature');
@@ -218,20 +219,20 @@ test('worker: botón de menú web_app por chat solo para autorizados; no toca el
   await withServer(makeCfg(), store, f.fn, async base => {
     const r = await fetch(`${base}/internal/members/refresh`, { method: 'POST', headers: authHeaders, body: '{}' });
     const j = await r.json();
-    assert.deepEqual(j.menuButtons.set.sort((a, b) => a - b), [DANI, LUCA].sort((a, b) => a - b));
+    assert.deepEqual(j.menuButtons.set, [DANI]);
     assert.equal(j.menuButtons.defaultType, 'default');
-    assert.equal(f.menu.set.length, 2);
-    assert.deepEqual(f.menu.set.map(x => x.chatId).sort((a, b) => a - b), [DANI, LUCA].sort((a, b) => a - b));
+    assert.equal(f.menu.set.length, 1);
+    assert.equal(f.menu.set[0].chatId, DANI);
     assert.equal(f.menu.set[0].button.type, 'web_app');
     assert.equal(f.menu.set[0].button.web_app.url, 'https://sauvage-admin.e-dani.com/');
     assert.equal(f.menu.default.type, 'default');
-    assert.deepEqual(store.settings.get('webapp_menu_chats').value.ids, [DANI, LUCA].sort((a, b) => a - b));
+    assert.deepEqual(store.settings.get('webapp_menu_chats').value.ids, [DANI]);
     // updated_by de sauvage_admin_settings es bigint (o null): nunca un string.
     assert.equal(store.settings.get('webapp_menu_chats').updated_by, null);
     // Segunda pasada: ya es nuestro, no se vuelve a poner.
     const r2 = await (await fetch(`${base}/internal/members/refresh`, { method: 'POST', headers: authHeaders, body: '{}' })).json();
-    assert.deepEqual(r2.menuButtons.kept.sort((a, b) => a - b), [DANI, LUCA].sort((a, b) => a - b));
-    assert.equal(f.menu.set.length, 2);
+    assert.deepEqual(r2.menuButtons.kept, [DANI]);
+    assert.equal(f.menu.set.length, 1);
   });
 });
 
@@ -243,11 +244,11 @@ test('worker: botón de menú devuelve al valor por defecto a quien deja de esta
   await withServer(makeCfg(), store, f.fn, async base => {
     const j = await (await fetch(`${base}/internal/members/refresh`, { method: 'POST', headers: authHeaders, body: '{}' })).json();
     assert.deepEqual(j.menuButtons.kept, [DANI]);
-    assert.deepEqual(j.menuButtons.set, [LUCA]);
+    assert.deepEqual(j.menuButtons.set, []);
     assert.deepEqual(j.menuButtons.reset, [777]);
     const reset = f.menu.set.find(x => x.chatId === 777);
     assert.equal(reset.button.type, 'default');
-    assert.deepEqual(store.settings.get('webapp_menu_chats').value.ids, [DANI, LUCA].sort((a, b) => a - b));
+    assert.deepEqual(store.settings.get('webapp_menu_chats').value.ids, [DANI]);
   });
 });
 
@@ -259,9 +260,8 @@ test('worker: botón de menú no pisa otro botón propio y avisa si el chat no e
     const j = await (await fetch(`${base}/internal/members/refresh`, { method: 'POST', headers: authHeaders, body: '{}' })).json();
     assert.equal(j.menuButtons.conflicts.length, 1);
     assert.equal(j.menuButtons.conflicts[0].id, DANI);
-    assert.equal(f.menu.set.length, 1);
-    assert.equal(f.menu.set[0].chatId, LUCA);
-    assert.deepEqual(store.settings.get('webapp_menu_chats').value.ids, [LUCA]);
+    assert.equal(f.menu.set.length, 0);
+    assert.ok(!store.settings.has('webapp_menu_chats'));
   });
   const store2 = new FakeStore();
   const f2 = fakeFetch({ admins: [DANI], menu: { notFound: [DANI] } });
