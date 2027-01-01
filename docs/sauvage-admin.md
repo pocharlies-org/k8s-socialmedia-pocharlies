@@ -133,8 +133,11 @@ quién lo decidió en `sauvage_admin_audit` y `sauvage_admin_settings`),
 grupo verificado, con lista blanca jpeg/png/webp detectada por bytes y CSP
 `sandbox`; la foto no sale del cluster).
 
-Límite en memoria por IP (120 peticiones/minuto) para lo anónimo. La IP del
-registro sale de `X-Real-IP` (la fija el edge), no de `X-Forwarded-For`.
+Límite en memoria por IP solo para lo anónimo: 60/min en `/entrada`, 30/min
+en cada ruta de login y 120/min en el resto sin cookie (antes de tocar la BD);
+con sesión válida no hay límite (una lista larga de fotos lo agotaría). La IP
+del registro sale de `X-Real-IP` (la fija Traefik en el edge), no de
+`X-Forwarded-For`.
 
 Worker (`Authorization: Bearer $SAUVAGE_INTERNAL_TOKEN`): `POST
 /internal/verify-login`, `POST /internal/check-admin`, `POST
