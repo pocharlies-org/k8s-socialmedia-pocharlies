@@ -1,5 +1,5 @@
 diff --git a/lib/Socket/messages-send.js b/lib/Socket/messages-send.js
-index 80faa4192a6135acaf10d7c3530938722506df41..1872c30a43a95e7a7b4cc24a5c6e7757a46651e9 100644
+index 80faa4192a6135acaf10d7c3530938722506df41..7d12250a00211761cb045f4ca2d71160be483c0e 100644
 --- a/lib/Socket/messages-send.js
 +++ b/lib/Socket/messages-send.js
 @@ -6,7 +6,7 @@ import { aggregateMessageKeysNotFromMe, assertMediaContent, assertMeId, bindWait
@@ -11,7 +11,21 @@ index 80faa4192a6135acaf10d7c3530938722506df41..1872c30a43a95e7a7b4cc24a5c6e7757
  import { areJidsSameUser, isHostedLidUser, isHostedPnUser, isJidBot, isJidGroup, isJidMetaAI, isLidUser, isPnUser, jidDecode, jidEncode, jidNormalizedUser, PSA_WID, S_WHATSAPP_NET } from '../WABinary/index.js';
  import { USyncQuery, USyncUser } from '../WAUSync/index.js';
  import { makeNewsletterSocket } from './newsletter.js';
-@@ -843,6 +843,17 @@ export const makeMessagesSocket = (config) => {
+@@ -672,8 +672,11 @@ export const makeMessagesSocket = (config) => {
+                 }
+                 await assertSessions(allRecipients);
+                 const [{ nodes: meNodes, shouldIncludeDeviceIdentity: s1 }, { nodes: otherNodes, shouldIncludeDeviceIdentity: s2 }] = await Promise.all([
+-                    // For own devices: use DSM if available (1:1 chats only)
+-                    createParticipantNodes(meRecipients, meMsg || message, extraAttrs),
++                    // For own devices: use DSM if available (1:1 chats only). Peer messages
++                    // (app-state key requests, PDO) go out as the raw protocolMessage, like
++                    // WA Web / Baileys 7.3+; wrapping them in deviceSentMessage hid the ask
++                    // from the primary device.
++                    createParticipantNodes(meRecipients, additionalAttributes?.['category'] === 'peer' ? message : meMsg || message, extraAttrs),
+                     createParticipantNodes(otherRecipients, message, extraAttrs, meMsg)
+                 ]);
+                 participants.push(...meNodes);
+@@ -843,6 +846,17 @@ export const makeMessagesSocket = (config) => {
                      content: tcTokenBuffer
                  });
              }
@@ -71,10 +85,34 @@ index c273264a50bbc853e7a423c8553eda0315c55f3b..d49986ba0685e091602b1278086c3187
          syncType: item.syncType,
          progress: item.progress
 diff --git a/lib/Utils/process-message.js b/lib/Utils/process-message.js
-index 28db14ec3a9ed065d3dd25834cde46ee036c406d..a1efae8126777238f8f88e22863cf9c47817fca0 100644
+index 28db14ec3a9ed065d3dd25834cde46ee036c406d..624ea39936df0b6cfd6b603325614eeaf45dfc76 100644
 --- a/lib/Utils/process-message.js
 +++ b/lib/Utils/process-message.js
-@@ -384,6 +384,10 @@ const processMessage = async (message, { shouldProcessHistoryMsg, placeholderRes
+@@ -9,6 +9,23 @@ import { makeLockManager } from './lock-manager.js';
+ import { decryptMessageAddon, getMessageAddonKind, makeAddonParentLookup } from './message-addon.js';
+ import { messageSecretCrypto } from './message-secret-crypto.js';
+ import { buildMergedTcTokenIndexWrite, resolveTcTokenJid } from './tc-token-utils.js';
++/**
++ * Newest app-state sync key id: highest epoch, then lowest device id
++ * (WAWebSyncdKeyManagement). The phone resends old keys when we ask for the keys
++ * a snapshot references, so "last received" can be an ancient key.
++ */
++const newestAppStateSyncKeyId = (current, received) => {
++    const parse = keyId => {
++        const bytes = Buffer.from(keyId, 'base64');
++        return bytes.length === 6 ? { device: bytes.readUInt16BE(0), epoch: bytes.readUInt32BE(2) } : undefined;
++    };
++    return received.reduce((newest, keyId) => {
++        const a = newest ? parse(newest) : undefined;
++        const b = parse(keyId);
++        if (!a || !b) return keyId;
++        return a.epoch > b.epoch || (a.epoch === b.epoch && a.device < b.device) ? newest : keyId;
++    }, current);
++};
+ /**
+  * Module-level lock used to atomically serialize the M8 idempotency
+  * read-modify-write across concurrent duplicate stanzas. Keyed by the
+@@ -384,6 +401,10 @@ const processMessage = async (message, { shouldProcessHistoryMsg, placeholderRes
                                  .catch(err => logger?.warn({ err }, 'failed to store LID-PN mappings from history sync'));
                          }
                          await storeTcTokensFromHistorySync(data.chats, signalRepository, keyStore, logger);
@@ -85,6 +123,37 @@ index 28db14ec3a9ed065d3dd25834cde46ee036c406d..a1efae8126777238f8f88e22863cf9c4
                          ev.emit('messaging-history.set', {
                              ...data,
                              isLatest: histNotification.syncType !== proto.HistorySync.HistorySyncType.ON_DEMAND ? isLatest : undefined,
+@@ -395,18 +416,25 @@ const processMessage = async (message, { shouldProcessHistoryMsg, placeholderRes
+                 case proto.Message.ProtocolMessage.Type.APP_STATE_SYNC_KEY_SHARE:
+                     const keys = protocolMsg.appStateSyncKeyShare.keys;
+                     if (keys?.length) {
+-                        let newAppStateSyncKeyId = '';
++                        const newKeys = [];
+                         await keyStore.transaction(async () => {
+-                            const newKeys = [];
+                             for (const { keyData, keyId } of keys) {
+                                 const strKeyId = Buffer.from(keyId.keyId).toString('base64');
++                                // The phone answers a request for a key it does not have without keyData.
++                                if (!keyData?.keyData?.length) {
++                                    logger?.info({ keyId: strKeyId }, 'phone does not have the app state sync key');
++                                    continue;
++                                }
+                                 newKeys.push(strKeyId);
+                                 await keyStore.set({ 'app-state-sync-key': { [strKeyId]: keyData } });
+-                                newAppStateSyncKeyId = strKeyId;
+                             }
+-                            logger?.info({ newAppStateSyncKeyId, newKeys }, 'injecting new app state sync keys');
++                            logger?.info({ newKeys }, 'injecting new app state sync keys');
+                         }, meId);
+-                        ev.emit('creds.update', { myAppStateKeyId: newAppStateSyncKeyId });
++                        if (newKeys.length) {
++                            // Emitted even when the active key stays: creds.update makes the
++                            // collections parked on a missing key resync (chats.js).
++                            ev.emit('creds.update', { myAppStateKeyId: newestAppStateSyncKeyId(creds.myAppStateKeyId, newKeys) });
++                        }
+                     }
+                     else {
+                         logger?.info({ protocolMsg }, 'recv app state sync with 0 keys');
 diff --git a/lib/Utils/tc-token-utils.d.ts b/lib/Utils/tc-token-utils.d.ts
 index 025fbc9dbfa925041f7331f1c01b8d6bcfb918ef..966a32957837e587f19cb3f2678d40345bce29f1 100644
 --- a/lib/Utils/tc-token-utils.d.ts
