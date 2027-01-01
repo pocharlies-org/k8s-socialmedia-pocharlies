@@ -14,10 +14,12 @@
 # docs/sauvage-admin.md). Solo lee las vistas filtradas por los dos grupos de
 # Sauvage (migración 062) y escribe en sus tablas.
 #
-# Entrada: hasta que el operador cambie SAUVAGE_ADMIN_ALLOWED_IDS solo entra
-# Dani (33285833), además de la comprobación en vivo de admin del verificado
-# (getChatAdministrators) más Luca (670221471). Abrirlo = cambiar ese valor
-# (patch-sauvage-admin.yaml en overlays/prod).
+# Entrada: SAUVAGE_ADMIN_ALLOWED_IDS manda sobre todos (también sobre Luca,
+# 670221471), y además hay que ser admin en vivo del verificado
+# (getChatAdministrators). Hasta que el operador lo cambie, en producción solo
+# entra Dani (33285833). Abrirlo a Luca u otros = añadir su id a ese valor
+# (patch-sauvage-admin.yaml en overlays/prod); con la lista vacía entran los
+# admins en vivo más Luca.
 #
 # Secretos (item 1Password `sauvage-admin`, lo crea security-local):
 #   DB_PASSWORD, SAUVAGE_INTERNAL_TOKEN (aleatorio, ≥32 bytes)

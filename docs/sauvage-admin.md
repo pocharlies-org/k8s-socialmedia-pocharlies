@@ -101,7 +101,7 @@ privado del bot, con el botón de menú.
   `setChatMenuButton` **siempre con `chat_id`**, apuntando a
   `https://sauvage-admin.e-dani.com/` (`SAUVAGE_ADMIN_PUBLIC_URL`), y solo en
   el chat privado de quien puede entrar (con la lista de permitidos de prod,
-  solo Dani; Luca entra siempre). Nunca usa el botón por defecto del bot, que
+  solo Dani; la lista manda también sobre Luca). Nunca usa el botón por defecto del bot, que
   lo vería cualquiera. Antes de ponerlo mira con `getChatMenuButton` el botón de
   ese chat y el del bot: si ese chat ya tiene otro botón propio que no es
   nuestro, **no lo pisa** y lo registra como conflicto; si la API dice «chat
@@ -119,13 +119,15 @@ privado del bot, con el botón de menú.
 - **Fuera de Telegram** (`/entrada` sin `initData`): la pantalla dice «Ábrela
   desde Telegram» y lleva a `https://t.me/SauvagePunisherBot`; desde ese chat
   se pulsa el botón de abajo.
-- **Quién entra:** **Luca** (`670221471`) siempre; y el resto, si no hay lista
-  `SAUVAGE_ADMIN_ALLOWED_IDS` o está en ella, además administrador en vivo del
-  grupo verificado (`getChatAdministrators` del bot, caché ≤ 45 s en el
-  worker). Hasta que el operador lo pida, en producción la lista es solo Dani
-  (`33285833`) más Luca: abrirlo a los demás admins es cambiar ese valor en
-  `k8s/overlays/prod/patch-sauvage-admin.yaml`. Sin lista (vacía) entran todos
-  los admins del verificado más Luca.
+- **Quién entra:** si hay lista `SAUVAGE_ADMIN_ALLOWED_IDS`, **manda sobre
+  todos, también sobre Luca** (`670221471`): solo entra quien esté en la lista
+  y además sea administrador en vivo del grupo verificado
+  (`getChatAdministrators` del bot, caché ≤ 45 s en el worker) o Luca. Hasta
+  que el operador lo pida, en producción la lista es **solo Dani**
+  (`33285833`), así que Luca no entra. Abrirlo a Luca o a otros admins es
+  añadir su id a ese valor en `k8s/overlays/prod/patch-sauvage-admin.yaml`,
+  sin tocar código. Con la lista vacía entran todos los admins del verificado
+  más Luca.
 - Si `SAUVAGE_ADMIN_ALLOWED_IDS` viene con un valor no vacío que no produce ningún id válido, no entra nadie (se registra el error al arrancar).
 - Falla cerrado: si `getChatAdministrators` falla y la última respuesta válida
   tiene más de 10 minutos, no entra nadie (503). Cada petición con sesión
@@ -228,7 +230,7 @@ tablas).
    `sauvage-admin.whatsapp-mcp.svc.cluster.local:3090` e IngressRoute
    `sauvage-admin.e-dani.com`, external-dns proxied; sin middleware de auth,
    la autenticación es la de Telegram en la app).
-5. El botón de menú lo pone solo el worker para el chat de Dani (y Luca); si
+5. El botón de menú lo pone solo el worker para el chat de la lista (en prod, solo Dani); si
    sale en `needsStart`, Dani tiene que abrir antes el chat con
    @SauvagePunisherBot y volver a abrirlo tras el siguiente refresco. No hay
    que tocar BotFather ni el dominio (`sauvage.e-dani.com` es de otra web).
