@@ -3630,5 +3630,5 @@ contracts:
       sauvage_moderation_audit (solo los dos grupos), y las tablas propias sauvage_admin_sessions,
       sauvage_admin_access_log, sauvage_admin_audit, sauvage_admin_settings, sauvage_members_cache y
       sauvage_admin_exemptions; el bloque DO concede GRANT a sauvage_admin si el rol ya existe. La 063
-      (INFRA-2500, S2) añade sauvage_banned_snapshot. Lectura/escritura de la web y su worker; nunca
+      (INFRA-2500, S2) añade sauvage_banned_snapshot en su rama. Lectura/escritura de la web y su worker; nunca
       accede a mensajes personales.'

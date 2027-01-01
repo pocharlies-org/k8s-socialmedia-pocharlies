@@ -212,50 +212,26 @@ test('worker: no sirve una foto que no sea jpeg/png/webp de verdad', async () =>
   });
 });
 
-test('worker: baneados snapshot y deducción IA', async () => {
-  const store = new FakeStore();
-  store.userMessages = [{ userId: '501', conversation_id: 'tg_-1003365295248', content: 'hola', wa_timestamp: new Date(), telegram_message_id: 1 }];
-  const fn = async (url, opts = {}) => {
-    if (String(url).includes('/banned')) {
-      return new Response(JSON.stringify({ count: 1, participants: [{ id: 501, firstName: 'Persona', username: 'spamero', kickedBy: 900, kickedByName: 'Admin Ejemplo', date: '2026-12-30T10:00:00Z' }] }), { status: 200 });
-    }
-    if (String(url).includes('/chat/completions')) {
-      return new Response(JSON.stringify({ choices: [{ message: { content: 'Probable publicidad.' } }] }), { status: 200 });
-    }
-    return new Response('{}', { status: 404 });
-  };
-  const cfg = makeCfg({ openChatId: '-1003672565710', llmBaseUrl: 'http://llm.test/v1', llmApiKey: 'k', llmModel: 'm' });
-  await withServer(cfg, store, fn, async base => {
-    const r = await fetch(`${base}/internal/banned/refresh`, { method: 'POST', headers: authHeaders, body: '{}' });
-    assert.equal(r.status, 200);
-    const j = await r.json();
-    assert.equal(j.banned, 2);
-    assert.equal(store.bannedSnapshots.length, 2);
-    assert.ok(store.bannedSnapshots.some(b => b.chatId === '-1003672565710'));
-    const d = await fetch(`${base}/internal/banned/deduce`, { method: 'POST', headers: authHeaders, body: JSON.stringify({ userId: '501' }) });
-    const dj = await d.json();
-    assert.equal(dj.deduction, 'Probable publicidad.');
-  });
-});
-
 test('worker: botón de menú web_app por chat solo para autorizados; no toca el de por defecto', async () => {
   const store = new FakeStore();
   const f = fakeFetch({ admins: [DANI] });
   await withServer(makeCfg(), store, f.fn, async base => {
     const r = await fetch(`${base}/internal/members/refresh`, { method: 'POST', headers: authHeaders, body: '{}' });
     const j = await r.json();
-    assert.deepEqual(j.menuButtons.set, [DANI]);
+    assert.deepEqual(j.menuButtons.set.sort((a, b) => a - b), [DANI, LUCA].sort((a, b) => a - b));
     assert.equal(j.menuButtons.defaultType, 'default');
-    assert.equal(f.menu.set.length, 1);
-    assert.equal(f.menu.set[0].chatId, DANI);
+    assert.equal(f.menu.set.length, 2);
+    assert.deepEqual(f.menu.set.map(x => x.chatId).sort((a, b) => a - b), [DANI, LUCA].sort((a, b) => a - b));
     assert.equal(f.menu.set[0].button.type, 'web_app');
     assert.equal(f.menu.set[0].button.web_app.url, 'https://sauvage-admin.e-dani.com/');
     assert.equal(f.menu.default.type, 'default');
-    assert.deepEqual(store.settings.get('webapp_menu_chats').value.ids, [DANI]);
+    assert.deepEqual(store.settings.get('webapp_menu_chats').value.ids, [DANI, LUCA].sort((a, b) => a - b));
+    // updated_by de sauvage_admin_settings es bigint (o null): nunca un string.
+    assert.equal(store.settings.get('webapp_menu_chats').updated_by, null);
     // Segunda pasada: ya es nuestro, no se vuelve a poner.
     const r2 = await (await fetch(`${base}/internal/members/refresh`, { method: 'POST', headers: authHeaders, body: '{}' })).json();
-    assert.deepEqual(r2.menuButtons.kept, [DANI]);
-    assert.equal(f.menu.set.length, 1);
+    assert.deepEqual(r2.menuButtons.kept.sort((a, b) => a - b), [DANI, LUCA].sort((a, b) => a - b));
+    assert.equal(f.menu.set.length, 2);
   });
 });
 
@@ -267,10 +243,11 @@ test('worker: botón de menú devuelve al valor por defecto a quien deja de esta
   await withServer(makeCfg(), store, f.fn, async base => {
     const j = await (await fetch(`${base}/internal/members/refresh`, { method: 'POST', headers: authHeaders, body: '{}' })).json();
     assert.deepEqual(j.menuButtons.kept, [DANI]);
+    assert.deepEqual(j.menuButtons.set, [LUCA]);
     assert.deepEqual(j.menuButtons.reset, [777]);
     const reset = f.menu.set.find(x => x.chatId === 777);
     assert.equal(reset.button.type, 'default');
-    assert.deepEqual(store.settings.get('webapp_menu_chats').value.ids, [DANI]);
+    assert.deepEqual(store.settings.get('webapp_menu_chats').value.ids, [DANI, LUCA].sort((a, b) => a - b));
   });
 });
 
@@ -282,8 +259,9 @@ test('worker: botón de menú no pisa otro botón propio y avisa si el chat no e
     const j = await (await fetch(`${base}/internal/members/refresh`, { method: 'POST', headers: authHeaders, body: '{}' })).json();
     assert.equal(j.menuButtons.conflicts.length, 1);
     assert.equal(j.menuButtons.conflicts[0].id, DANI);
-    assert.equal(f.menu.set.length, 0);
-    assert.ok(!store.settings.has('webapp_menu_chats'));
+    assert.equal(f.menu.set.length, 1);
+    assert.equal(f.menu.set[0].chatId, LUCA);
+    assert.deepEqual(store.settings.get('webapp_menu_chats').value.ids, [LUCA]);
   });
   const store2 = new FakeStore();
   const f2 = fakeFetch({ admins: [DANI], menu: { notFound: [DANI] } });
@@ -317,5 +295,22 @@ test('worker: participantes pagina por total aunque la pagina sea corta', async 
     const j = await r.json();
     assert.equal(j.members, 2);
     assert.ok(store.members.has('555'));
+  });
+});
+
+test('worker: allowlist malformada no entra nadie (ni Dani ni Luca) y no pone botón', async () => {
+  const store = new FakeStore();
+  const f = fakeFetch({ admins: [DANI] });
+  await withServer(makeCfg({ allowedIdsRaw: 'no-es-un-id' }), store, f.fn, async base => {
+    const post = body => fetch(`${base}/internal/verify-login`, { method: 'POST', headers: authHeaders, body: JSON.stringify(body) });
+    const dani = await (await post({ method: 'miniapp', initData: signInitData({ id: DANI, first_name: 'D' }) })).json();
+    assert.equal(dani.allowed, false);
+    const luca = await (await post({ method: 'miniapp', initData: signInitData({ id: LUCA, first_name: 'L' }) })).json();
+    assert.equal(luca.allowed, false);
+    const chk = await (await fetch(`${base}/internal/check-admin`, { method: 'POST', headers: authHeaders, body: JSON.stringify({ userId: LUCA }) })).json();
+    assert.equal(chk.allowed, false);
+    const j = await (await fetch(`${base}/internal/members/refresh`, { method: 'POST', headers: authHeaders, body: '{}' })).json();
+    assert.deepEqual(j.menuButtons.set, []);
+    assert.equal(f.menu.set.length, 0);
   });
 });

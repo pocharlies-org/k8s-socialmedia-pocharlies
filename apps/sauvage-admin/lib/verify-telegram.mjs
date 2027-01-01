@@ -9,7 +9,7 @@
 // Quién entra: administradores del grupo verificado en vivo (getChatAdministrators)
 // más Luca (670221471, siempre); y una lista de permitidos opcional (en producción
 // solo Dani hasta que el operador la cambie). Luca entra aunque no esté en la lista.
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 
 export const LUCA_TELEGRAM_ID = 670221471;
 export const DANI_TELEGRAM_ID = 33285833;

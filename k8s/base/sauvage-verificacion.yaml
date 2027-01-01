@@ -74,8 +74,90 @@ spec:
             app: sauvage-verificacion
         spec:
           restartPolicy: Never
+          # INFRA-2496: el token de la cuenta de servicio no se monta en ningun
+          # contenedor (el bot solo habla con el conector y la BD por HTTP/TCP).
+          automountServiceAccountToken: false
           enableServiceLinks: false
           nodeSelector: { topology: lan, kubernetes.io/arch: amd64 }
+          # INFRA-2496: tres etapas secuenciales que comparten solo /tmp:
+          #  1. pasada (con claves) -> /tmp/sauvage-pasada.log y fotos
+          #  2. opencode (SIN CONNECTOR_SHARED_SECRET ni DATABASE_URL/DB_USER/
+          #     DB_PASSWORD; solo la clave de LiteLLM) -> JSONL como dato
+          #  3. aplica el JSONL, informe y moderacion (con claves)
+          # Al ser initContainers, cuando corre opencode el proceso con claves
+          # ya ha terminado (no queda un /proc/<pid>/environ que leer).
+          initContainers:
+            - name: pasada
+              image: harbor.e-dani.com/homelab/whatsappmcp-sauvage-verificacion:latest
+              command:
+                - sh
+                - -c
+                - |
+                  cd /app/sauvage-verificacion
+                  echo "sauvage-verificacion pasada: inicio $(date -u -Is)"
+                  rm -f /tmp/sauvage-veredictos-agente.jsonl /tmp/sauvage-opencode.log
+                  node --import tsx src/main-pasada.ts > /tmp/sauvage-pasada.log 2>&1
+                  rc=$?
+                  cat /tmp/sauvage-pasada.log
+                  echo "sauvage-verificacion pasada: fin rc=$rc $(date -u -Is)"
+                  exit $rc
+              env:
+                # SKIRM-888: del Secret solo las cuatro claves que usa la pasada, nunca
+                # envFrom (eran las 32, sesiones de Telegram incluidas). DB_USER/
+                # DB_PASSWORD van antes de DATABASE_URL: el kubelet solo expande $(VAR)
+                # de entradas anteriores.
+                - { name: DB_USER, valueFrom: { secretKeyRef: { name: whatsapp-mcp-secrets, key: DB_USER } } }
+                - { name: DB_PASSWORD, valueFrom: { secretKeyRef: { name: whatsapp-mcp-secrets, key: DB_PASSWORD } } }
+                - { name: OPENAI_API_KEY, valueFrom: { secretKeyRef: { name: whatsapp-mcp-secrets, key: OPENAI_API_KEY } } }
+                - { name: CONNECTOR_SHARED_SECRET, valueFrom: { secretKeyRef: { name: whatsapp-mcp-secrets, key: CONNECTOR_SHARED_SECRET } } }
+                - { name: DATABASE_URL, value: "postgresql://$(DB_USER):$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp" }
+                - { name: NO_COLOR, value: "1" }
+                - { name: HOME, value: "/tmp" }
+                - { name: XDG_DATA_HOME, value: "/tmp/.local/share" }
+                - { name: SAUVAGE_GROUP_ID, value: "-1003365295248" }
+                - { name: SAUVAGE_ACCOUNT, value: "professional" }
+                - { name: SAUVAGE_VISION_MODEL, value: "local-flash-uncensored" }
+                - { name: SAUVAGE_PROMPT_FILE, value: "/sauvage-prompt/prompt-vision.md" }
+              volumeMounts:
+                - { name: prompt, mountPath: /sauvage-prompt, readOnly: true }
+                - { name: tmp, mountPath: /tmp }
+              resources:
+                requests: { cpu: 100m, memory: 512Mi }
+                limits: { memory: 4Gi }
+            - name: agente
+              image: harbor.e-dani.com/homelab/whatsappmcp-sauvage-verificacion:latest
+              command:
+                - sh
+                - -c
+                - |
+                  cd /app/sauvage-verificacion
+                  echo "sauvage-verificacion agente: inicio $(date -u -Is)"
+                  # SC-5165 (SC-5013): stderr volcado a stdout y marcadores de
+                  # inicio/fin en Loki. SKIRM-886: opencode 2. --standalone =
+                  # servidor privado que muere con el run.
+                  opencode run --standalone --auto --print-logs \
+                    -m litellm/local-flash-uncensored \
+                    "$(cat /sauvage-prompt/prompt-pasada.md)" > /tmp/sauvage-opencode.log 2>&1
+                  rc=$?
+                  cat /tmp/sauvage-opencode.log
+                  echo "sauvage-verificacion agente: fin rc=$rc $(date -u -Is)"
+                  exit $rc
+              env:
+                # INFRA-2496: SIN CONNECTOR_SHARED_SECRET, DATABASE_URL, DB_USER
+                # ni DB_PASSWORD. Solo la clave virtual de LiteLLM.
+                - { name: OPENAI_API_KEY, valueFrom: { secretKeyRef: { name: whatsapp-mcp-secrets, key: OPENAI_API_KEY } } }
+                - { name: NO_COLOR, value: "1" }
+                - { name: HOME, value: "/tmp" }
+                - { name: XDG_DATA_HOME, value: "/tmp/.local/share" }
+              volumeMounts:
+                - { name: prompt, mountPath: /sauvage-prompt, readOnly: true }
+                # opencode.json en la raiz del paquete (donde lo busca
+                # `opencode run`), via subPath para no tapar el codigo.
+                - { name: prompt, mountPath: /app/sauvage-verificacion/opencode.json, subPath: opencode.json, readOnly: true }
+                - { name: tmp, mountPath: /tmp }
+              resources:
+                requests: { cpu: 100m, memory: 512Mi }
+                limits: { memory: 4Gi }
           containers:
             - name: sauvage-verificacion
               image: harbor.e-dani.com/homelab/whatsappmcp-sauvage-verificacion:latest
@@ -84,32 +166,25 @@ spec:
                 - -c
                 - |
                   cd /app/sauvage-verificacion
-                  # SC-5165 (SC-5013): sin esto el job no emitia nada a stdout y
-                  # no quedaba evidencia en Loki de ningun run (ni exito ni
-                  # fallo). Marcadores de inicio/fin + stderr volcado a stdout;
-                  # el exit code de opencode es el del contenedor.
-                  # SKIRM-886: opencode 2. --standalone = servidor privado que muere
-                  # con el run (sin el, arranca un servicio compartido en segundo plano).
                   echo "sauvage-verificacion: inicio $(date -u -Is)"
-                  opencode run --standalone --auto --print-logs \
-                    -m litellm/local-flash-uncensored \
-                    "$(cat /sauvage-prompt/prompt-pasada.md)" 2>&1
-                  rc=$?
+                  cat /tmp/sauvage-pasada.log 2>/dev/null || true
+                  cat /tmp/sauvage-opencode.log 2>/dev/null || true
+                  rc=0
+                  if [ -s /tmp/sauvage-veredictos-agente.jsonl ]; then
+                    node --import tsx src/veredicto.ts --file /tmp/sauvage-veredictos-agente.jsonl --log /tmp/sauvage-pasada.log || rc=$?
+                  fi
+                  if [ "$rc" -eq 0 ]; then node --import tsx src/main-informe.ts || rc=$?; fi
+                  if [ "$rc" -eq 0 ]; then node --import tsx src/main-moderacion.ts || rc=$?; fi
                   echo "sauvage-verificacion: fin rc=$rc $(date -u -Is)"
                   exit $rc
               env:
-                # SKIRM-888: del Secret solo las cuatro claves que usa la pasada, nunca
-                # envFrom (eran las 32, sesiones de Telegram incluidas, y el agente
-                # tiene shell). DB_USER/DB_PASSWORD van antes de DATABASE_URL: el
-                # kubelet solo expande $(VAR) de entradas anteriores (y un patch de
-                # overlay que toque DATABASE_URL la subiria al principio de la lista).
+                # El contenedor final vuelve a tener las cuatro claves (aplica el
+                # JSONL, manda el informe y ejecuta la moderacion); ya no hay IA aqui.
                 - { name: DB_USER, valueFrom: { secretKeyRef: { name: whatsapp-mcp-secrets, key: DB_USER } } }
                 - { name: DB_PASSWORD, valueFrom: { secretKeyRef: { name: whatsapp-mcp-secrets, key: DB_PASSWORD } } }
                 - { name: OPENAI_API_KEY, valueFrom: { secretKeyRef: { name: whatsapp-mcp-secrets, key: OPENAI_API_KEY } } }
                 - { name: CONNECTOR_SHARED_SECRET, valueFrom: { secretKeyRef: { name: whatsapp-mcp-secrets, key: CONNECTOR_SHARED_SECRET } } }
                 - { name: DATABASE_URL, value: "postgresql://$(DB_USER):$(DB_PASSWORD)@postgres-shared-rw.databases.svc.cluster.local:5432/whatsappmcp" }
-                # Salida cruda de la herramienta de shell en el log del job (C2 busca
-                # `^barrido total=` al principio de linea).
                 - { name: NO_COLOR, value: "1" }
                 - { name: HOME, value: "/tmp" }
                 - { name: XDG_DATA_HOME, value: "/tmp/.local/share" }
@@ -123,18 +198,8 @@ spec:
                 # docs/sauvage-verificacion.md. Con off el script main-moderacion.ts
                 # no toca a nadie.
                 - { name: SAUVAGE_MODERATION, value: "off" }
-                - { name: SAUVAGE_GUIA_FILE, value: "/sauvage-prompt/guia-dm.md" }
-                # Video explicativo de la guia (el grupo tiene CHAT_FORWARDS_RESTRICTED:
-                # viaja como media nueva, el conector lo descarga de esta URL y lo
-                # sube). Vacio = guia solo texto.
-                - { name: SAUVAGE_GUIA_VIDEO_URL, value: "" }
               volumeMounts:
                 - { name: prompt, mountPath: /sauvage-prompt, readOnly: true }
-                # opencode.json en la raiz del paquete (donde lo busca
-                # `opencode run`), via subPath para no tapar el codigo.
-                - { name: prompt, mountPath: /app/sauvage-verificacion/opencode.json, subPath: opencode.json, readOnly: true }
-                # Fotos de trabajo y el estado efimero de opencode (la DB es
-                # el unico estado duradero).
                 - { name: tmp, mountPath: /tmp }
               # Las OOM de INFRA-1739 (12-12 a 1Gi, 13-12 a 2Gi) y la del 18-12 a 4Gi eran
               # de opencode 1.18.30, no de la pasada: su instalacion de npm en segundo

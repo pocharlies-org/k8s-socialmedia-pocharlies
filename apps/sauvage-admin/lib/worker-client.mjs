@@ -44,15 +44,6 @@ export class WorkerClient {
     return r.json;
   }
 
-  async deduceBanned(userId) {
-    try {
-      const r = await this.call('/internal/banned/deduce', { body: { userId: String(userId) }, timeoutMs: 25000 });
-      return r.status === 200 && r.json ? r.json : { deduction: null, reason: 'error' };
-    } catch {
-      return { deduction: null, reason: 'error' };
-    }
-  }
-
   async getPhoto(userId) {
     const res = await fetchWithTimeout(
       `${this.baseUrl}/internal/photo/${encodeURIComponent(userId)}`,

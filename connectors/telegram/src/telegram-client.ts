@@ -1924,8 +1924,42 @@ export class TelegramClientWrapper extends EventEmitter {
     const result = await withDownloadDeadline(async signal => {
       const client = this.actionClient(signal);
       try {
-        const peer = await client.resolvePeer(toMtcutePeer(chatId));
-        await client.deleteHistory(peer, { mode: 'clear' });
+        // SC-1500/DGX-2081 como sendPoll: resolvePeer con la caché de inputs fría lanza
+        // "is not found in local cache" o PEER_ID_INVALID; getPeer la reindexa desde la API
+        // y el reintento de resolvePeer ya la encuentra (QA en vivo: un grupo fallaba con
+        // PEER_ID_INVALID). Cualquier otro error sale como peerActionError, igual que antes.
+        let peer: any;
+        try {
+          peer = await client.resolvePeer(toMtcutePeer(chatId));
+        } catch (e) {
+          const s = String(e);
+          if (!s.includes('is not found in local cache') && !s.includes('PEER_ID_INVALID')) throw e;
+          this.logger.warn(`clearChat: reindexing input cache for peer ${chatId} via API`);
+          await client.getPeer(toMtcutePeer(chatId));
+          peer = await client.resolvePeer(toMtcutePeer(chatId));
+        }
+        if (String(peer?._ || '').startsWith('inputPeerChannel')) {
+          // mtcute 0.29.7 deleteHistory siempre llama a messages.deleteHistory («for private chats
+          // and legacy groups»): en un supergrupo/canal Telegram la rechaza con PEER_ID_INVALID
+          // (QA en vivo). Se usa la RPC channels.deleteHistory sin forEveryone (borra solo para
+          // esta cuenta y el chat sigue en la lista) y se aplica su Updates como mtcute.
+          const res = await client.call({
+            _: 'channels.deleteHistory',
+            channel: { _: 'inputChannel', channelId: peer.channelId, accessHash: peer.accessHash },
+            maxId: 0,
+          });
+          const r = res as unknown as { pts?: number; ptsCount?: number };
+          client.handleClientUpdate({
+            _: 'updates',
+            seq: 0,
+            date: 0,
+            chats: [],
+            users: [],
+            updates: [{ _: 'mtcute.dummyUpdate', channelId: peer.channelId, pts: r.pts ?? 0, ptsCount: r.ptsCount ?? 0 }],
+          } as unknown as tl.TypeUpdates);
+        } else {
+          await client.deleteHistory(peer, { mode: 'clear' });
+        }
       } catch (e) {
         throw peerActionError(e, 'telegram clear chat');
       }
@@ -1965,6 +1999,7 @@ export class TelegramClientWrapper extends EventEmitter {
         lastName: u.lastName || null,
         username: u.username || null,
         isBot: u.isBot,
+        isAdmin: m.status === 'creator' || m.status === 'admin',
       };
     });
     const total = (members as unknown as { total?: unknown }).total;

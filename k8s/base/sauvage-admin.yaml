@@ -171,10 +171,6 @@ spec:
             - { name: TELEGRAM_CONNECTOR_URL, value: "http://telegram-connector.whatsapp-mcp.svc.cluster.local:3002" }
             - { name: SAUVAGE_MEMBERS_REFRESH_MINUTES, value: "15" }
             - { name: SAUVAGE_ADMIN_CACHE_SECONDS, value: "45" }
-            - { name: SAUVAGE_BANNED_REFRESH_HOURS, value: "24" }
-            - { name: LITELLM_BASE_URL, value: "http://litellm.litellm.svc.cluster.local:4000/v1" }
-            - name: OPENAI_API_KEY
-              valueFrom: { secretKeyRef: { name: whatsapp-mcp-secrets, key: OPENAI_API_KEY } }
           volumeMounts:
             - { name: tmp, mountPath: /tmp }
           readinessProbe:
@@ -285,9 +281,8 @@ spec:
   policyTypes:
     - Egress
 ---
-# Salida del worker: DNS, Postgres, los dos conectores de Telegram (3002),
-# LiteLLM (4000, suposición de baneados) e internet solo por HTTPS
-# (api.telegram.org para getChatAdministrators).
+# Salida del worker: DNS, Postgres, los dos conectores de Telegram (3002) e
+# internet solo por HTTPS (api.telegram.org para getChatAdministrators).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -320,12 +315,6 @@ spec:
             matchLabels: { app: telegram-connector-professional }
       ports:
         - { protocol: TCP, port: 3002 }
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: litellm
-      ports:
-        - { protocol: TCP, port: 4000 }
     # Internet: fuera las redes privadas, el pod CIDR y el tailnet.
     - to:
         - ipBlock:

@@ -48,26 +48,6 @@ async function refresh() {
     console.error(`members refresh: ${e.message}`);
   }
 }
-// Instantánea diaria de baneados de los dos grupos (INFRA-2500 S2).
-async function refreshBanned() {
-  try {
-    const r = await fetch(`http://127.0.0.1:${cfg.port}/internal/banned/refresh`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${cfg.internalToken}`, 'Content-Type': 'application/json' },
-      body: '{}',
-    });
-    if (!r.ok) console.error(`banned refresh respondió ${r.status}`);
-  } catch (e) {
-    console.error(`banned refresh: ${e.message}`);
-  }
-}
-let bannedTimer = null;
-if (cfg.bannedRefreshHours > 0) {
-  bannedTimer = setInterval(refreshBanned, cfg.bannedRefreshHours * 60 * 60 * 1000);
-  bannedTimer.unref();
-  setTimeout(refreshBanned, 8000).unref();
-}
-
 const every = Math.max(5, cfg.membersRefreshMinutes) * 60 * 1000;
 const timer = setInterval(refresh, every);
 timer.unref();
@@ -76,7 +56,6 @@ setTimeout(refresh, 1500).unref();
 for (const sig of ['SIGTERM', 'SIGINT']) {
   process.on(sig, () => {
     clearInterval(timer);
-    if (bannedTimer) clearInterval(bannedTimer);
     server.close(() => pool.end().finally(() => process.exit(0)));
     setTimeout(() => process.exit(0), 5000).unref();
   });

@@ -55,9 +55,6 @@ function fakeWorker({ allow = true, initOk = true, photo = Buffer.from([0xff, 0x
     async getPhoto() {
       return photo ? { status: 200, contentType: 'image/jpeg', body: photo } : { status: 404, body: null };
     },
-    async deduceBanned() {
-      return { deduction: 'Parece que hizo publicidad de otro local.', reason: null };
-    },
   };
 }
 
@@ -279,42 +276,5 @@ test('web: foto de alguien que no está en la lista del grupo no sale', async ()
   await withWeb({ store }, async ({ base }) => {
     const { cookie } = await login(base);
     assert.equal((await fetch(`${base}/foto/999`, { headers: { cookie } })).status, 404);
-  });
-});
-
-test('web: Baneados busca por nombre y @usuario y enseña ficha con motivo o suposición', async () => {
-  const store = new FakeStore();
-  seedStore(store);
-  store.bannedSnapshots = [
-    { snapshot_at: '2027-01-01T06:00:00Z', chatId: '-1003365295248', userId: '501', username: 'spamero', displayName: 'Persona Uno', kickedById: '900', kickedByName: 'Admin Ejemplo', kickedAt: '2026-12-30T10:00:00Z' },
-    { snapshot_at: '2027-01-01T06:00:00Z', chatId: '-1003672565710', userId: '502', username: 'otro', displayName: 'Persona Dos', kickedById: '900', kickedByName: 'Admin Ejemplo', kickedAt: '2026-12-29T09:00:00Z' },
-  ];
-  store.actions = new Map([['502', [{ action: 'ban', at: '2026-12-29T09:00:00Z', confirmed: true, motivo: 'Publicidad de la competencia' }]]]);
-  store.userMessages = [
-    { userId: '501', conversation_id: 'tg_-1003365295248', sender_wa_id: 'tg_501', sender_name: 'Persona Uno', content: 'Venid a mi local', wa_timestamp: '2026-12-30T09:00:00Z', telegram_message_id: 777, topic_id: null },
-  ];
-  await withWeb({ store }, async ({ base }) => {
-    const noSes = await fetch(`${base}/baneados`, { redirect: 'manual' });
-    assert.equal(noSes.status, 303);
-    const { cookie } = await login(base);
-    const all = await (await fetch(`${base}/baneados`, { headers: { cookie } })).text();
-    assert.match(all, /Baneados/);
-    assert.match(all, /Persona Uno/);
-    assert.match(all, /Persona Dos/);
-    const byName = await (await fetch(`${base}/baneados?q=persona%20dos`, { headers: { cookie } })).text();
-    assert.match(byName, /Persona Dos/);
-    assert.doesNotMatch(byName, /Persona Uno/);
-    const byUser = await (await fetch(`${base}/baneados?q=@spamero`, { headers: { cookie } })).text();
-    assert.match(byUser, /Persona Uno/);
-    assert.doesNotMatch(byUser, /Persona Dos/);
-    const sinMotivo = await (await fetch(`${base}/baneados?ver=501&q=spamero`, { headers: { cookie } })).text();
-    assert.match(sinMotivo, /Motivo no guardado/);
-    assert.match(sinMotivo, /Suposición de la IA, no es un hecho/);
-    assert.match(sinMotivo, /Admin Ejemplo/);
-    assert.match(sinMotivo, /https:\/\/t\.me\/c\/3365295248\/777/);
-    const conMotivo = await (await fetch(`${base}/baneados?ver=502`, { headers: { cookie } })).text();
-    assert.match(conMotivo, /Publicidad de la competencia/);
-    assert.doesNotMatch(conMotivo, /Suposición de la IA/);
-    assert.match(conMotivo, /No tenemos mensajes suyos guardados/);
   });
 });
