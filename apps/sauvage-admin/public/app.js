@@ -20,7 +20,7 @@
   });
 
   // Mini App de Telegram: entrar con el initData que trae la app.
-  function showEntradaError(text) {
+  function showEntradaError(text, retry) {
     var slot = document.getElementById('entrada-error');
     if (!slot) return;
     slot.innerHTML = '';
@@ -31,12 +31,14 @@
     var b = document.createElement('b');
     b.textContent = text;
     d.appendChild(b);
-    var btn = document.createElement('button');
-    btn.className = 'btn';
-    btn.type = 'button';
-    btn.textContent = 'Probar otra vez';
-    btn.addEventListener('click', function () { window.location.reload(); });
-    d.appendChild(btn);
+    if (retry !== false) {
+      var btn = document.createElement('button');
+      btn.className = 'btn';
+      btn.type = 'button';
+      btn.textContent = 'Probar otra vez';
+      btn.addEventListener('click', function () { window.location.reload(); });
+      d.appendChild(btn);
+    }
     box.appendChild(d);
     slot.appendChild(box);
   }
@@ -53,6 +55,7 @@
       slot.innerHTML = '';
       var p = document.createElement('p');
       p.className = 'apoyo';
+      p.setAttribute('role', 'status');
       p.textContent = 'Entrando…';
       slot.appendChild(p);
     }
@@ -71,7 +74,7 @@
         if (x.status === 200 && x.json && x.json.ok) {
           window.location.replace(x.json.redirect || '/hoy');
         } else if (x.json && x.json.error === 'not_allowed') {
-          showEntradaError('No puedes entrar con esta cuenta. Si crees que es un error, habla con Luca.');
+          showEntradaError('No puedes entrar con esta cuenta. Si crees que es un error, habla con Luca.', false);
         } else {
           showEntradaError('No se ha podido comprobar tu cuenta. Cierra y vuelve a abrir la web desde Telegram.');
         }

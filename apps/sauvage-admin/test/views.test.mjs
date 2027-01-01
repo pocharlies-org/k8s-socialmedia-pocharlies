@@ -93,11 +93,11 @@ test('Personas: filtros, no consta presentación y «Se queda»', () => {
     fetchedAt: now,
   };
   const html = personasPage(d);
-  assert.match(html, /no consta presentación/);
+  assert.match(html, /No consta presentación/);
   assert.match(html, /Beto/);
   assert.match(html, /Carla/);
   assert.match(html, /Se queda porque lo dijo Luca/);
-  assert.match(html, /Se queda porque lo dijo Dani/);
+  assert.match(html, /Se queda sin presentarse porque lo dijo Dani/);
   assert.doesNotMatch(html, /Ana<\/b>/); // Ana sí tiene presentación
   assert.match(html, /Sin presentación \(2\)/);
   assert.doesNotMatch(html, /Se quedan todos los de ahora/); // ya hay línea base

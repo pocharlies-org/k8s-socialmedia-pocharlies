@@ -41,8 +41,10 @@ function readStatic(name) {
 }
 
 export function createWebHandler({ cfg, store, worker, now = () => new Date(), log = console }) {
-  // Límite básico en memoria por IP para lo anónimo (criterio de seguridad:
-  // un cliente externo no puede inundar el registro de accesos ni la BD).
+  // Límite básico en memoria por IP para lo anónimo (entrada y login): un
+  // cliente externo no puede inundar el registro ni forzar consultas a
+  // Telegram. Con sesión válida no hay este límite (las fotos de una lista
+  // larga lo agotarían enseguida).
   const buckets = new Map();
   function allowed(ip, limit = 120, windowMs = 60000) {
     if (!ip) return true;
@@ -197,10 +199,6 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
     try {
       // ---- Público mínimo ----
       const ipNow = clientIp(req);
-      if (path !== '/health' && !path.startsWith('/estatico/') && !allowed(ipNow)) {
-        status = 429;
-        return send(res, 429, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, 'Demasiadas peticiones. Prueba en un minuto.');
-      }
       if (path === '/health') {
         status = 200;
         return send(res, 200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, JSON.stringify({ ok: true }));
@@ -219,6 +217,10 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
 
       // ---- Entrada ----
       if (path === '/entrada' && method === 'GET') {
+        if (!allowed(ipNow, 60)) {
+          status = 429;
+          return send(res, 429, securityHeaders('text/html; charset=utf-8'), views.errorPage({ message: 'Demasiadas peticiones. Prueba en un minuto.', hint: '', back: false }));
+        }
         const a = await auth(req);
         if (a.unavailable) {
           status = 503;
@@ -244,6 +246,10 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
       }
 
       if (path === '/auth/miniapp' && method === 'POST') {
+        if (!allowed(ipNow, 30)) {
+          status = 429;
+          return send(res, 429, securityHeaders('application/json'), JSON.stringify({ ok: false, error: 'too_many_requests' }));
+        }
         const body = await readJson(req);
         const initData = typeof body.initData === 'string' ? body.initData : '';
         let result;
@@ -274,6 +280,10 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
       }
 
       if (path === '/auth/widget' && (method === 'GET' || method === 'POST')) {
+        if (!allowed(ipNow, 30)) {
+          status = 429;
+          return method === 'GET' ? redirect(res, '/entrada?error=1') : send(res, 429, securityHeaders('application/json'), JSON.stringify({ ok: false, error: 'too_many_requests' }));
+        }
         let fields;
         if (method === 'GET') {
           fields = Object.fromEntries(url.searchParams.entries());

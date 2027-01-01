@@ -138,7 +138,7 @@ test('web: login con Mini App, Hoy, Personas y foto; sesión en cookie HttpOnly'
     const per = await fetch(`${base}/personas?filtro=presentacion`, { headers: { cookie } });
     assert.equal(per.status, 200);
     const phtml = await per.text();
-    assert.match(phtml, /no consta presentación/);
+    assert.match(phtml, /No consta presentación/);
     assert.match(phtml, /Se quedan todos los de ahora/); // Dani es última palabra
     const foto = await fetch(`${base}/foto/10`, { headers: { cookie } });
     assert.equal(foto.status, 200);
@@ -255,5 +255,30 @@ test('web: logout revoca sesión y limpia cookie; CSRF obligatorio', async () =>
     assert.ok([...store.sessions.values()].every(s => s.revoked_at));
     const again = await fetch(`${base}/hoy`, { headers: { cookie }, redirect: 'manual' });
     assert.equal(again.status, 303);
+  });
+});
+
+
+test('web: el límite por IP es solo para lo anónimo; con sesión las fotos no se cortan', async () => {
+  const store = new FakeStore();
+  seedStore(store);
+  await withWeb({ store }, async ({ base }) => {
+    for (let i = 0; i < 61; i++) await fetch(`${base}/entrada`);
+    const blocked = await fetch(`${base}/entrada`);
+    assert.equal(blocked.status, 429);
+    const { cookie } = await login(base);
+    for (let i = 0; i < 35; i++) {
+      const r = await fetch(`${base}/foto/10`, { headers: { cookie } });
+      assert.equal(r.status, 200);
+    }
+  });
+});
+
+test('web: foto de alguien que no está en la lista del grupo no sale', async () => {
+  const store = new FakeStore();
+  seedStore(store);
+  await withWeb({ store }, async ({ base }) => {
+    const { cookie } = await login(base);
+    assert.equal((await fetch(`${base}/foto/999`, { headers: { cookie } })).status, 404);
   });
 });

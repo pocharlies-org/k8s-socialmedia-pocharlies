@@ -213,11 +213,11 @@ export function personasPage(d) {
     .map(p => {
       const tags = [
         verdictTag(p.verdict),
-        p.hasPres ? '<span>Con presentación</span>' : '<span class="falta">no consta presentación</span>',
+        p.hasPres ? '<span>Con presentación</span>' : '<span class="falta">No consta presentación</span>',
       ].join('');
       let stayTag = '';
       if (p.stay) stayTag = `<span class="dijo">Se queda porque lo dijo ${esc(p.stay.actor || 'un admin')}</span>`;
-      else if (p.exempt && !p.hasPres) stayTag = `<span class="dijo">Se queda porque lo dijo ${esc(baselineBy)}</span>`;
+      else if (p.exempt && !p.hasPres) stayTag = `<span class="dijo">Se queda sin presentarse porque lo dijo ${esc(baselineBy)}</span>`;
       return `<div class="fila" id="p-${esc(p.userId)}">${photoDiv(p.userId, p.m, 'm')}<div><b>${esc(p.name)}</b><span class="sino">${tags}</span>${stayTag}</div></div>`;
     })
     .join('');
@@ -227,8 +227,13 @@ export function personasPage(d) {
     .join('');
 
   const puedeBaseline = d.canBaseline && active === 'presentacion' && counts.presentacion > 0 && !baseline;
+  const nPres = counts.presentacion;
+  const textoBaseline =
+    nPres === 1
+      ? 'Se queda la persona que no consta presentada: ya no te avisaremos de ella. Después solo saldrán las personas nuevas que no se presenten.'
+      : `Se quedan las ${nPres} personas que no constan presentadas: ya no te avisaremos de ellas. Después solo saldrán las personas nuevas que no se presenten.`;
   const baselineBox = puedeBaseline
-    ? `<form method="get" action="/personas/baseline" class="pila"><button class="btn si" type="submit">Se quedan todos los de ahora</button><p class="apoyo">Se quedan los ${counts.presentacion} que no constan presentados: ya no te avisaremos de ellas. Después solo saldrán las que entren nuevas y no se presenten.</p></form>`
+    ? `<form method="get" action="/personas/baseline" class="pila"><button class="btn si" type="submit">Se quedan todos los de ahora</button><p class="apoyo">${textoBaseline}</p></form>`
     : '';
   const flash = Number.isFinite(d.flash) && d.flash > 0
     ? `<div class="nota">${icon('check-circle')}<div><b>Hecho. ${d.flash === 1 ? 'Una persona se queda' : `${d.flash} personas se quedan`} sin presentarse.</b></div></div>`
@@ -257,8 +262,8 @@ function privado() {
 
 export function baselineConfirmPage({ user, csrf, count }) {
   const body = `<div class="ancho pila gr"><header><h1 tabindex="-1">¿Se quedan todos los de ahora?</h1><p class="apoyo">Personas sin presentación en verificados</p></header>
-<div class="nota ambar">${icon('warning')}<div><b>Hay ${count} personas que no constan presentadas.</b><p>Si confirmas, se quedan los ${count} sin presentarse: ya no te avisaremos de ellas. Después solo saldrán las que entren nuevas y no se presenten. Queda apuntado quién lo decidió.</p></div></div>
-<form method="post" action="/personas/baseline" class="pila"><input type="hidden" name="csrf" value="${esc(csrf)}"><button class="btn si" type="submit">Sí, se quedan todos los de ahora (${count})</button><a class="btn" href="/personas?filtro=presentacion">No, volver</a></form></div>`;
+<div class="nota ambar">${icon('warning')}<div><b>${count === 1 ? 'Hay una persona que no consta presentada.' : `Hay ${count} personas que no constan presentadas.`}</b><p>Si confirmas, ${count === 1 ? 'se queda sin presentarse: ya no te avisaremos de ella' : `se quedan las ${count} sin presentarse: ya no te avisaremos de ellas`}. Después solo saldrán las personas nuevas que no se presenten. Queda apuntado quién lo decidió.</p></div></div>
+<form method="post" action="/personas/baseline" class="pila"><input type="hidden" name="csrf" value="${esc(csrf)}"><button class="btn si" type="submit">Sí, se quedan todos los de ahora</button><a class="btn" href="/personas?filtro=presentacion">No, volver</a></form></div>`;
   return layout({ title: 'Se quedan todos los de ahora', body, user, current: 'personas', csrf });
 }
 
