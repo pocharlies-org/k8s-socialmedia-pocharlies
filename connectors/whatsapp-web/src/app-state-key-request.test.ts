@@ -12,6 +12,16 @@ import { requestMissingAppStateKeys, withAppStateKeyRequests } from './app-state
 // asked. The ask must hang off the keystore read itself.
 // ---------------------------------------------------------------------------
 
+/** Wire-level key ids: the in-memory message can hold a raw Buffer that encodes as an
+ * empty AppStateSyncKeyId ({keyIds:[{}]}, the INFRA-2508 shape bug); only the decoded
+ * protobuf proves what the phone actually receives. */
+function wireKeyIds(content: any): string[] {
+  const decoded = proto.Message.decode(proto.Message.encode(content).finish());
+  return (decoded.protocolMessage?.appStateSyncKeyRequest?.keyIds ?? []).map(k =>
+    Buffer.from(k.keyId ?? []).toString('base64')
+  );
+}
+
 test('SKIRM-867: al procesar un patch con la clave ausente, el conector pide la clave al dispositivo principal', async () => {
   const sent: Array<{ jid: string; content: any; options: any }> = [];
   const sock = {
@@ -48,8 +58,36 @@ test('SKIRM-867: al procesar un patch con la clave ausente, el conector pide la 
     proto.Message.ProtocolMessage.Type.APP_STATE_SYNC_KEY_REQUEST,
     'the ask is the standard APP_STATE_SYNC_KEY_REQUEST protocol message'
   );
-  assert.equal(pm.appStateSyncKeyRequest.keyIds[0].toString('base64'), 'AAAAAAvU');
+  assert.deepEqual(wireKeyIds(sent[0].content), ['AAAAAAvU'], 'the key id survives the protobuf wire');
   assert.equal(sent[0].options.additionalAttributes.category, 'peer');
+  assert.equal(
+    sent[0].options.additionalAttributes.push_priority,
+    'high',
+    'WA Web peer request carries push_priority (wakes the phone)'
+  );
+  assert.deepEqual(sent[0].options.additionalNodes, [{ tag: 'meta', attrs: { appdata: 'default' } }]);
+});
+
+test('INFRA-2508: varios ids ausentes viajan en UNA peticion con todos sus keyIds', async () => {
+  const sent: Array<{ content: any; options: any }> = [];
+  const sock = {
+    user: { id: '34600000000:10@s.whatsapp.net' },
+    relayMessage: async (_jid: string, content: any, options: any) => {
+      sent.push({ content, options });
+      return 'MSGID';
+    },
+  };
+  const requested = new Set<string>();
+  await requestMissingAppStateKeys(
+    sock as any,
+    '34600000000@c.us',
+    ['AAAAAAvO', 'AAAAAAvH', 'AAAAAAvO'],
+    requested
+  );
+  assert.equal(sent.length, 1, 'one protocol message, not one per key');
+  assert.deepEqual(wireKeyIds(sent[0].content), ['AAAAAAvO', 'AAAAAAvH']);
+  assert.equal(sent[0].options.additionalAttributes.category, 'peer');
+  assert.equal(sent[0].options.additionalAttributes.push_priority, 'high');
 });
 
 test('SKIRM-867: una lectura servida completa no pide nada; otros tipos de clave no activan el ask', async () => {
@@ -71,7 +109,7 @@ test('SKIRM-867: el ask se repite por id ausente una sola vez por socket (set `r
   const sock = {
     user: { id: '34600000000:10@s.whatsapp.net' },
     relayMessage: async (_jid: string, content: any) => {
-      sent.push(content.protocolMessage.appStateSyncKeyRequest.keyIds[0].toString('base64'));
+      sent.push(...wireKeyIds(content));
       return 'MSGID';
     },
   };
@@ -88,13 +126,13 @@ test('SKIRM-867: el ask se repite por id ausente una sola vez por socket (set `r
 });
 
 test('relays the request to the primary device once per key, with the decoded key id', async () => {
-  const sent: Array<{ jid: string; keyIds: Buffer[]; category?: string }> = [];
+  const sent: Array<{ jid: string; keyIds: string[]; category?: string }> = [];
   const sock = {
     user: { id: '34600000000:10@s.whatsapp.net' },
     relayMessage: async (jid: string, content: any, options: any) => {
       sent.push({
         jid,
-        keyIds: content.protocolMessage.appStateSyncKeyRequest.keyIds,
+        keyIds: wireKeyIds(content),
         category: options.additionalAttributes?.category,
       });
       return 'MSGID';
@@ -110,7 +148,7 @@ test('relays the request to the primary device once per key, with the decoded ke
   await requestMissingAppStateKeys(sock as any, '34600000000@c.us', ['AAAAAAvU'], requested);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].jid, '34600000000@c.us');
-  assert.equal(sent[0].keyIds[0].toString('base64'), 'AAAAAAvU');
+  assert.deepEqual(sent[0].keyIds, ['AAAAAAvU']);
   assert.equal(sent[0].category, 'peer');
 });
 
