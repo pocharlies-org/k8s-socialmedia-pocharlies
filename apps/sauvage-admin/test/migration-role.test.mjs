@@ -29,7 +29,14 @@ test('rol sauvage_admin: lee solo los dos grupos y no toca messages', { skip: !a
       CREATE TABLE IF NOT EXISTS savage_actions (user_id text, action text, at timestamptz, confirmed boolean, motivo text, PRIMARY KEY (user_id, at));
       CREATE TABLE IF NOT EXISTS savage_pasadas (id bigserial PRIMARY KEY, account text, sesion_id text, pasada_at timestamptz);
       CREATE TABLE IF NOT EXISTS moderation_audit (id bigserial PRIMARY KEY, ts timestamptz, actor text, account_id text, chat_id text, target_user_id text, action text, reason text, outcome text);
+      CREATE TABLE IF NOT EXISTS user_channel_credentials (session_key text, channel text);
+      CREATE TABLE IF NOT EXISTS whatsapp_message_payloads (conversation_id text, wa_message_id text);
+      CREATE TABLE IF NOT EXISTS whatsapp_message_keys (wa_message_id text);
     `);
+    await admin.query(`INSERT INTO moderation_audit (ts, actor, account_id, chat_id, target_user_id, action, reason, outcome) VALUES
+      (now(), 'x', 'professional', '-1003365295248', '1', 'ban', 'sintetico', 'ok'),
+      (now(), 'x', 'professional', '-1003672565710', '2', 'ban', 'sintetico', 'ok'),
+      (now(), 'x', 'professional', '-1009999999999', '3', 'ban', 'sintetico otro', 'ok')`);
     await admin.query(
       `INSERT INTO messages (conversation_id, sender_wa_id, wa_timestamp, content, is_deleted, is_forwarded, metadata)
        VALUES
@@ -65,9 +72,12 @@ test('rol sauvage_admin: lee solo los dos grupos y no toca messages', { skip: !a
       const v = await app.query('SELECT conversation_id, content FROM sauvage_messages ORDER BY id');
       assert.equal(v.rows.length, 2);
       assert.ok(v.rows.every(r => r.content.startsWith('sintetico ') && !r.content.includes('otro chat') && !r.content.includes('privado')));
-      // Leer otro chat directamente da error de permisos.
-      await assert.rejects(() => app.query('SELECT count(*) FROM messages'), /permission denied/);
-      await assert.rejects(() => app.query('SELECT count(*) FROM savage_verdicts'), /permission denied/);
+      // Leer otro chat o tablas crudas da error de permisos.
+      for (const t of ['messages', 'savage_verdicts', 'savage_actions', 'moderation_audit', 'user_channel_credentials', 'whatsapp_message_payloads', 'whatsapp_message_keys']) {
+        await assert.rejects(() => app.query(`SELECT count(*) FROM ${t}`), /permission denied/, `SELECT sobre ${t} debe estar denegado`);
+      }
+      const mod = await app.query('SELECT chat_id FROM sauvage_moderation_audit ORDER BY id');
+      assert.deepEqual(mod.rows.map(r => r.chat_id), ['-1003365295248', '-1003672565710']);
       // Las vistas filtradas y sus tablas propias sí.
       assert.equal((await app.query('SELECT count(*)::int AS n FROM sauvage_actions')).rows[0].n >= 1, true);
       assert.equal((await app.query('SELECT count(*)::int AS n FROM sauvage_pasadas')).rows[0].n >= 1, true);

@@ -29,3 +29,12 @@ a.nota-enlace{color:inherit;text-decoration:none}
 .privacidad{display:flex;gap:8px}
 .entrada-nota{font-size:16px}
 .desk .menu-btn{display:flex;justify-content:flex-start;align-items:center;gap:14px;padding:0 16px;font-size:20px;min-height:58px;justify-content:flex-start}
+
+#raiz,.lienzo{height:100%}
+.entrada .nota{color:var(--color-tinta)}
+a.btn:not(.si){color:var(--color-tinta)}
+.entrada a.btn,.entrada a.btn:not(.si){color:var(--color-verde)}
+.fila:target{border-color:var(--color-verde)}
+.chip[aria-current=true]{background:var(--color-verde);border-color:var(--color-verde);color:#fff}
+a.chip[aria-current=true]{color:#fff}
+@media(max-width:899px){.entrada .sep,.entrada .widget-slot{display:none}}

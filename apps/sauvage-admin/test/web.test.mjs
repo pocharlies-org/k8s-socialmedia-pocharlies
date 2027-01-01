@@ -132,7 +132,7 @@ test('web: login con Mini App, Hoy, Personas y foto; sesión en cookie HttpOnly'
     const hoy = await fetch(`${base}/hoy`, { headers: { cookie } });
     assert.equal(hoy.status, 200);
     const html = await hoy.text();
-    assert.match(html, /Falta decidir sobre una persona/);
+    assert.match(html, /Hay una persona que revisar/);
     assert.match(html, /Persona Sin Foto/);
     assert.match(html, /Hay 2 personas sin presentación/);
     const per = await fetch(`${base}/personas?filtro=presentacion`, { headers: { cookie } });
@@ -227,9 +227,16 @@ test('web: línea base solo para última palabra y con CSRF', async () => {
     assert.deepEqual(store.exemptions.map(e => e.user_id).sort(), ['10', '12']);
     assert.ok(store.settings.get('presentacion_baseline'));
     assert.ok(store.audit.some(x => x.action === 'presentacion_baseline'));
-    // Después de la línea base, Hoy ya no cuenta a esos dos como pendientes.
+    // La confirmación ya no se puede repetir.
+    const done = await fetch(`${base}/personas/baseline`, { headers: { cookie } });
+    assert.match(await done.text(), /Ya está hecho/);
+    const again = await fetch(`${base}/personas/baseline`, { method: 'POST', headers: { cookie, 'Content-Type': 'application/x-www-form-urlencoded' }, body: `csrf=${encodeURIComponent(m[1])}`, redirect: 'manual' });
+    assert.equal(again.status, 303);
+    assert.equal(store.exemptions.length, 2);
+    // Después de la línea base, presentación ya no cuenta a esos dos; el caso de foto sigue.
     const hoy = await (await fetch(`${base}/hoy`, { headers: { cookie } })).text();
-    assert.match(hoy, /Todos tienen presentación/);
+    assert.match(hoy, /Nadie nuevo sin presentación/);
+    assert.match(hoy, /Hay una persona que revisar/); // la exención de presentación no borra el caso de foto
   });
 });
 

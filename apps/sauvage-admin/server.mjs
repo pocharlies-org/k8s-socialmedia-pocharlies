@@ -10,8 +10,8 @@ if (!cfg.databaseUrl) {
   console.error('DATABASE_URL vacío');
   process.exit(1);
 }
-if (!cfg.internalToken) {
-  console.error('SAUVAGE_INTERNAL_TOKEN vacío');
+if (!cfg.internalToken || cfg.internalToken.length < 32) {
+  console.error('SAUVAGE_INTERNAL_TOKEN vacío o demasiado corto (mínimo 32 caracteres)');
   process.exit(1);
 }
 const pool = makePool(cfg.databaseUrl);

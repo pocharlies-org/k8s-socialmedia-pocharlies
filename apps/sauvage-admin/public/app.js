@@ -31,6 +31,12 @@
     var b = document.createElement('b');
     b.textContent = text;
     d.appendChild(b);
+    var btn = document.createElement('button');
+    btn.className = 'btn';
+    btn.type = 'button';
+    btn.textContent = 'Probar otra vez';
+    btn.addEventListener('click', function () { window.location.reload(); });
+    d.appendChild(btn);
     box.appendChild(d);
     slot.appendChild(box);
   }
@@ -42,6 +48,14 @@
     if (sep) sep.style.display = 'none';
     var w = document.getElementById('widget-login');
     if (w) w.style.display = 'none';
+    var slot = document.getElementById('entrada-error');
+    if (slot) {
+      slot.innerHTML = '';
+      var p = document.createElement('p');
+      p.className = 'apoyo';
+      p.textContent = 'Entrando…';
+      slot.appendChild(p);
+    }
     fetch('/auth/miniapp', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

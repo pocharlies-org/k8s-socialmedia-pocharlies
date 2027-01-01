@@ -25,14 +25,14 @@ function baseData(extra = {}) {
 test('Hoy: sin repaso hoy sale aviso ámbar y la hora del último', () => {
   const html = hoyPage(baseData({ lastPasada: new Date('2026-12-31T07:00:00Z'), lastPasadaToday: false }));
   assert.match(html, /El repaso de hoy no se ha hecho/);
-  assert.match(html, /Lo que ves es de 31 de diciembre/);
+  assert.match(html, /Lo que ves es del 31 de diciembre/);
   assert.match(html, /Último repaso: 31 de diciembre/);
   assert.match(html, /name="robots" content="noindex/);
 });
 
 test('Hoy: sin nada que decidir lo dice y enseña el resumen de ayer', () => {
   const html = hoyPage(baseData());
-  assert.match(html, /Hoy no hay nada que decidir/);
+  assert.match(html, /Hoy no hay nada que revisar/);
   assert.match(html, /Resumen de ayer/);
   assert.match(html, /Ayer se escribieron 2 mensajes/);
   assert.match(html, /Ayer se escribieron 5 mensajes/);
@@ -46,10 +46,12 @@ test('Hoy: las tarjetas escapan nombres y enlazan a Personas; línea de presenta
       missingCount: 234,
     })
   );
-  assert.match(html, /Falta decidir sobre una persona/);
+  assert.match(html, /Hay una persona que revisar/);
   assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
   assert.match(html, /\/foto\/42/);
+  assert.match(html, /No se le ve la cara en la foto/);
+  assert.match(html, /href="\/personas\?filtro=todos#p-42"/);
   assert.match(html, /234 personas sin presentación/);
   assert.match(html, /href="\/personas\?filtro=presentacion"/);
 });
@@ -125,7 +127,7 @@ test('Personas: el botón de la línea base solo con última palabra y sin líne
 
 test('Entrada: enlace a la Mini App y widget; aviso de cuenta que no es admin', () => {
   const html = entradaPage({ denied: true, botUsername: 'SauvagePunisherBot', miniAppName: 'admin' });
-  assert.match(html, /https:\/\/t\.me\/SauvagePunisherBot\?startapp=admin/);
+  assert.match(html, /https:\/\/t\.me\/SauvagePunisherBot\/admin/);
   assert.match(html, /telegram-widget\.js/);
   assert.match(html, /No puedes entrar con esta cuenta/);
   assert.match(html, /habla con Luca/);

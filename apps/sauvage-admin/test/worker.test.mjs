@@ -177,3 +177,25 @@ test('worker: la firma HMAC del conector es la de la casa', async () => {
     assert.equal(seen.headers['x-connector-signature'], `sha256=${expected}`);
   });
 });
+
+
+test('worker: lista de permitidos malformada no deja entrar a nadie', async () => {
+  const store = new FakeStore();
+  const { fn } = fakeFetch({ admins: [DANI] });
+  await withServer(makeCfg({ allowedIdsRaw: '33285833abc' }), store, fn, async base => {
+    const r = await (await fetch(`${base}/internal/check-admin`, { method: 'POST', headers: authHeaders, body: JSON.stringify({ userId: DANI }) })).json();
+    assert.equal(r.allowed, false);
+    const v = await (await fetch(`${base}/internal/verify-login`, { method: 'POST', headers: authHeaders, body: JSON.stringify({ method: 'miniapp', initData: signInitData({ id: DANI }) }) })).json();
+    assert.equal(v.allowed, false);
+  });
+});
+
+test('worker: no sirve una foto que no sea jpeg/png/webp de verdad', async () => {
+  const store = new FakeStore();
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+  const { fn } = fakeFetch({ photos: { pro: svg, per: svg } });
+  await withServer(makeCfg(), store, fn, async base => {
+    const r = await fetch(`${base}/internal/photo/${LUCA}`, { headers: { Authorization: `Bearer ${INTERNAL}` } });
+    assert.equal(r.status, 404);
+  });
+});

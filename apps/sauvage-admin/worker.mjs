@@ -16,6 +16,10 @@ for (const [name, v] of [
     process.exit(1);
   }
 }
+if (cfg.internalToken.length < 32) {
+  console.error('SAUVAGE_INTERNAL_TOKEN demasiado corto (mínimo 32 caracteres)');
+  process.exit(1);
+}
 const pool = makePool(cfg.databaseUrl);
 const store = new Store(pool);
 const handler = createWorkerHandler({ cfg, store });

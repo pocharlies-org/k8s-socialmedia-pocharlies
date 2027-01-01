@@ -75,7 +75,7 @@ Item **`sauvage-admin`** (lo crea `security-local`; no se enseña ni se copia):
 | Campo | Qué es |
 |---|---|
 | `DB_PASSWORD` | contraseña del rol `sauvage_admin` (alfanumérica, ≥ 32) |
-| `SAUVAGE_INTERNAL_TOKEN` | token aleatorio ≥ 32 bytes; autentica web → worker (`Authorization: Bearer`) |
+| `SAUVAGE_INTERNAL_TOKEN` | token aleatorio ≥ 32 bytes (el código no arranca con menos de 32); autentica web → worker (`Authorization: Bearer`) |
 
 El ExternalSecret `sauvage-admin-secrets` lee además `TELEGRAM_TOKEN` del item
 `sauvage-bot` (el bot @SauvagePunisherBot) y el worker toma
@@ -84,7 +84,7 @@ El ExternalSecret `sauvage-admin-secrets` lee además `TELEGRAM_TOKEN` del item
 ## Entrada con Telegram
 
 - **Móvil:** Mini App del bot @SauvagePunisherBot. La app abre el enlace
-  `https://t.me/SauvagePunisherBot?startapp=admin`; al cargar `/entrada`, manda
+  `https://t.me/SauvagePunisherBot/admin`; al cargar `/entrada`, manda
   el `initData` a `POST /auth/miniapp` y el worker valida la firma oficial
   (`HMAC-SHA256("WebAppData", token)` sobre las líneas ordenadas) y la fecha.
 - **Ordenador:** Login Widget de Telegram (`telegram-widget.js`) en `/entrada`,
@@ -97,6 +97,7 @@ El ExternalSecret `sauvage-admin-secrets` lee además `TELEGRAM_TOKEN` del item
   a los demás admins es cambiar ese valor en
   `k8s/overlays/prod/patch-sauvage-admin.yaml`. Sin lista (vacía) entran todos
   los admins del verificado más Luca.
+- Si `SAUVAGE_ADMIN_ALLOWED_IDS` viene con un valor no vacío que no produce ningún id válido, no entra nadie (se registra el error al arrancar).
 - Falla cerrado: si `getChatAdministrators` falla y la última respuesta válida
   tiene más de 10 minutos, no entra nadie (503). Cada petición con sesión
   revalida con el worker (que cachea ≤ 45 s): quien deja de ser admin pierde la
@@ -128,8 +129,12 @@ Con sesión: `GET /hoy`, `GET /personas?filtro=todos|foto|presentacion|queda`,
 `POST /personas/baseline` (confirmación «Se quedan todos los de ahora»; exime en
 `sauvage_admin_exemptions` a los miembros actuales sin presentación y apunta
 quién lo decidió en `sauvage_admin_audit` y `sauvage_admin_settings`),
-`POST /logout`, `GET /foto/:userId` (proxy al worker; la foto no sale del
-cluster).
+`POST /logout`, `GET /foto/:userId` (proxy al worker, solo para miembros de la lista del
+grupo verificado, con lista blanca jpeg/png/webp detectada por bytes y CSP
+`sandbox`; la foto no sale del cluster).
+
+Límite en memoria por IP (120 peticiones/minuto) para lo anónimo. La IP del
+registro sale de `X-Real-IP` (la fija el edge), no de `X-Forwarded-For`.
 
 Worker (`Authorization: Bearer $SAUVAGE_INTERNAL_TOKEN`): `POST
 /internal/verify-login`, `POST /internal/check-admin`, `POST

@@ -52,6 +52,8 @@ export class WorkerClient {
     if (res.status !== 200) return { status: res.status === 404 ? 404 : 502, contentType: null, body: null };
     const buf = Buffer.from(await res.arrayBuffer());
     if (buf.length > 6 * 1024 * 1024) return { status: 404, contentType: null, body: null };
-    return { status: 200, contentType: res.headers.get('content-type') || 'image/jpeg', body: buf };
+    const raw = String(res.headers.get('content-type') || '').split(';')[0].trim();
+    const contentType = ['image/jpeg', 'image/png', 'image/webp'].includes(raw) ? raw : 'application/octet-stream';
+    return { status: 200, contentType, body: buf };
   }
 }

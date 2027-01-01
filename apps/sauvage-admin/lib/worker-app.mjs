@@ -8,14 +8,28 @@ import { isEntitled, parseAllowedIds, verifyInitData, verifyWidget } from './ver
 
 const JSON_HEADERS = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
 
+function sniffImage(buf) {
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
+  if (buf.length >= 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
+  return null;
+}
+
 function json(res, status, obj) {
   return send(res, status, JSON_HEADERS, JSON.stringify(obj));
 }
 
 export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () => Date.now(), log = console }) {
-  const allowedIds = parseAllowedIds(cfg.allowedIdsRaw);
+  const rawAllowed = String(cfg.allowedIdsRaw || '').trim();
+  const parsedAllowed = parseAllowedIds(rawAllowed);
+  const allowedMisconfigured = rawAllowed !== '' && parsedAllowed.length === 0;
+  if (allowedMisconfigured) log.error('SAUVAGE_ADMIN_ALLOWED_IDS malformado: no entra nadie');
+  const allowedIds = allowedMisconfigured ? [-1] : parsedAllowed;
   let adminCache = { ids: new Set(), at: 0, ok: false };
   const photoCache = new Map(); // userId -> {at, contentType, body}
+  let photoCacheBytes = 0;
+  const PHOTO_CACHE_MAX_BYTES = 16 * 1024 * 1024;
+  const PHOTO_MAX_BYTES = 2 * 1024 * 1024;
 
   async function doFetch(url, options, timeoutMs) {
     const ctrl = new AbortController();
@@ -97,10 +111,8 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
   }
 
   async function refreshMembers() {
-    const [participants, admins] = await Promise.all([
-      fetchParticipants(),
-      fetchAdminIds().catch(() => new Set()),
-    ]);
+    // Si no se sabe quién es admin no se refresca (no degradar a admins a no-admin).
+    const [participants, admins] = await Promise.all([fetchParticipants(), fetchAdminIds()]);
     for (const p of participants) p.isAdmin = admins.has(Number(p.id));
     await store.replaceMembers(participants);
     log.log(`members refresh: ${participants.length} miembros, ${admins.size} admins`);
@@ -115,14 +127,20 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
         const r = await connectorGet(base, `/api/v1/peers/${encodeURIComponent(userId)}/photos?limit=1`);
         if (r.status !== 200 || !r.json || !Array.isArray(r.json.photos) || !r.json.photos.length) continue;
         const first = r.json.photos[0];
-        if (typeof first?.data !== 'string' || first.data.length > 8 * 1024 * 1024) continue;
+        if (typeof first?.data !== 'string' || first.data.length > 4 * 1024 * 1024) continue;
         const body = Buffer.from(first.data, 'base64');
-        if (!body.length || body.length > 6 * 1024 * 1024) continue;
-        const contentType = String(r.json.contentType || 'image/jpeg');
-        if (!contentType.startsWith('image/')) continue;
+        if (!body.length || body.length > PHOTO_MAX_BYTES) continue;
+        const contentType = sniffImage(body);
+        if (!contentType) continue;
         const entry = { at: now(), contentType, body };
-        if (photoCache.size >= 300) photoCache.delete(photoCache.keys().next().value);
+        while (photoCache.size >= 200 || photoCacheBytes + body.length > PHOTO_CACHE_MAX_BYTES) {
+          const oldest = photoCache.keys().next().value;
+          if (oldest === undefined) break;
+          photoCacheBytes -= photoCache.get(oldest).body.length;
+          photoCache.delete(oldest);
+        }
         photoCache.set(userId, entry);
+        photoCacheBytes += body.length;
         return entry;
       } catch (e) {
         log.error(`foto ${userId} en ${base.includes('professional') ? 'professional' : 'personal'} falló: ${e.message}`);

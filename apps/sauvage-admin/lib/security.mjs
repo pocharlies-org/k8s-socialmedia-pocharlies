@@ -57,8 +57,9 @@ export function normText(value) {
 }
 
 export function clientIp(req) {
-  const xff = req.headers['x-forwarded-for'];
-  if (typeof xff === 'string' && xff.trim()) return xff.split(',')[0].trim().slice(0, 64);
+  // X-Real-IP lo fija el edge; X-Forwarded-For es falsificable por el cliente.
+  const xri = req.headers['x-real-ip'];
+  if (typeof xri === 'string' && xri.trim()) return xri.trim().slice(0, 64);
   return String(req.socket?.remoteAddress || '').slice(0, 64) || null;
 }
 
@@ -74,6 +75,6 @@ export function securityHeaders(contentType) {
     'X-Frame-Options': 'SAMEORIGIN',
     'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), interest-cohort=()',
     'Content-Security-Policy':
-      "default-src 'none'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'self' https://web.telegram.org https://*.telegram.org; base-uri 'none'; form-action 'self'",
+      "default-src 'none'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src https://oauth.telegram.org https://telegram.org; frame-ancestors 'self' https://web.telegram.org https://*.telegram.org; base-uri 'none'; form-action 'self'",
   };
 }

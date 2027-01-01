@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { HttpError, readForm, readJson, redirect, safePath, send, fetchWithTimeout } from './http.mjs';
+import { HttpError, readForm, readJson, redirect, safePath, send } from './http.mjs';
 import {
   clientIp,
   csrfFor,
@@ -21,7 +21,6 @@ import {
   photoStatus,
   sameDayMadrid,
   isLastWordActor,
-  telegramIdFromSender,
 } from './decisions.mjs';
 import * as views from './views.mjs';
 
@@ -42,6 +41,22 @@ function readStatic(name) {
 }
 
 export function createWebHandler({ cfg, store, worker, now = () => new Date(), log = console }) {
+  // Límite básico en memoria por IP para lo anónimo (criterio de seguridad:
+  // un cliente externo no puede inundar el registro de accesos ni la BD).
+  const buckets = new Map();
+  function allowed(ip, limit = 120, windowMs = 60000) {
+    if (!ip) return true;
+    const t = now().getTime();
+    let b = buckets.get(ip);
+    if (!b || t - b.start >= windowMs) {
+      b = { start: t, n: 0 };
+      buckets.set(ip, b);
+      if (buckets.size > 5000) buckets.clear();
+    }
+    b.n++;
+    return b.n <= limit;
+  }
+
   async function logAccess(req, status, userId, detail) {
     const path = safePath(req.url) || '/';
     if (path.startsWith('/estatico/')) return;
@@ -146,10 +161,9 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
     const baseline = baselineRow?.value || null;
     const missing = missingPresentation({ members, presenters, exemptions });
     const newMissing = missing.filter(m => !m.exempt).map(m => ({ userId: m.userId, member: m.member }));
-    const exSet = new Set(exemptions.map(e => String(e.user_id)));
     const verdictPeople = [...latestVerdicts.entries()].filter(([, v]) => v.verdict === 'sin_cara').map(([id]) => id);
     const actionsByUser = await store.getActionsFor(verdictPeople);
-    const { cases, stays } = photoStatus({ members, latestVerdicts, actionsByUser, exemptionsSet: exSet });
+    const { cases, stays } = photoStatus({ members, latestVerdicts, actionsByUser });
     const casesOut = cases.map(c => ({ ...c, member: members.get(c.userId) || null }));
     const missingCount = baseline ? newMissing.length : missing.length;
     const fetchedAt = await store.getMembersFetchedAt();
@@ -182,6 +196,11 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
     let detail = null;
     try {
       // ---- Público mínimo ----
+      const ipNow = clientIp(req);
+      if (path !== '/health' && !path.startsWith('/estatico/') && !allowed(ipNow)) {
+        status = 429;
+        return send(res, 429, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, 'Demasiadas peticiones. Prueba en un minuto.');
+      }
       if (path === '/health') {
         status = 200;
         return send(res, 200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, JSON.stringify({ ok: true }));
@@ -337,6 +356,7 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
             user,
             csrf,
             filtro,
+            flash: Number(url.searchParams.get('hecho') || 0),
             canBaseline: isLastWordActor(user.id),
             baselineBy: d.baseline?.by_name || null,
           })
@@ -346,9 +366,11 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
       if (path === '/personas/baseline' && method === 'GET') {
         if (!isLastWordActor(user.id)) throw new HttpError(403, 'not_last_word');
         const d = await loadPeopleData();
-        const count = d.missing.length;
         status = 200;
-        return send(res, 200, securityHeaders('text/html; charset=utf-8'), views.baselineConfirmPage({ user, csrf, count }));
+        const html = d.baseline
+          ? views.baselineDonePage({ user, csrf, baseline: d.baseline })
+          : views.baselineConfirmPage({ user, csrf, count: d.missing.length });
+        return send(res, 200, securityHeaders('text/html; charset=utf-8'), html);
       }
 
       if (path === '/personas/baseline' && method === 'POST') {
@@ -356,6 +378,11 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
         if (!safeEqual(String(form.get('csrf') || ''), csrf)) throw new HttpError(403, 'bad_csrf');
         if (!isLastWordActor(user.id)) throw new HttpError(403, 'not_last_word');
         const d = await loadPeopleData();
+        if (d.baseline) {
+          // Ya está hecho: no se exime a los nuevos.
+          status = 303;
+          return redirect(res, '/personas/baseline');
+        }
         const memberIds = d.missing.map(m => m.userId);
         const r = await store.setPresentationBaseline({
           memberIds,
@@ -365,7 +392,7 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
         });
         detail = `baseline:${r.inserted}`;
         status = 303;
-        return redirect(res, '/personas?filtro=presentacion');
+        return redirect(res, `/personas?filtro=presentacion&hecho=${r.inserted}`);
       }
 
       if (path === '/logout' && method === 'POST') {
@@ -380,6 +407,9 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
       if (path.startsWith('/foto/') && method === 'GET') {
         const id = decodeURIComponent(path.slice('/foto/'.length));
         if (!/^\d{1,20}$/.test(id)) throw new HttpError(400, 'bad_id');
+        // Solo fotos de personas de la lista del grupo verificado.
+        const members = await store.getMembers();
+        if (!members.has(id)) throw new HttpError(404, 'not_member');
         const photo = await worker.getPhoto(id).catch(e => {
           log.error(`foto ${id} falló: ${e.message}`);
           return { status: 502, body: null };
@@ -388,8 +418,24 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
           status = 404;
           return send(res, 404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' }, '');
         }
+        const ct = ['image/jpeg', 'image/png', 'image/webp'].includes(photo.contentType) ? photo.contentType : 'application/octet-stream';
+        if (ct === 'application/octet-stream') {
+          status = 404;
+          return send(res, 404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, '');
+        }
         status = 200;
-        return send(res, 200, { 'Content-Type': photo.contentType || 'image/jpeg', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'X-Robots-Tag': 'noindex, nofollow' }, photo.body);
+        return send(
+          res,
+          200,
+          {
+            'Content-Type': ct,
+            'Cache-Control': 'private, no-store',
+            'X-Content-Type-Options': 'nosniff',
+            'X-Robots-Tag': 'noindex, nofollow',
+            'Content-Security-Policy': "default-src 'none'; sandbox",
+          },
+          photo.body
+        );
       }
 
       throw new HttpError(404, 'not_found');
@@ -398,7 +444,7 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
         status = e.status;
         if (status === 404) return send(res, 404, securityHeaders('text/plain; charset=utf-8'), 'No existe.');
         if (status === 403) {
-          return send(res, 403, securityHeaders('text/html; charset=utf-8'), views.errorPage({ message: 'No puedes hacer eso.', status }));
+          return send(res, 403, securityHeaders('text/html; charset=utf-8'), views.errorPage({ message: 'No puedes hacer eso.', hint: '', status }));
         }
         return send(res, status, securityHeaders('text/plain; charset=utf-8'), 'Error.');
       }
