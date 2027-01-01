@@ -39,7 +39,8 @@ a.chip[aria-current=true]{color:#fff}
 
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .busca{display:flex;gap:10px;align-items:center}
-.busca input{flex:1;min-width:0;min-height:48px;border-radius:var(--medida-radio-boton);border:1px solid var(--color-borde);padding:0 14px;font-size:16px;background:var(--color-superficie);color:var(--color-tinta)}
+.busca input{flex:1 1 0;width:auto;min-width:0;min-height:48px;border-radius:var(--medida-radio-boton);border:1px solid var(--color-borde);padding:0 14px;font-size:16px;background:var(--color-superficie);color:var(--color-tinta)}
+.busca .btn{width:auto;flex:0 0 auto;padding:10px 14px}
 .fila-enlace{text-decoration:none;color:inherit}
 .ficha{background:var(--color-superficie);border:1px solid var(--color-borde);border-radius:var(--medida-radio-tarjeta);padding:16px}
 .lista-simple{margin:0;padding-left:18px}
