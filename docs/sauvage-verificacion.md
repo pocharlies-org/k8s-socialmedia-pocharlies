@@ -200,10 +200,13 @@ sin eso opencode no le pasa al modelo las fotos que el agente lee con `read`
 (SKIRM-885). `websearch: false` deja al agente sin búsqueda web, como con
 opencode 1 (opencode 2 la trae activada). La guía (`k8s/base/sauvage-verificacion/guia-dm.md`)
 sigue en el mismo ConfigMap pero INFRA-2496 quitó el DM automático: ya no se
-envía. El agente que lleva la IA no recibe `CONNECTOR_SHARED_SECRET` ni
-`DATABASE_URL`/`DB_USER`/`DB_PASSWORD`: solo lee el log, mira fotos y deja su
-decisión en `/tmp/sauvage-veredictos-agente.jsonl`, que el envoltorio aplica
-con `veredicto.ts --file` fuera de opencode. Cambiar el modelo de visión
+envía. El agente que lleva la IA corre en su propio initContainer sin
+`CONNECTOR_SHARED_SECRET` ni `DATABASE_URL`/`DB_USER`/`DB_PASSWORD` (y sin token
+de cuenta de servicio): solo lee el log, mira fotos y deja su decisión en
+`/tmp/sauvage-veredictos-agente.jsonl`, que el contenedor final aplica con
+`veredicto.ts --file --log` tratándolo como dato (solo ids `dudoso`/`no_auditar`
+de hoy y veredictos permitidos; el resto se descarta y se apunta). La pasada
+corre antes en otro initContainer con claves; los tres comparten solo `/tmp`. Cambiar el modelo de visión
 requiere además que la clave `socialmedia` de LiteLLM tenga el alias alta (ver
 abajo). Cambiar el modelo de visión requiere además que la
 clave `socialmedia` de LiteLLM tenga el alias alta (ver abajo).
