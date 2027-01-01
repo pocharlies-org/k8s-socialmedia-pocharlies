@@ -204,7 +204,9 @@ Con sesión: `GET /hoy`, `GET /personas?filtro=todos|foto|presentacion|queda`,
 `POST /personas/baseline` (confirmación «Se quedan todos los de ahora»; exime en
 `sauvage_admin_exemptions` a los miembros actuales sin presentación y apunta
 quién lo decidió en `sauvage_admin_audit` y `sauvage_admin_settings`),
-`POST /logout`, `GET /foto/:userId` (proxy al worker, solo para miembros de la lista del
+`POST /decision/se-queda`, `GET|POST /decision/avisar`, `GET|POST /decision/echar`,
+`GET|POST /decision/dejar-volver`, `POST /decision/que-siga-fuera` (historia 4; todas
+piden CSRF, salvo el GET de confirmación), `POST /logout`, `GET /foto/:userId` (proxy al worker, solo para miembros de la lista del
 grupo verificado, con lista blanca jpeg/png/webp detectada por bytes y CSP
 `sandbox`; la foto no sale del cluster).
 
@@ -217,8 +219,8 @@ del registro sale de `X-Real-IP` (la fija Traefik en el edge), no de
 Worker (`Authorization: Bearer $SAUVAGE_INTERNAL_TOKEN`): `POST
 /internal/verify-login` (solo `method: "miniapp"`), `POST
 /internal/check-admin`, `POST /internal/members/refresh` (incluye el
-`menuButtons` del botón de menú), `GET /internal/photo/:userId`. `GET /health`
-libre.
+`menuButtons` del botón de menú), `POST /internal/decisions/decide`,
+`GET /internal/photo/:userId`. `GET /health` libre.
 
 ## Qué enseña la historia 1
 
@@ -235,6 +237,55 @@ libre.
   <quien>» (de `savage_actions`, única verdad de las decisiones de foto, y de la
   línea base de presentación). Filtros con contador. Botón «Se quedan todos los
   de ahora» solo para Luca o Dani, con página de confirmación.
+
+## Decisiones (historia 4, INFRA-2502)
+
+Nada sale ni se ejecuta sin que un admin toque el botón y lo confirme para esa
+persona. La única acción que solo guarda es «Se quedan todos los de ahora».
+La migración `064_sauvage_decisiones.sql` crea `sauvage_admin_decisions`
+(quién, cuándo, a quién, acción, motivos, texto, grupos, resultado y error) y
+tres funciones `SECURITY DEFINER` acotadas a los dos grupos de Sauvage para
+que el rol `sauvage_admin` pueda escribir en `savage_actions` y en
+`moderation_audit` (nunca acceso directo a las tablas crudas). Cada decisión
+se registra también en `sauvage_admin_audit`.
+
+- **Hoy** (`POST /decision/se-queda`, `GET/POST /decision/avisar`,
+  `GET/POST /decision/echar`): tarjetas con «Se queda», «Avisar» y «Echar».
+  «Se queda» guarda la excepción de foto en `savage_actions` (la única verdad
+  de las decisiones de foto) y la de presentación en
+  `sauvage_admin_exemptions`; no llama a Telegram y quita la tarjeta entera
+  (con todos sus motivos) y baja el número del título. «Avisar» enseña el
+  texto exacto y editable antes de confirmar y lo manda por privado desde
+  @sauvageadminbot; si no se entrega, dice «No se le ha podido avisar.» y no
+  se marca como hecho. Una cuenta eliminada de Telegram no enseña «Avisar».
+  «Echar» enseña qué va a pasar, pide un motivo de la lista
+  («Sin foto o no se le ve la cara», …) y ofrece «Echar de los dos grupos» sin
+  marcar. Tras «Avisar» la tarjeta se esconde 7 días y vuelve con «Se le
+  avisó hace 7 días y sigue igual.»; no se avisa sola.
+- **Baneados** (`GET/POST /decision/dejar-volver`,
+  `POST /decision/que-siga-fuera`): la ficha ofrece «Dejar volver» y «Que
+  siga fuera». «Dejar volver» explica antes de confirmar que quita el bloqueo
+  pero no mete en el grupo ni avisa. El enlace no se crea ni se enseña antes
+  de confirmar: tras quitar el bloqueo, el worker pide al conector professional
+  `POST /api/v1/chats/:id/invite-create` (enlace secundario, de un solo uso y
+  24 h; nunca el fijo del grupo) por cada grupo donde lo quitó y lo guarda en
+  la decisión para que la ficha lo muestre copiable; la web no lo envía. Solo
+  quita el bloqueo donde consta el baneo, con `moderation_audit` abierto antes
+  y cerrado al aceptar el conector. «Que siga fuera» solo guarda el no. La
+  ficha muestra el resultado.
+- **Última palabra**: si la última decisión relevante es de Luca o Dani, otro
+  admin no ve la tarjeta en Hoy y en Personas ve el candado («Lo decidió Luca.
+  Solo Luca o Dani pueden cambiarlo.»); el worker rechaza la acción
+  (`locked_last_word`). Luca y Dani sí pueden cambiarla. El candado también se
+  aplica a las excepciones heredadas de `savage_actions`.
+- **Sin dobles**: el worker toma un advisory lock de Postgres por persona y
+  acción; dos clics, una recarga o dos admins a la vez se serializan y el
+  segundo recibe la decisión del primero (`duplicate: true`) sin volver a
+  llamar a Telegram. Un aviso no se repite dentro de los 7 días.
+- **Rutas internas del worker** (`POST /internal/decisions/decide`, con
+  `SAUVAGE_INTERNAL_TOKEN`): la web solo manda la petición después del POST
+  confirmado; el worker valida permiso, candado, destinatario y campos antes
+  de tocar Telegram.
 
 ## Pruebas
 
@@ -291,8 +342,6 @@ y no tocan nada existente.
 - S2 (`INFRA-2500`): Baneados; instantánea diaria `sauvage_banned_snapshot`
   (migración 063) y deducción de motivo con LiteLLM cuando no hay motivo guardado.
 - S3 (`INFRA-2501`): detección diaria de problemas con modelo local.
-- S4 (`INFRA-2502`): botones de decisión, acciones ejecutadas por el worker
-  (solo con decisiones guardadas de admin con permiso) y auditoría.
 - S5 (`INFRA-2503`): preguntar a la IA (bot «Sauvage web»).
 - S6 (`INFRA-2504`): retención y borrado de lo antiguo (accesos, etc.),
   revisión de permisos de punta a punta, usabilidad en móvil real y aviso diario

@@ -84,11 +84,13 @@ export function photoDecision(acts) {
 
 /** Nombre legible de quien decidió, desde el `motivo` de savage_actions. */
 export function actorFromAction(a) {
-  const m = String(a?.motivo || '').toLowerCase();
+  const raw = String(a?.motivo || '');
+  const m = raw.toLowerCase();
+  // El prefijo explícito manda: un admin llamado «Lucas» o «Daniela» no es Luca ni Dani.
+  if (m.startsWith('se_queda:')) return raw.slice('se_queda:'.length).trim() || 'un admin';
   if (m.includes('dani')) return 'Dani';
   if (m.includes('luca')) return 'Luca';
   if (a?.action === 'cancelacion') return 'Dani';
-  if (m.startsWith('se_queda:')) return a.motivo.slice('se_queda:'.length).trim() || 'un admin';
   return m ? 'un admin' : null;
 }
 
@@ -201,4 +203,139 @@ export function formatDateTimeYearMadrid(value, tz = 'Europe/Madrid', nowDate = 
 export function isLastWordActor(telegramId) {
   const id = Number(telegramId);
   return id === LUCA_TELEGRAM_ID || id === DANI_TELEGRAM_ID;
+}
+
+// ---- Decisiones de la web (INFRA-2502, S4) ----
+
+export const DECISION_ACTIONS = ['se_queda', 'avisar', 'echar', 'dejar_volver', 'que_siga_fuera'];
+export const CASE_KINDS = ['foto', 'presentacion'];
+export const BAN_KIND = 'baneo';
+export const ECHAR_MOTIVES = [
+  'Sin foto o no se le ve la cara',
+  'No se ha presentado',
+  'Insultos',
+  'Molesta a otras personas',
+  'Publicidad',
+  'Habla de otros locales',
+  'Mensajes repetidos',
+  'Otro motivo',
+];
+
+export function firstNameOf(name) {
+  const s = String(name || '').trim();
+  if (!s) return '';
+  return s.split(/\s+/)[0].replace(/^@/, '');
+}
+
+/**
+ * Texto por defecto de «Avisar». El admin lo ve antes de confirmar y puede
+ * cambiarlo; se envía exactamente lo que confirma.
+ */
+export function defaultAvisoText({ name, kinds = [], reason = null, group = null } = {}) {
+  const n = firstNameOf(name) || 'hola';
+  const hasFoto = kinds.includes('foto');
+  const hasPres = kinds.includes('presentacion');
+  if (hasFoto && hasPres) {
+    return `Hola, ${n}. En el grupo de verificados hace falta una foto de perfil en la que se te vea la cara, y que cada persona se presente al entrar. ¿Puedes poner la foto y escribir dos líneas sobre ti? Gracias.`;
+  }
+  if (hasFoto) {
+    return `Hola, ${n}. En el grupo de verificados hace falta una foto de perfil en la que se te vea la cara. ¿Puedes poner una? Si necesitas ayuda, contesta aquí. Gracias.`;
+  }
+  if (hasPres) {
+    return `Hola, ${n}. En el grupo de verificados cada persona se presenta al entrar. ¿Puedes escribir dos líneas sobre ti? Gracias.`;
+  }
+  const r = String(reason || 'hay que cuidar el grupo').trim();
+  const g = String(group || 'el grupo').trim();
+  return `Hola, ${n}. En ${g} hay una norma: ${r}. ¿Puedes tenerlo en cuenta? Gracias.`;
+}
+
+/** Cuenta eliminada de Telegram: no se le puede avisar por privado. */
+export function isDeletedMember(member) {
+  if (!member) return false;
+  if (member.is_deleted || member.isDeleted || member.deleted) return true;
+  const n = String(member.display_name || member.first_name || '').trim().toLowerCase();
+  return n === 'deleted account' || n === 'cuenta eliminada';
+}
+
+export function decisionKinds(decision) {
+  return Array.isArray(decision?.kinds) ? decision.kinds : [];
+}
+
+export function kindsOverlap(decision, kinds) {
+  const dk = decisionKinds(decision);
+  return dk.some(k => kinds.includes(k));
+}
+
+export function decisionCoversKinds(decision, kinds) {
+  const dk = decisionKinds(decision);
+  return kinds.length > 0 && kinds.every(k => dk.includes(k));
+}
+
+export function decisionsForKinds(decisions, kinds) {
+  return (decisions || [])
+    .filter(d => kindsOverlap(d, kinds))
+    .slice()
+    .sort((a, b) => {
+      const ta = Date.parse(a.at) || 0;
+      const tb = Date.parse(b.at) || 0;
+      return ta - tb || Number(a.id || 0) - Number(b.id || 0);
+    });
+}
+
+/** Última decisión (de cualquier acción) que toca estos motivos. */
+export function latestRelevantDecision(decisions, kinds) {
+  const list = decisionsForKinds(decisions, kinds).filter(d => d.outcome === 'ok' || d.outcome === 'partial');
+  return list.length ? list[list.length - 1] : null;
+}
+
+/**
+ * Una decisión de Luca o Dani solo la pueden cambiar ellos (cualquiera de los
+ * dos). Devuelve el nombre de quien la tomó si el actor actual está bloqueado;
+ * null si puede actuar.
+ */
+export function decisionLockedBy({ decisions = [], kinds = [], legacyActor = null, actorId } = {}) {
+  if (isLastWordActor(actorId)) return null;
+  const latest = latestRelevantDecision(decisions, kinds);
+  if (latest) {
+    if (isLastWordActor(latest.actor_id)) {
+      return latest.actor_name || (Number(latest.actor_id) === LUCA_TELEGRAM_ID ? 'Luca' : 'Dani');
+    }
+    return null;
+  }
+  if (kinds.includes('foto') && (legacyActor === 'Dani' || legacyActor === 'Luca')) return legacyActor;
+  return null;
+}
+
+export function latestOkWarning(decisions, kinds) {
+  const list = decisionsForKinds(decisions, kinds).filter(d => d.action === 'avisar' && d.outcome === 'ok');
+  return list.length ? list[list.length - 1] : null;
+}
+
+/**
+ * Estado de la tarjeta después de un aviso: se esconde hasta 7 días; luego
+ * vuelve con «Se le avisó hace N días y sigue igual» (N = 7 a los 7 días).
+ */
+export function warningState({ decisions = [], kinds = [], now = new Date(), days = 7 } = {}) {
+  const w = latestOkWarning(decisions, kinds);
+  if (!w) return { hidden: false, warned: null };
+  const t = Date.parse(w.at);
+  if (!Number.isFinite(t)) return { hidden: false, warned: null };
+  const elapsed = Math.max(0, now.getTime() - t);
+  if (elapsed < days * 86400000) return { hidden: true, warned: null };
+  return { hidden: false, warned: { at: w.at, days: Math.floor(elapsed / 86400000), actorName: w.actor_name || null } };
+}
+
+export function latestDecisionByAction(decisions, actions = []) {
+  const list = (decisions || [])
+    .filter(d => actions.includes(d.action) && (!d.outcome || d.outcome === 'ok' || d.outcome === 'partial'))
+    .slice()
+    .sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0) || Number(a.id || 0) - Number(b.id || 0));
+  return list.length ? list[list.length - 1] : null;
+}
+
+/** Texto legible de una exención de presentación («se queda»). */
+export function exemptionActorLabel(exemption, fallback = 'un admin') {
+  const r = String(exemption?.reason || '');
+  if (r.startsWith('se_queda:')) return r.slice('se_queda:'.length).trim() || fallback;
+  return fallback;
 }

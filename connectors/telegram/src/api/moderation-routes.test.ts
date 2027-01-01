@@ -178,3 +178,41 @@ test('fallo de Telegram en el ban → 500 con el error (el bot lo registra y no 
   assert.equal(r.status, 500);
   assert.match(String(r.body.error), /PEER_ID_INVALID/);
 });
+
+test('invite-create: enlace secundario de un solo uso y caducidad (S4)', async () => {
+  const fake = new FakeMtcute();
+  const base = await serve(fake);
+  const before = Math.floor(Date.now() / 1000);
+  const r = await call(base, `/api/v1/chats/${CHAT}/invite-create`, {});
+  assert.equal(r.status, 200);
+  assert.equal(r.body.chatId, CHAT);
+  assert.equal(r.body.link, 'https://t.me/+AbCdEf');
+  assert.equal(r.body.usageLimit, 1);
+  assert.equal(typeof r.body.expiresAt, 'string');
+  const req = fake.calls.find(([k]) => k === 'call')?.[1] as Record<string, unknown>;
+  assert.equal(req._ , 'messages.exportChatInvite');
+  assert.equal(req.usageLimit, 1);
+  const exp = Number(req.expireDate);
+  assert.ok(exp >= before + 86400 - 2 && exp <= before + 86400 + 5, `expireDate=${exp}`);
+  // Respeta duración y límite pedidos.
+  fake.calls.length = 0;
+  const r2 = await call(base, `/api/v1/chats/${CHAT}/invite-create`, { usageLimit: 2, expiresSeconds: 3600 });
+  assert.equal(r2.status, 200);
+  assert.equal(r2.body.usageLimit, 2);
+  const req2 = fake.calls.find(([k]) => k === 'call')?.[1] as Record<string, unknown>;
+  assert.equal(req2.usageLimit, 2);
+});
+
+test('invite-create: parametros invalidos 400 antes del gate; puerta cerrada 403 sin tocar Telegram', async () => {
+  const fake = new FakeMtcute();
+  const base = await serve(fake);
+  process.env.EMERGENCY_DISABLE_SENDING = 'true';
+  for (const body of [{ usageLimit: 0 }, { usageLimit: 101 }, { usageLimit: 1.5 }, { expiresSeconds: 30 }, { expiresSeconds: 9999999 }]) {
+    const r = await call(base, `/api/v1/chats/${CHAT}/invite-create`, body);
+    assert.equal(r.status, 400, JSON.stringify(body));
+  }
+  const r = await call(base, `/api/v1/chats/${CHAT}/invite-create`, {});
+  assert.equal(r.status, 403);
+  assert.equal(r.body.failureClass, 'disabled_sending');
+  assert.deepEqual(fake.calls, []);
+});

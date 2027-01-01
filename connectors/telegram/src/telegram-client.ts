@@ -2594,6 +2594,47 @@ export class TelegramClientWrapper extends EventEmitter {
   }
 
   /**
+   * Create a secondary invite link with a usage limit and expiry (S4,
+   * INFRA-2502). Unlike exportManagedChatInvite (the rotated primary link),
+   * this creates a new link for one person and a short window; the caller
+   * decides when to create it (only after an admin confirms).
+   */
+  async createManagedChatInvite(
+    chatId: string,
+    opts: { usageLimit?: number; expiresInSeconds?: number } = {}
+  ): Promise<{ chatId: string; link: string; usageLimit: number; expiresAt: string }> {
+    if (!this.connected) throw new Error('Not connected');
+    const peer = await this.client.resolvePeer(toMtcutePeer(chatId));
+    if (peer._ !== 'inputPeerChannel') {
+      throw new Error(`exportChatInvite requires a channel or supergroup (peer=${peer._})`);
+    }
+    const rawUsage = opts.usageLimit;
+    const usageLimit =
+      typeof rawUsage === 'number' && Number.isInteger(rawUsage) && rawUsage > 0 ? rawUsage : 1;
+    const rawExpires = opts.expiresInSeconds;
+    const expiresInSeconds =
+      typeof rawExpires === 'number' && Number.isInteger(rawExpires) && rawExpires > 0
+        ? rawExpires
+        : 86400;
+    const expireDate = Math.floor(Date.now() / 1000) + expiresInSeconds;
+    const invite = await this.client.call({
+      _: 'messages.exportChatInvite',
+      peer,
+      expireDate,
+      usageLimit,
+    });
+    if (invite._ === 'chatInviteExported') {
+      return {
+        chatId,
+        link: invite.link,
+        usageLimit,
+        expiresAt: new Date(expireDate * 1000).toISOString(),
+      };
+    }
+    throw new Error(`exportChatInvite returned ${invite._} (no usable link)`);
+  }
+
+  /**
    * Member moderation (INFRA-218 / INFRA-344). Every call answers a canonical
    * ModerationError on failure (moderation.ts), never a raw mtcute error.
    */

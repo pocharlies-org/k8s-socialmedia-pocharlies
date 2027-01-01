@@ -12,6 +12,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const adminDsn = process.env.MIGRATION_TEST_ADMIN_DSN;
 const migration = readFileSync(join(here, '..', '..', '..', 'mcp-server', 'src', 'infrastructure', 'database', 'migrations', '062_sauvage_admin.sql'), 'utf8');
 const migration063 = readFileSync(join(here, '..', '..', '..', 'mcp-server', 'src', 'infrastructure', 'database', 'migrations', '063_sauvage_baneados.sql'), 'utf8');
+const migration064 = readFileSync(join(here, '..', '..', '..', 'mcp-server', 'src', 'infrastructure', 'database', 'migrations', '064_sauvage_decisiones.sql'), 'utf8');
 
 test('rol sauvage_admin: lee solo los dos grupos y no toca messages', { skip: !adminDsn && 'sin MIGRATION_TEST_ADMIN_DSN' }, async () => {
   const admin = new pg.Client({ connectionString: adminDsn });
@@ -29,7 +30,7 @@ test('rol sauvage_admin: lee solo los dos grupos y no toca messages', { skip: !a
       CREATE TABLE IF NOT EXISTS savage_verdicts (account text, user_id text, verdict text, raw_text text, audited_at timestamptz, PRIMARY KEY (account, user_id, audited_at));
       CREATE TABLE IF NOT EXISTS savage_actions (user_id text, action text, at timestamptz, confirmed boolean, motivo text, PRIMARY KEY (user_id, at));
       CREATE TABLE IF NOT EXISTS savage_pasadas (id bigserial PRIMARY KEY, account text, sesion_id text, pasada_at timestamptz);
-      CREATE TABLE IF NOT EXISTS moderation_audit (id bigserial PRIMARY KEY, ts timestamptz, actor text, account_id text, chat_id text, target_user_id text, action text, reason text, outcome text);
+      CREATE TABLE IF NOT EXISTS moderation_audit (id bigserial PRIMARY KEY, ts timestamptz, actor text, account_id text, platform text DEFAULT 'telegram', chat_id text, target_user_id text, action text, reason text, outcome text, telegram_error text);
       CREATE TABLE IF NOT EXISTS user_channel_credentials (session_key text, channel text);
       CREATE TABLE IF NOT EXISTS whatsapp_message_payloads (conversation_id text, wa_message_id text);
       CREATE TABLE IF NOT EXISTS whatsapp_message_keys (wa_message_id text);
@@ -59,12 +60,15 @@ test('rol sauvage_admin: lee solo los dos grupos y no toca messages', { skip: !a
     await admin.query('DROP VIEW IF EXISTS sauvage_messages, sauvage_verdicts, sauvage_latest_verdicts, sauvage_actions, sauvage_pasadas, sauvage_moderation_audit');
     await admin.query(migration);
     await admin.query(migration063);
+    await admin.query(migration064);
     await admin.query('REVOKE ALL ON ALL TABLES IN SCHEMA public FROM sauvage_admin');
     await admin.query('GRANT USAGE ON SCHEMA public TO sauvage_admin');
     await admin.query('GRANT SELECT ON sauvage_messages, sauvage_verdicts, sauvage_latest_verdicts, sauvage_actions, sauvage_pasadas, sauvage_moderation_audit TO sauvage_admin');
     await admin.query('GRANT SELECT, INSERT, UPDATE, DELETE ON sauvage_admin_sessions, sauvage_admin_access_log, sauvage_admin_audit, sauvage_admin_settings, sauvage_members_cache, sauvage_admin_exemptions TO sauvage_admin');
     await admin.query('GRANT SELECT, INSERT, DELETE ON sauvage_banned_snapshot TO sauvage_admin');
+    await admin.query('GRANT SELECT, INSERT, UPDATE ON sauvage_admin_decisions TO sauvage_admin');
     await admin.query('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO sauvage_admin');
+    await admin.query('GRANT EXECUTE ON FUNCTION sauvage_admin_add_savage_action(text, text, boolean, text), sauvage_admin_moderation_open(text, text, text, text, text), sauvage_admin_moderation_close(bigint, text, text) TO sauvage_admin');
 
     const u = new URL(adminDsn);
     u.username = 'sauvage_admin';
@@ -100,6 +104,19 @@ test('rol sauvage_admin: lee solo los dos grupos y no toca messages', { skip: !a
       assert.equal((await app.query('SELECT count(*)::int AS n FROM sauvage_banned_snapshot')).rows[0].n, 1);
       await app.query('DELETE FROM sauvage_banned_snapshot');
       assert.equal((await app.query('SELECT count(*)::int AS n FROM sauvage_banned_snapshot')).rows[0].n, 0);
+      // 064: decisiones propias, savage_actions y moderation_audit por funciones acotadas.
+      const dec = await app.query(
+        `INSERT INTO sauvage_admin_decisions (actor_id, actor_name, target_user_id, action, kinds, reason, outcome)
+         VALUES (900, 'Admin Sintetico', 501, 'se_queda', ARRAY['foto'], 'sin cara', 'ok') RETURNING id`
+      );
+      assert.ok(Number(dec.rows[0].id) > 0);
+      await app.query(`UPDATE sauvage_admin_decisions SET outcome = 'ok', detail = $1::jsonb WHERE id = $2`, [JSON.stringify({ ok: true }), dec.rows[0].id]);
+      await app.query(`SELECT sauvage_admin_add_savage_action('501', 'decision', false, 'se_queda:Admin Sintetico')`);
+      assert.equal((await app.query(`SELECT count(*)::int AS n FROM sauvage_actions WHERE user_id = '501' AND action = 'decision'`)).rows[0].n, 1);
+      const mid = await app.query(`SELECT sauvage_admin_moderation_open('900', '-1003365295248', '501', 'ban', 'sintetico') AS id`);
+      await app.query(`SELECT sauvage_admin_moderation_close($1, 'ok', NULL)`, [mid.rows[0].id]);
+      assert.equal((await app.query(`SELECT outcome FROM sauvage_moderation_audit WHERE id = $1`, [mid.rows[0].id])).rows[0].outcome, 'ok');
+      await assert.rejects(() => app.query(`SELECT sauvage_admin_moderation_open('900', '-1009999999999', '501', 'ban', 'x')`), /fuera de Sauvage/);
     } finally {
       await app.end();
     }

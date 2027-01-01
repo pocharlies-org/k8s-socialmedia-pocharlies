@@ -157,4 +157,26 @@
         showEntradaError('No se ha podido comprobar tu cuenta. Mira si tienes internet y prueba otra vez.');
       });
   }
+
+  // S4: copiar el enlace de invitación sin enviarlo.
+  document.querySelectorAll('[data-copiar]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var texto = btn.getAttribute('data-copiar') || '';
+      var hecho = function () {
+        var prev = btn.textContent;
+        btn.textContent = 'Copiado';
+        setTimeout(function () { btn.textContent = prev; }, 1600);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(texto).then(hecho).catch(function () {});
+      } else {
+        var ta = document.createElement('textarea');
+        ta.value = texto;
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); hecho(); } catch (e) {}
+        ta.remove();
+      }
+    });
+  });
 })();

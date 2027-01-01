@@ -5,7 +5,8 @@
 import { createHmac } from 'node:crypto';
 import { HttpError, readJson, send } from './http.mjs';
 import { safeEqual } from './security.mjs';
-import { isEntitled, parseAllowedIds, verifyInitData, LUCA_TELEGRAM_ID } from './verify-telegram.mjs';
+import { isEntitled, parseAllowedIds, verifyInitData, LUCA_TELEGRAM_ID, DANI_TELEGRAM_ID } from './verify-telegram.mjs';
+import { decisionLockedBy, photoDecision, decisionCoversKinds, kindsOverlap, isDeletedMember, ECHAR_MOTIVES, CASE_KINDS, BAN_KIND } from './decisions.mjs';
 
 const JSON_HEADERS = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
 
@@ -94,6 +95,33 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
     return { status: res.status, json: jsonBody };
   }
 
+  async function connectorPost(baseUrl, path, body) {
+    const ts = String(Math.floor(now() / 1000));
+    const raw = JSON.stringify(body ?? {});
+    const sig = createHmac('sha256', cfg.connectorSecret).update(`${ts}:${raw}`).digest('hex');
+    const res = await doFetch(
+      `${baseUrl}${path}`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-connector-signature': `sha256=${sig}`,
+          'x-connector-timestamp': ts,
+        },
+        body: raw,
+      },
+      15000
+    );
+    const text = await res.text();
+    let jsonBody = null;
+    try {
+      jsonBody = text ? JSON.parse(text) : null;
+    } catch {
+      jsonBody = null;
+    }
+    return { status: res.status, json: jsonBody };
+  }
+
   async function fetchParticipants() {
     const out = [];
     const limit = 200;
@@ -110,7 +138,8 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
         const id = String(p.id ?? '').trim();
         if (!/^\d+$/.test(id)) continue;
         const displayName = [p.firstName, p.lastName].filter(Boolean).join(' ').trim() || null;
-        out.push({ id, username: p.username || null, displayName, isBot: Boolean(p.isBot) });
+        const isDeleted = Boolean(p.deleted || p.isDeleted || /^(deleted account|cuenta eliminada)$/i.test(displayName || ''));
+        out.push({ id, username: p.username || null, displayName, isBot: Boolean(p.isBot), isDeleted });
       }
       // chats-participants.v2: `total` es el número real de miembros; una
       // página corta no basta si total dice que faltan.
@@ -491,6 +520,14 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
     return { banned: n, snapshotAt };
   }
 
+  async function refreshBannedChat(chatId) {
+    const rows = await fetchBanned(chatId);
+    const snapshotAt = new Date(now()).toISOString();
+    await store.saveBannedSnapshot(snapshotAt, rows);
+    bannedSnapshotAt = now();
+    return rows.length;
+  }
+
   async function deduceBanned(userId) {
     const hit = deductionCache.get(userId);
     if (hit && now() - hit.at < 60 * 60 * 1000) return hit.value;
@@ -533,6 +570,313 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
       log.error(`deduce ${userId} falló: ${e.message}`);
       return { deduction: null, reason: 'error' };
     }
+  }
+
+  function actorActionLabel(actorId, actorName) {
+    if (Number(actorId) === DANI_TELEGRAM_ID) return 'dani';
+    if (Number(actorId) === LUCA_TELEGRAM_ID) return 'luca';
+    const name = String(actorName || '').trim().slice(0, 80) || 'un admin';
+    return `se_queda:${name}`;
+  }
+
+  function cleanKinds(raw) {
+    const arr = Array.isArray(raw) ? raw.map(String) : [];
+    return [...new Set(arr)];
+  }
+
+  async function errCodeFromResponse(r) {
+    const j = r?.json || {};
+    const code = j.failureClass || j.code || j.error;
+    return typeof code === 'string' ? code.slice(0, 80) : `http_${r?.status || 0}`;
+  }
+
+  async function executeDecision(body) {
+    const actorId = Number(body.actorId);
+    const actorName = String(body.actorName || '').trim().slice(0, 120) || null;
+    const actorUsername = String(body.actorUsername || '').trim().slice(0, 80) || null;
+    const target = String(body.targetUserId || '').trim();
+    const action = String(body.action || '').trim();
+    const kinds = cleanKinds(body.kinds);
+    if (!Number.isSafeInteger(actorId) || actorId <= 0) throw new HttpError(400, 'bad_actor');
+    if (!/^\d{1,20}$/.test(target)) throw new HttpError(400, 'bad_target');
+    if (!['se_queda', 'avisar', 'echar', 'dejar_volver', 'que_siga_fuera'].includes(action)) throw new HttpError(400, 'bad_action');
+    if (!kinds.length) throw new HttpError(400, 'bad_kinds');
+    const allowedKinds = action === 'dejar_volver' || action === 'que_siga_fuera' ? [BAN_KIND] : [...CASE_KINDS, 'problema'];
+    if (!kinds.every(k => allowedKinds.includes(k))) throw new HttpError(400, 'bad_kinds');
+
+    const admins = await fetchAdminIds();
+    const ent = entitlement(actorId, admins);
+    if (!ent.allowed) throw new HttpError(403, 'not_allowed');
+
+    // Misma persona y acción: dos clics, recarga o dos admins a la vez se
+    // serializan y el segundo ve la decisión del primero (no repite en Telegram).
+    return store.withAdvisoryLock(`sauvage-admin:decision:${target}:${action}`, async () => {
+      const decisionsMap = await store.getDecisionsFor([target]);
+      const decisions = decisionsMap.get(target) || [];
+      const duplicateOf = d => ({
+        ok: true,
+        outcome: d.outcome,
+        id: d.id,
+        action: d.action,
+        error: null,
+        detail: { ...(d.detail || {}), duplicate: true },
+        duplicate: true,
+      });
+
+      let targetName = String(body.targetName || '').trim().slice(0, 120) || null;
+      let targetUsername = String(body.targetUsername || '').trim().slice(0, 80) || null;
+      let person = null;
+      let member = null;
+
+      if (kinds.includes(BAN_KIND)) {
+        const people = await store.getBannedLatest();
+        person = people.find(p => String(p.userId) === target) || null;
+        if (!person) {
+          if (action === 'dejar_volver') {
+            const prior = decisions
+              .filter(d => kindsOverlap(d, [BAN_KIND]) && d.action === 'dejar_volver' && (d.outcome === 'ok' || d.outcome === 'partial'))
+              .at(-1);
+            if (prior) return duplicateOf(prior);
+          }
+          throw new HttpError(409, 'not_banned');
+        }
+        targetName = targetName || person.displayName || null;
+        targetUsername = targetUsername || person.username || null;
+      } else {
+        await loadMembersMap();
+        member = membersById.get(target) || null;
+        if (!member) {
+          try {
+            const m = await store.getMembers();
+            member = m.get(target) || null;
+          } catch {}
+        }
+        if (!member) throw new HttpError(404, 'target_not_found');
+        if (action === 'echar' && (member.is_admin || member.isAdmin || Number(target) === LUCA_TELEGRAM_ID)) {
+          throw new HttpError(409, 'target_is_admin');
+        }
+        if (action === 'avisar' && isDeletedMember(member)) throw new HttpError(422, 'deleted_account');
+        targetName = targetName || member.display_name || member.displayName || null;
+        targetUsername = targetUsername || member.username || null;
+      }
+
+      let legacyActor = null;
+      if (kinds.includes('foto')) {
+        try {
+          const acts = (await store.getActionsFor([target])).get(target) || [];
+          legacyActor = photoDecision(acts).actor || null;
+        } catch {}
+      }
+      let reason = null;
+      let text = null;
+      if (action === 'se_queda') {
+        reason = String(body.reason || '').trim().slice(0, 300) || null;
+      } else if (action === 'avisar') {
+        text = String(body.text || '').trim();
+        if (!text || text.length > 2000) throw new HttpError(400, 'bad_text');
+        reason = text.slice(0, 500);
+      } else if (action === 'echar') {
+        reason = String(body.reason || '').trim().slice(0, 200);
+        if (!reason || !ECHAR_MOTIVES.includes(reason)) throw new HttpError(400, 'bad_reason');
+      } else if (action === 'que_siga_fuera') {
+        reason = String(body.reason || '').trim().slice(0, 300) || 'que siga fuera';
+      } else if (action === 'dejar_volver') {
+        reason = String(body.reason || '').trim().slice(0, 300) || 'dejar volver';
+      }
+
+      let chatId = null;
+      let bothGroups = false;
+      if (action === 'echar') {
+        chatId = String(body.chatId || cfg.verifiedChatId);
+        if (![cfg.verifiedChatId, cfg.openChatId].includes(chatId)) throw new HttpError(400, 'bad_chat');
+        bothGroups = body.bothGroups === true;
+      }
+
+      let finalChatIds = action === 'echar' ? (bothGroups ? [cfg.verifiedChatId, cfg.openChatId].filter((v, i, a) => a.indexOf(v) === i) : [chatId]) : [];
+      let chatsToRun = finalChatIds;
+
+      if (action === 'avisar') {
+        const nowMs = Number(now());
+        const prior = decisions
+          .filter(d => kindsOverlap(d, kinds) && d.action === 'avisar' && d.outcome === 'ok')
+          .filter(d => Number.isFinite(Date.parse(d.at)) && nowMs - Date.parse(d.at) < 7 * 86400000)
+          .at(-1);
+        if (prior) return duplicateOf(prior);
+      } else if (action === 'se_queda') {
+        const prior = decisions
+          .filter(d => d.action === 'se_queda' && d.outcome === 'ok' && decisionCoversKinds(d, kinds))
+          .at(-1);
+        if (prior) return duplicateOf(prior);
+      } else if (action === 'echar') {
+        const prior = decisions
+          .filter(d => kindsOverlap(d, kinds) && d.action === 'echar' && (d.outcome === 'ok' || d.outcome === 'partial'))
+          .at(-1);
+        if (prior) {
+          const okChats = new Set(
+            (Array.isArray(prior.detail?.chats) ? prior.detail.chats : [])
+              .filter(r => r && r.ok)
+              .map(r => String(r.chatId))
+          );
+          if (prior.outcome === 'ok' && Array.isArray(prior.chat_ids)) {
+            for (const c of prior.chat_ids) okChats.add(String(c));
+          }
+          chatsToRun = finalChatIds.filter(c => !okChats.has(String(c)));
+          if (!chatsToRun.length) return duplicateOf(prior);
+        }
+      } else if (action === 'que_siga_fuera') {
+        // Solo guarda: repetirlo no toca Telegram, pero evita filas gemelas.
+        const prior = decisions
+          .filter(d => kindsOverlap(d, kinds) && d.action === 'que_siga_fuera' && d.outcome === 'ok')
+          .at(-1);
+        if (prior) return duplicateOf(prior);
+      }
+
+      const lockedBy = decisionLockedBy({ decisions, kinds, legacyActor, actorId });
+      if (lockedBy) throw new HttpError(403, `locked_last_word:${lockedBy}`);
+
+      const decision = await store.createDecision({
+        actorId,
+        actorName,
+        actorUsername,
+        targetUserId: target,
+        action,
+        kinds,
+        reason,
+        text,
+        chatIds: finalChatIds,
+      });
+      const decisionId = decision.id;
+      const detail = { kinds, targetName, targetUsername };
+      let outcome = 'error';
+      let error = null;
+      try {
+        if (action === 'se_queda') {
+          const actorLabel = actorActionLabel(actorId, actorName);
+          if (kinds.includes('foto')) {
+            await store.addSavageAction({ userId: target, action: 'decision', confirmed: false, motivo: actorLabel });
+            detail.foto = true;
+          }
+          if (kinds.includes('presentacion')) {
+            await store.addPresentationExemption({ userId: target, reason: `se_queda:${String(actorName || (Number(actorId) === DANI_TELEGRAM_ID ? 'Dani' : Number(actorId) === LUCA_TELEGRAM_ID ? 'Luca' : 'un admin'))}`, actorId });
+            detail.presentacion = true;
+          }
+          outcome = 'ok';
+        } else if (action === 'que_siga_fuera') {
+          outcome = 'ok';
+        } else if (action === 'avisar') {
+          const r = await connectorPost(cfg.connectorProUrl, `/api/v1/messages/${encodeURIComponent(target)}`, { text });
+          if (r.status === 200 && r.json?.success !== false) {
+            outcome = 'ok';
+            await store.addSavageAction({ userId: target, action: 'dm', confirmed: true, motivo: 'aviso_web' }).catch(e => log.error(`savage_actions dm falló: ${e.message}`));
+            detail.messageId = r.json?.messageId ?? null;
+          } else {
+            detail.status = r.status;
+            error = await errCodeFromResponse(r);
+          }
+        } else if (action === 'dejar_volver') {
+          const chats = person ? [...new Set(person.chats.map(String))] : [];
+          if (!chats.length) throw new HttpError(409, 'not_banned');
+          finalChatIds = chats;
+          const results = [];
+          for (const cid of chats) {
+            const auditId = await store.moderationOpen({ actor: String(actorId), chatId: cid, targetUserId: target, action: 'unban', reason: reason || null });
+            let ok = false;
+            let err = null;
+            try {
+              const r = await connectorPost(cfg.connectorProUrl, `/api/v1/chats/${encodeURIComponent(cid)}/unban`, { userId: target });
+              ok = r.status === 200 && r.json?.unbanned !== false;
+              if (!ok) err = await errCodeFromResponse(r);
+            } catch (e) {
+              err = e.message.slice(0, 80);
+            }
+            await store.moderationClose({ id: auditId, outcome: ok ? 'ok' : (err || 'error'), telegramError: ok ? null : err }).catch(() => {});
+            results.push({ chatId: cid, ok, error: err });
+          }
+          detail.chats = results;
+          const okCount = results.filter(r => r.ok).length;
+          outcome = okCount === results.length ? 'ok' : okCount ? 'partial' : 'error';
+          if (!okCount) error = 'unban_failed';
+          if (okCount) {
+            await store.addSavageAction({ userId: target, action: 'unban', confirmed: true, motivo: `dejar_volver:${String(actorName || actorId)}` }).catch(e => log.error(`savage_actions unban falló: ${e.message}`));
+            for (const r of results.filter(x => x.ok)) {
+              await refreshBannedChat(r.chatId).catch(e => log.error(`banned refresh ${r.chatId} tras dejar volver falló: ${e.message}`));
+            }
+            // El enlace se crea SOLO aquí, después de confirmar y quitar el bloqueo:
+            // uno por grupo, de un solo uso y con caducidad (24 h por defecto).
+            const links = [];
+            const linkErrors = [];
+            for (const r of results.filter(x => x.ok)) {
+              try {
+                const lr = await connectorPost(cfg.connectorProUrl, `/api/v1/chats/${encodeURIComponent(r.chatId)}/invite-create`, {});
+                if (lr.status === 200 && typeof lr.json?.link === 'string' && /^https:\/\/t\.me\//.test(lr.json.link)) {
+                  links.push({ chatId: r.chatId, link: lr.json.link, expiresAt: lr.json.expiresAt || null, usageLimit: Number(lr.json.usageLimit || 1) });
+                } else {
+                  linkErrors.push({ chatId: r.chatId, error: lr.status });
+                }
+              } catch (e) {
+                linkErrors.push({ chatId: r.chatId, error: e.message.slice(0, 80) });
+              }
+            }
+            detail.links = links;
+            if (linkErrors.length) detail.linkErrors = linkErrors;
+          }
+        } else if (action === 'echar') {
+          const chats = chatsToRun;
+          const results = [];
+          for (const cid of chats) {
+            const auditId = await store.moderationOpen({ actor: String(actorId), chatId: cid, targetUserId: target, action: 'ban', reason });
+            let ok = false;
+            let err = null;
+            try {
+              const r = await connectorPost(cfg.connectorProUrl, `/api/v1/chats/${encodeURIComponent(cid)}/ban`, { userId: target });
+              ok = r.status === 200 && r.json?.banned !== false;
+              if (!ok) err = await errCodeFromResponse(r);
+            } catch (e) {
+              err = e.message.slice(0, 80);
+            }
+            await store.moderationClose({ id: auditId, outcome: ok ? 'ok' : (err || 'error'), telegramError: ok ? null : err }).catch(() => {});
+            results.push({ chatId: cid, ok, error: err });
+          }
+          // Si ya había un grupo hecho de un intento anterior, cuenta como hecho.
+          const earlier = decisions
+            .filter(d => kindsOverlap(d, kinds) && d.action === 'echar' && (d.outcome === 'ok' || d.outcome === 'partial'))
+            .at(-1);
+          const prevOk = new Set((Array.isArray(earlier?.detail?.chats) ? earlier.detail.chats : []).filter(r => r && r.ok).map(r => String(r.chatId)));
+          detail.chats = results;
+          const okCount = results.filter(r => r.ok).length;
+          const totalOk = new Set([...prevOk, ...results.filter(r => r.ok).map(r => String(r.chatId))]);
+          const requested = new Set(finalChatIds.map(String));
+          outcome = [...requested].every(c => totalOk.has(c)) ? 'ok' : totalOk.size ? 'partial' : 'error';
+          if (!okCount && !prevOk.size) error = 'ban_failed';
+          if (okCount) {
+            await store.addSavageAction({ userId: target, action: 'ban', confirmed: true, motivo: reason }).catch(e => log.error(`savage_actions ban falló: ${e.message}`));
+            for (const r of results.filter(x => x.ok)) {
+              await refreshBannedChat(r.chatId).catch(e => log.error(`banned refresh ${r.chatId} tras echar falló: ${e.message}`));
+            }
+          }
+        }
+      } catch (e) {
+        error = e instanceof HttpError ? e.message : e.message.slice(0, 200);
+        outcome = 'error';
+      }
+      await store.updateDecision(decisionId, { outcome, error, detail, chatIds: finalChatIds.length ? finalChatIds : null }).catch(e => log.error(`updateDecision ${decisionId} falló: ${e.message}`));
+      try {
+        await store.logAudit({
+          actorId,
+          actorUsername,
+          actorName,
+          action: `decision_${action}`,
+          targetUserId: target,
+          detail: { decisionId, outcome, error, reason, kinds, chatIds: finalChatIds, text: text || null },
+        });
+      } catch (e) {
+        log.error(`audit decision falló: ${e.message}`);
+      }
+      if (action === 'echar' || action === 'dejar_volver') {
+        for (const cid of finalChatIds) if (!(detail.chats || []).some(c => c.chatId === cid)) detail.chats = [...(detail.chats || []), { chatId: cid, ok: false, error }];
+      }
+      return { ok: outcome === 'ok', outcome, id: decisionId, action, error, detail };
+    });
   }
 
   return async function handle(req, res) {
@@ -612,6 +956,12 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
         if (photo.kind === 'none') return json(res, 404, { ok: false, error: 'no_photo' });
         if (photo.kind !== 'photo') return json(res, photo.status === 403 ? 403 : 502, { ok: false, error: photo.reason || 'photo_unavailable', retry: true });
         return send(res, 200, { 'Content-Type': photo.contentType, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }, photo.body);
+      }
+
+      if (path === '/internal/decisions/decide' && method === 'POST') {
+        const body = await readJson(req);
+        const r = await executeDecision(body);
+        return json(res, 200, r);
       }
 
       return json(res, 404, { ok: false, error: 'not_found' });

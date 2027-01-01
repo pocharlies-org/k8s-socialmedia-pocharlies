@@ -22,6 +22,21 @@ export class Store {
     return this.pool.query(sql, params);
   }
 
+  /** Serializa decisiones de la misma persona y acción entre peticiones y réplicas. */
+  async withAdvisoryLock(key, fn) {
+    const client = await this.pool.connect();
+    const k = String(key);
+    let locked = false;
+    try {
+      await client.query('SELECT pg_advisory_lock(hashtext($1))', [k]);
+      locked = true;
+      return await fn();
+    } finally {
+      if (locked) await client.query('SELECT pg_advisory_unlock(hashtext($1))', [k]).catch(() => {});
+      client.release();
+    }
+  }
+
   // ---- Sesiones ----
   async createSession({ idHash, userId, username, displayName, method, ip, userAgent, ttlHours }) {
     await this.q(
@@ -93,7 +108,7 @@ export class Store {
 
   async getMembers() {
     const { rows } = await this.q(
-      `SELECT user_id, username, display_name, is_bot, is_admin, fetched_at
+      `SELECT user_id, username, display_name, is_bot, is_admin, is_deleted, fetched_at
          FROM sauvage_members_cache ORDER BY display_name NULLS LAST, user_id`
     );
     const map = new Map();
@@ -221,9 +236,9 @@ export class Store {
       await client.query('DELETE FROM sauvage_members_cache');
       for (const m of members) {
         await client.query(
-          `INSERT INTO sauvage_members_cache (user_id, username, display_name, is_bot, is_admin, fetched_at)
-           VALUES ($1, $2, $3, $4, $5, now())`,
-          [m.id, m.username || null, m.displayName || null, Boolean(m.isBot), Boolean(m.isAdmin)]
+          `INSERT INTO sauvage_members_cache (user_id, username, display_name, is_bot, is_admin, is_deleted, fetched_at)
+           VALUES ($1, $2, $3, $4, $5, $6, now())`,
+          [m.id, m.username || null, m.displayName || null, Boolean(m.isBot), Boolean(m.isAdmin), Boolean(m.isDeleted)]
         );
       }
       await client.query('COMMIT');
@@ -335,5 +350,86 @@ export class Store {
   async getMembersFetchedAt() {
     const { rows } = await this.q(`SELECT max(fetched_at) AS at FROM sauvage_members_cache`);
     return rows[0]?.at || null;
+  }
+
+  // ---- Decisiones de admin (S4, migración 064) ----
+  async getDecisionsFor(userIds) {
+    const map = new Map();
+    const ids = (userIds || []).map(String).filter(id => /^\d{1,20}$/.test(id));
+    if (!ids.length) return map;
+    const { rows } = await this.q(
+      `SELECT id, at, actor_id, actor_name, actor_username, target_user_id, action, kinds, reason, text,
+              chat_ids, outcome, error, detail
+         FROM sauvage_admin_decisions
+        WHERE target_user_id = ANY($1::bigint[])
+        ORDER BY at, id`,
+      [ids]
+    );
+    for (const r of rows) {
+      const id = String(r.target_user_id);
+      if (!map.has(id)) map.set(id, []);
+      map.get(id).push({
+        id: Number(r.id),
+        at: new Date(r.at).toISOString(),
+        actor_id: Number(r.actor_id),
+        actor_name: r.actor_name,
+        actor_username: r.actor_username,
+        target_user_id: id,
+        action: r.action,
+        kinds: Array.isArray(r.kinds) ? r.kinds : [],
+        reason: r.reason,
+        text: r.text,
+        chat_ids: Array.isArray(r.chat_ids) ? r.chat_ids : [],
+        outcome: r.outcome,
+        error: r.error,
+        detail: r.detail || {},
+      });
+    }
+    return map;
+  }
+
+  async createDecision({ actorId, actorName = null, actorUsername = null, targetUserId, action, kinds = [], reason = null, text = null, chatIds = [] }) {
+    const { rows } = await this.q(
+      `INSERT INTO sauvage_admin_decisions
+         (actor_id, actor_name, actor_username, target_user_id, action, kinds, reason, text, chat_ids, outcome)
+       VALUES ($1, $2, $3, $4, $5, $6::text[], $7, $8, $9::text[], 'pending')
+       RETURNING id, at`,
+      [actorId, actorName, actorUsername, targetUserId, action, kinds, reason, text, chatIds]
+    );
+    return { id: Number(rows[0].id), at: new Date(rows[0].at).toISOString() };
+  }
+
+  async updateDecision(id, { outcome, error = null, detail = {}, chatIds = null }) {
+    await this.q(
+      `UPDATE sauvage_admin_decisions
+          SET outcome = $2, error = $3, detail = $4::jsonb, chat_ids = coalesce($5::text[], chat_ids), updated_at = now()
+        WHERE id = $1`,
+      [id, outcome, error, JSON.stringify(detail || {}), chatIds]
+    );
+  }
+
+  /** Fila en savage_actions mediante la función acotada de la 064. */
+  async addSavageAction({ userId, action, confirmed = false, motivo = null }) {
+    await this.q(`SELECT sauvage_admin_add_savage_action($1, $2, $3, $4)`, [String(userId), action, Boolean(confirmed), motivo]);
+  }
+
+  /** Exención individual de presentación («se queda»). */
+  async addPresentationExemption({ userId, reason, actorId }) {
+    await this.q(
+      `INSERT INTO sauvage_admin_exemptions (user_id, kind, reason, created_by)
+       VALUES ($1, 'presentacion', $2, $3)
+       ON CONFLICT (user_id, kind) DO UPDATE
+         SET reason = EXCLUDED.reason, created_by = EXCLUDED.created_by, created_at = now()`,
+      [String(userId), reason, actorId]
+    );
+  }
+
+  async moderationOpen({ actor, chatId, targetUserId, action, reason = null }) {
+    const { rows } = await this.q(`SELECT sauvage_admin_moderation_open($1, $2, $3, $4, $5) AS id`, [actor, String(chatId), String(targetUserId), action, reason]);
+    return Number(rows[0].id);
+  }
+
+  async moderationClose({ id, outcome, telegramError = null }) {
+    await this.q(`SELECT sauvage_admin_moderation_close($1, $2, $3)`, [id, outcome, telegramError]);
   }
 }
