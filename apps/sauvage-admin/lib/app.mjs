@@ -377,7 +377,7 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
             })
           );
         }
-        const fetchedAt = await store.getMembersFetchedAt().catch(() => null);
+        const fetchedAt = await store.getBannedSnapshotAt().catch(() => null);
         status = 200;
         return send(res, 200, securityHeaders('text/html; charset=utf-8'), views.baneadosPage({ user, csrf, q, people, fetchedAt }));
       }
@@ -426,9 +426,10 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
       if (path.startsWith('/foto/') && method === 'GET') {
         const id = decodeURIComponent(path.slice('/foto/'.length));
         if (!/^\d{1,20}$/.test(id)) throw new HttpError(400, 'bad_id');
-        // Solo fotos de personas de la lista del grupo verificado.
+        // Solo fotos de personas de la lista del grupo verificado o de los
+        // baneados de la última instantánea (la lista de Baneados también las pide).
         const members = await store.getMembers();
-        if (!members.has(id)) throw new HttpError(404, 'not_member');
+        if (!members.has(id) && !(await store.isBannedUser(id))) throw new HttpError(404, 'not_member');
         const photo = await worker.getPhoto(id).catch(e => {
           log.error(`foto ${id} falló: ${e.message}`);
           return { status: 502, body: null };

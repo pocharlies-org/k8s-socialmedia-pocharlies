@@ -57,9 +57,12 @@ calentar la lista de participantes). Las peticiones van en una cola espaciada
 red o 5xx y espera corta de un 429. La foto se guarda en memoria del worker
 (`SAUVAGE_PHOTO_CACHE_TTL_MINUTES`, 1440 por defecto, 16 MiB/500 entradas) y
 se tira cuando la pasada diaria es más nueva o la persona sale del grupo. La
-web solo devuelve 404 si ambas cuentas dicen 404; un fallo es 502/403, y la
-página reintenta la imagen una vez y, si sigue sin cargar, pone «No se ha
-podido cargar la foto» en su hueco.
+web solo devuelve 404 si ambas cuentas dicen 404; un fallo es 502/403. Las
+páginas piden cada foto solo cuando entra en pantalla (IntersectionObserver):
+una lista de 200 no lanza 200 peticiones. Cuando no hay foto o no carga, el
+hueco enseña las iniciales (nunca el icono roto); si el fallo es 502/503/403,
+la ficha además dice «No se ha podido cargar la foto». La foto de un baneado
+de la última instantánea también se sirve aunque ya no esté en el grupo.
 
 ## Base de datos: rol propio `sauvage_admin`
 

@@ -121,6 +121,18 @@ export class FakeStore {
     }
     return [...byUser.values()];
   }
+  async getBannedSnapshotAt() {
+    const ats = this.bannedSnapshots.map(b => new Date(b.snapshot_at).getTime()).filter(Number.isFinite);
+    return ats.length ? new Date(Math.max(...ats)) : null;
+  }
+  async isBannedUser(userId) {
+    const latest = new Map();
+    for (const b of this.bannedSnapshots) {
+      const at = new Date(b.snapshot_at).getTime();
+      if (!latest.has(b.chatId) || at > latest.get(b.chatId)) latest.set(b.chatId, at);
+    }
+    return this.bannedSnapshots.some(b => String(b.userId) === String(userId) && new Date(b.snapshot_at).getTime() === latest.get(b.chatId));
+  }
   async getModerationFor(userIds) {
     return this.moderation.filter(m => userIds.map(String).includes(String(m.userId)));
   }

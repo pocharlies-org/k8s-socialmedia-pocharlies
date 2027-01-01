@@ -304,7 +304,8 @@ test('web: Baneados busca por nombre y @usuario y enseña ficha con motivo o sup
     assert.match(all, /Persona Uno/);
     assert.match(all, /Persona Dos/);
     assert.match(all, /Lo echó Admin Ejemplo · 30 de diciembre/);
-    assert.match(all, /Lo echó Admin Ejemplo · 29 de diciembre/);
+    assert.match(all, /Lo echó Admin Ejemplo · 30 de diciembre de 2026/);
+    assert.match(all, /Lo echó Admin Ejemplo · 29 de diciembre de 2026/);
     assert.match(all, /No consta quién lo echó/);
     const byName = await (await fetch(`${base}/baneados?q=persona%20dos`, { headers: { cookie } })).text();
     assert.match(byName, /Persona Dos/);
@@ -322,5 +323,10 @@ test('web: Baneados busca por nombre y @usuario y enseña ficha con motivo o sup
     assert.match(conMotivo, /Publicidad de la competencia/);
     assert.doesNotMatch(conMotivo, /Suposición de la IA/);
     assert.match(conMotivo, /No tenemos mensajes suyos guardados/);
+    // La foto de un baneado (aunque ya no esté en miembros) también se sirve.
+    const fotoBaneado = await fetch(`${base}/foto/501`, { headers: { cookie } });
+    assert.equal(fotoBaneado.status, 200);
+    // Datos del usa la hora de la instantánea de baneados, no la de miembros.
+    assert.match(all, /Datos del 1 de enero/);
   });
 });

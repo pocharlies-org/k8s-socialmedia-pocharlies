@@ -3,7 +3,7 @@
 // Todo lo que viene de Telegram o de los grupos se escapa siempre.
 import { escapeHtml as esc } from './security.mjs';
 import { icon } from './icons.mjs';
-import { formatDateTimeMadrid, formatTimeMadrid, formatDayMonthMadrid } from './decisions.mjs';
+import { formatDateTimeMadrid, formatDateTimeYearMadrid, formatTimeMadrid, formatDayMonthMadrid } from './decisions.mjs';
 
 const TABS = [
   { key: 'hoy', label: 'Hoy', icon: 'sun' },
@@ -30,7 +30,7 @@ function initials(name) {
 function photoDiv(userId, member, size = '') {
   const name = displayNameOf(member, userId);
   const src = `/foto/${encodeURIComponent(userId)}`;
-  return `<div class="foto ${size}" role="img" aria-label="Foto de ${esc(name)}"><img src="${src}" alt="" loading="lazy" data-iniciales="${esc(initials(name))}"></div>`;
+  return `<div class="foto ${size}" role="img" aria-label="Foto de ${esc(name)}" data-iniciales="${esc(initials(name))}"><img data-src="${src}" alt="" loading="lazy"></div>`;
 }
 
 export function layout({ title, body, user, current, csrf, extraHead = '' }) {
@@ -314,7 +314,7 @@ export function baneadosPage({ user, csrf, q, people, fetchedAt }) {
       const uname = p.username ? `<span class="apoyo">@${esc(p.username)}</span>` : '';
       const grupos = p.chats.map(c => chatName(c)).join(' y ');
       const kicked = kickedLine(p.entries);
-      return `<a class="fila fila-enlace" href="/baneados?ver=${encodeURIComponent(p.userId)}${q ? `&q=${encodeURIComponent(q)}` : ''}"><div class="foto m" role="img" aria-label="Foto de ${esc(nombre)}"><img src="/foto/${encodeURIComponent(p.userId)}" alt="" loading="lazy" data-iniciales="${esc(initials(nombre))}"></div><div><b>${esc(nombre)}</b>${uname ? ' ' + uname : ''}<span class="sino"><span>${esc(grupos)}</span><span>${esc(kicked)}</span></span></div></a>`;
+      return `<a class="fila fila-enlace" href="/baneados?ver=${encodeURIComponent(p.userId)}${q ? `&q=${encodeURIComponent(q)}` : ''}">${photoDiv(p.userId, { display_name: nombre }, 'm')}<div><b>${esc(nombre)}</b>${uname ? ' ' + uname : ''}<span class="sino"><span>${esc(grupos)}</span><span>${esc(kicked)}</span></span></div></a>`;
     })
     .join('');
 
@@ -342,7 +342,7 @@ export function baneadoDetailPage({ user, csrf, person, motivo, kickedBy, kicked
   const filasGrupo = person.entries
     .map(e => {
       const quien = e.kickedByName || (e.kickedByUsername ? '@' + e.kickedByUsername : e.kickedById ? `Persona ${e.kickedById}` : null);
-      const cuando = e.kickedAt ? formatDateTimeMadrid(e.kickedAt) : null;
+      const cuando = e.kickedAt ? formatDateTimeYearMadrid(e.kickedAt) : null;
       return `<li><b>${esc(chatName(e.chatId))}</b>: ${quien ? `lo echó ${esc(quien)}` : 'no consta quién lo echó'}${cuando ? `, el ${esc(cuando)}` : ''}.</li>`;
     })
     .join('');
@@ -368,7 +368,7 @@ export function baneadoDetailPage({ user, csrf, person, motivo, kickedBy, kicked
     ? `<ul class="mensajes">${msgs}</ul>`
     : `<div class="nota">${icon('chat-circle-dots')}<div>No tenemos mensajes suyos guardados en los grupos.</div></div>`;
 
-  const body = `<div class="ancho pila gr"><header><a class="volver" href="${volver}">${icon('arrow-left')}Volver a Baneados</a><h1 tabindex="-1">${esc(nombre)}</h1>${person.username ? `<p class="apoyo">@${esc(person.username)}</p>` : ''}</header>
+  const body = `<div class="ancho pila gr"><header><a class="volver" href="${volver}">${icon('arrow-left')}Volver a Baneados</a><div class="quien"><div class="foto-caja">${photoDiv(person.userId, { display_name: nombre })}<p class="apoyo aviso-foto" hidden>No se ha podido cargar la foto</p></div><div><h1 tabindex="-1">${esc(nombre)}</h1>${person.username ? `<p class="apoyo">@${esc(person.username)}</p>` : ''}</div></div></header>
 <section class="ficha pila"><h2>Quién lo echó y cuándo</h2><ul class="lista-simple">${filasGrupo}</ul>${motivoHtml}${dedupeHtml}</section>
 <section class="pila"><h2>Sus últimos mensajes</h2>${mensajesHtml}</section>
 ${privado()}</div>`;

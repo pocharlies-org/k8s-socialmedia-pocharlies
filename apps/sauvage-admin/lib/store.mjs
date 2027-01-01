@@ -292,6 +292,22 @@ export class Store {
     return [...byUser.values()];
   }
 
+  async getBannedSnapshotAt() {
+    const { rows } = await this.q(`SELECT max(snapshot_at) AS at FROM sauvage_banned_snapshot`);
+    return rows[0]?.at || null;
+  }
+
+  async isBannedUser(userId) {
+    const { rows } = await this.q(
+      `SELECT 1 FROM sauvage_banned_snapshot b
+        WHERE b.user_id = $1
+          AND b.snapshot_at = (SELECT max(snapshot_at) FROM sauvage_banned_snapshot WHERE chat_id = b.chat_id)
+        LIMIT 1`,
+      [String(userId)]
+    );
+    return rows.length > 0;
+  }
+
   async getModerationFor(userIds) {
     if (!userIds.length) return [];
     const { rows } = await this.q(

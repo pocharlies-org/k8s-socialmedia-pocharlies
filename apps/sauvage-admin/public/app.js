@@ -7,28 +7,57 @@
   applyDesk();
   window.addEventListener('resize', applyDesk);
 
-  // Fotos que no cargan: se reintenta una vez y, si sigue sin cargar, se dice
-  // claramente que no se ha podido cargar (nunca iniciales ni «sin foto»).
+  // Fotos: solo se piden las que entran en pantalla. Si no hay foto o falla,
+  // el hueco enseña las iniciales (nunca el icono roto). Si falló de verdad
+  // (502/503/403), la ficha además dice «No se ha podido cargar la foto».
+  function mostrarIniciales(box) {
+    if (!box || box.classList.contains('letra')) return;
+    box.classList.add('letra');
+    box.textContent = box.getAttribute('data-iniciales') || '?';
+    box.removeAttribute('role');
+  }
   function fallback(img) {
     var box = img.parentElement;
-    if (!box || box.classList.contains('fallo')) return;
+    if (!box) return;
+    var base = String(img.getAttribute('data-src') || img.getAttribute('src') || '').split('?')[0];
     if (!img.dataset.reintento) {
       img.dataset.reintento = '1';
       setTimeout(function () {
-        var base = String(img.getAttribute('src') || '').split('?')[0];
         img.src = base + '?r=1';
       }, 1500);
       return;
     }
-    box.classList.add('fallo');
-    box.textContent = 'No se ha podido cargar la foto';
-    box.setAttribute('role', 'img');
-    box.setAttribute('aria-label', 'No se ha podido cargar la foto');
+    mostrarIniciales(box);
+    if (base) {
+      fetch(base, { credentials: 'same-origin' }).then(function (r) {
+        if (r.status >= 500 || r.status === 403) {
+          var slot = box.parentElement && box.parentElement.querySelector('.aviso-foto');
+          if (slot) slot.hidden = false;
+        }
+      }).catch(function () {});
+    }
   }
-  document.querySelectorAll('.foto img').forEach(function (img) {
+  function cargarFoto(img) {
+    if (!img.getAttribute('src') && img.getAttribute('data-src')) img.src = img.getAttribute('data-src');
+  }
+  var imgs = document.querySelectorAll('.foto img');
+  imgs.forEach(function (img) {
     img.addEventListener('error', function () { fallback(img); });
-    if (img.complete && img.naturalWidth === 0) fallback(img);
+    img.addEventListener('load', function () { img.parentElement && img.parentElement.classList.remove('letra'); });
   });
+  if ('IntersectionObserver' in window) {
+    var obs = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) {
+        if (e.isIntersecting) {
+          cargarFoto(e.target);
+          obs.unobserve(e.target);
+        }
+      });
+    }, { rootMargin: '0px' });
+    imgs.forEach(function (img) { obs.observe(img); });
+  } else {
+    imgs.forEach(cargarFoto);
+  }
 
   // Mini App de Telegram: entrar con el initData que trae la app.
   function showEntradaError(text, retry) {

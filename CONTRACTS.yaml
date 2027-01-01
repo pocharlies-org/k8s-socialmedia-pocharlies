@@ -3595,8 +3595,10 @@ contracts:
       (filtros todos|foto|presentacion|queda), /personas/baseline GET/POST (solo última palabra Luca o
       Dani), GET /baneados?q&ver (lista de expulsados con quién lo echó y el día; ficha con motivo
       guardado o suposición de la IA, mensajes y enlace t.me/c), POST /logout, GET /foto/:userId (solo
-      miembros, jpeg/png/webp por bytes, CSP sandbox; 404 solo si no hay foto, 502/403 si no se pudo
-      cargar; la web reintenta una vez y si no pone «No se ha podido cargar la foto»).
+      miembros o baneados de la última instantánea, jpeg/png/webp por bytes, CSP sandbox; petición solo
+      al entrar la foto en pantalla por IntersectionObserver; 404 solo si no hay foto, 502/403 si no se
+      pudo cargar; la web reintenta una vez, si sigue fallando enseña las iniciales en el hueco y la
+      ficha dice «No se ha podido cargar la foto» cuando el fallo es 502/503/403).
       Cabeceras: noindex/nofollow, no-store, CSP sin frame-src (script-src self + telegram.org,
       frame-ancestors self + Telegram web). Límite en memoria por IP solo lo anónimo (60/min /entrada,
       30/min /auth/miniapp, 120/min resto sin cookie). Registro de accesos en sauvage_admin_access_log.
@@ -3625,7 +3627,8 @@ contracts:
       id tras calentar participantes, peticiones espaciadas en cola, reintento ante corte de red/5xx,
       espera corta de 429; jpeg/png/webp sniffed, ≤ 2 MiB; caché en memoria 16 MiB/500 invalidada
       cuando la pasada es más nueva y al salir del grupo; 404 solo si ambas cuentas dicen 404, 502/403
-      si no se pudo cargar). GET /health libre. Env del worker: SAUVAGE_BANNED_REFRESH_HOURS,
+      si no se pudo cargar). La lista de Baneados pide solo las fotos visibles (IntersectionObserver) y
+      muestra las iniciales cuando no hay foto o falla, nunca el icono roto. GET /health libre. Env del worker: SAUVAGE_BANNED_REFRESH_HOURS,
       LITELLM_BASE_URL, SAUVAGE_BANNED_MODEL, OPENAI_API_KEY, SAUVAGE_PHOTO_MIN_INTERVAL_MS y
       SAUVAGE_PHOTO_CACHE_TTL_MINUTES. Sin esto, la web no arranca (503/error). Cambiar rutas o formas
       es breaking: nueva .vN+1.'
