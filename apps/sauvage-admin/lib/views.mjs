@@ -179,7 +179,7 @@ export function hoyPage(d) {
 
 function verdictTag(verdict) {
   if (verdict === 'cara') return '<span>Con foto</span>';
-  if (verdict === 'sin_cara') return '<span class="falta">Sin cara</span>';
+  if (verdict === 'sin_cara') return '<span class="falta">Foto sin cara</span>';
   if (verdict === 'dudoso') return '<span>Foto dudosa</span>';
   return '<span>Foto sin revisar</span>';
 }
@@ -201,7 +201,7 @@ export function personasPage(d) {
   people.sort((a, b) => a.name.localeCompare(b.name, 'es'));
   const filters = [
     { key: 'todos', label: 'Todos', fn: () => true },
-    { key: 'foto', label: 'Sin cara', fn: p => p.verdict === 'sin_cara' },
+    { key: 'foto', label: 'Foto sin cara', fn: p => p.verdict === 'sin_cara' },
     { key: 'presentacion', label: 'Sin presentación', fn: p => !p.hasPres },
     { key: 'queda', label: 'Se quedan', fn: p => p.stay || p.exempt },
   ];
@@ -247,7 +247,7 @@ export function personasPage(d) {
     listaHtml = `<div class="lista">${rows}</div>`;
   }
 
-  const body = `<div class="ancho pila gr"><header><h1 tabindex="-1">Personas</h1><p class="apoyo">Quién está en verificados${d.fetchedAt ? `. Datos de ${esc(formatDateTimeMadrid(d.fetchedAt))}` : ''}</p></header>
+  const body = `<div class="ancho pila gr"><header><h1 tabindex="-1">Personas</h1><p class="apoyo">Quién está en verificados${d.fetchedAt ? `. Datos del ${esc(formatDateTimeMadrid(d.fetchedAt))}` : ''}</p></header>
 ${flash}
 <div class="chips">${chips}</div>
 ${baselineBox}
