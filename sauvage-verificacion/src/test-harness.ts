@@ -22,10 +22,18 @@ export const ids = ['1000001', '1000002', '1000003'];
  * `ids` permite modelar un grupo mayor (pasada.test.ts modela 346) y
  * `llamadas` graba cada URL pedida, como hacia el falso local de ese test.
  */
+export function respuestaSalud(connected = true): { status: number; text(): Promise<string> } {
+  return {
+    status: 200,
+    text: async () => JSON.stringify({ status: 'ok', connected, platform: 'telegram' }),
+  };
+}
+
 export function fetchTelegram(opts: { ids?: string[]; llamadas?: string[] } = {}): FetchFn {
   const todos = opts.ids ?? ids;
   return async (url: string) => {
     opts.llamadas?.push(url);
+    if (url.endsWith('/health')) return respuestaSalud();
     if (url.includes('/photo')) {
       return { status: 404, text: async () => '{"error":"No photo"}' };
     }
@@ -73,6 +81,8 @@ export function configBase(
     promptVision: 'criterio de prueba',
     fotosDir: mkdtempSync(join(tmpdir(), 'sauvage-fotos-')),
     sesionOpencode: overrides.sesionOpencode ?? null,
+    conectorEsperaMs: 2000,
+    conectorSondeoMs: 2,
   };
 }
 

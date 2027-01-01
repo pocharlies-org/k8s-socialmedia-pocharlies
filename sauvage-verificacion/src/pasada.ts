@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { ConnectorClient, buscadorFotos, listarParticipantes, type FetchFn, type FetchResponse } from './connector-client';
 import { cargarEstado, auditadosHoy, EXCLUIDOS, guardarVeredicto, registrarPasada, type EstadoDb } from './estado';
 import { configComun } from './config';
+import { esperarConectores, fetchConReintentoDeRed } from './conector-espera';
 import { veredictoHastaCara, type Veredicto } from './vision';
 
 /**
@@ -36,6 +37,16 @@ export interface ConfigPasada {
   fotosDir: string;
   /** `ses_` de la sesion de opencode que lanzo la pasada (C1); null si no hay. */
   sesionOpencode: string | null;
+  /** Tope de espera a que ambos conectores esten conectados (INFRA-2496). */
+  conectorEsperaMs: number;
+  /** Intervalo entre sondeos de /health de los conectores. */
+  conectorSondeoMs: number;
+}
+
+function msDesdeEntorno(valor: string | undefined, porDefecto: number): number {
+  if (!valor) return porDefecto;
+  const n = Number(valor);
+  return Number.isFinite(n) && n > 0 ? n : porDefecto;
 }
 
 export function configDesdeEntorno(env: NodeJS.ProcessEnv): ConfigPasada {
@@ -61,6 +72,8 @@ export function configDesdeEntorno(env: NodeJS.ProcessEnv): ConfigPasada {
     promptVision,
     fotosDir: env.SAUVAGE_FOTOS_DIR ?? '/tmp/sauvage-fotos',
     sesionOpencode: /^ses_[A-Za-z0-9]+$/.test(sesion) ? sesion : null,
+    conectorEsperaMs: msDesdeEntorno(env.SAUVAGE_CONNECTOR_WAIT_MS, 5 * 60_000),
+    conectorSondeoMs: msDesdeEntorno(env.SAUVAGE_CONNECTOR_POLL_MS, 5_000),
   };
 }
 
@@ -81,11 +94,27 @@ export async function ejecutarPasada(
   fetchImpl: FetchFn = fetchNativa
 ): Promise<ResultadoPasada> {
   await cargarEstado(db);
-  const pro = new ConnectorClient({ baseUrl: cfg.connectorProUrl, sharedSecret: cfg.connectorSecret, fetchImpl });
+  // INFRA-2496: el pin de los conectores los reinicia; la pasada espera a que
+  // los DOS esten conectados y reintenta un fallo de red puntual en vez de
+  // caerse en el primer fetch.
+  const conectores = [
+    { nombre: 'professional', baseUrl: cfg.connectorProUrl },
+    { nombre: 'personal', baseUrl: cfg.connectorPersonalUrl },
+  ];
+  const esperar = (): Promise<void> =>
+    esperarConectores({
+      conectores,
+      fetchImpl,
+      timeoutMs: cfg.conectorEsperaMs,
+      intervalMs: cfg.conectorSondeoMs,
+    });
+  await esperar();
+  const fetchConector = fetchConReintentoDeRed(fetchImpl, { esperarConector: esperar });
+  const pro = new ConnectorClient({ baseUrl: cfg.connectorProUrl, sharedSecret: cfg.connectorSecret, fetchImpl: fetchConector });
   const personal = new ConnectorClient({
     baseUrl: cfg.connectorPersonalUrl,
     sharedSecret: cfg.connectorSecret,
-    fetchImpl,
+    fetchImpl: fetchConector,
   });
 
   // INFRA-1777: los excluidos (los propios bots) ni se auditan ni cuentan en el total.
