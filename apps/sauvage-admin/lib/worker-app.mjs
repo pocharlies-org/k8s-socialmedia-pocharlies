@@ -149,7 +149,13 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
     return b?.type === 'web_app' && normUrl(b.web_app?.url) === normUrl(MENU_URL);
   }
 
+  function entitlement(id, admins) {
+    if (allowedMisconfigured) return { allowed: false, reason: 'misconfigured' };
+    return isEntitled(id, admins, allowedIds);
+  }
+
   async function authorizedIds(admins) {
+    if (allowedMisconfigured) return [];
     // Mismo criterio que isEntitled: Luca siempre, aunque la allowlist no lo incluya.
     const list = allowedIds.length > 0 ? allowedIds.filter(id => admins.has(id)) : [...admins];
     return [...new Set([LUCA_TELEGRAM_ID, ...list])];
@@ -284,7 +290,7 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
         } catch {
           return json(res, 503, { ok: false, reason: 'unavailable' });
         }
-        const ent = isEntitled(verified.user.id, admins, allowedIds);
+        const ent = entitlement(verified.user.id, admins);
         return json(res, 200, { ok: true, user: verified.user, allowed: ent.allowed, reason: ent.reason });
       }
 
@@ -296,7 +302,7 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
         } catch {
           return json(res, 503, { ok: false, reason: 'unavailable' });
         }
-        const ent = isEntitled(body.userId, admins, allowedIds);
+        const ent = entitlement(body.userId, admins);
         return json(res, 200, { ok: true, allowed: ent.allowed, reason: ent.reason });
       }
 

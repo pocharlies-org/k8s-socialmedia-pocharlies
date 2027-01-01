@@ -5,8 +5,6 @@ body{font-family:"Atkinson Hyperlegible Next",system-ui,sans-serif}
 .foto{position:relative;overflow:hidden}
 .foto img{width:100%;height:100%;object-fit:cover;display:block}
 .entrada .btn,.entrada a.btn{text-decoration:none}
-.entrada .sep{display:flex;align-items:center;gap:10px;font-size:16px;opacity:.85}
-.entrada .sep::before,.entrada .sep::after{content:"";flex:1;height:1px;background:currentColor;opacity:.4}
 .lista .quien{min-width:0}
 .fila .foto.m img{width:100%;height:100%;object-fit:cover}
 .personas-cab{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}

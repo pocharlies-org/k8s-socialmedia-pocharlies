@@ -297,3 +297,20 @@ test('worker: participantes pagina por total aunque la pagina sea corta', async 
     assert.ok(store.members.has('555'));
   });
 });
+
+test('worker: allowlist malformada no entra nadie (ni Dani ni Luca) y no pone botón', async () => {
+  const store = new FakeStore();
+  const f = fakeFetch({ admins: [DANI] });
+  await withServer(makeCfg({ allowedIdsRaw: 'no-es-un-id' }), store, f.fn, async base => {
+    const post = body => fetch(`${base}/internal/verify-login`, { method: 'POST', headers: authHeaders, body: JSON.stringify(body) });
+    const dani = await (await post({ method: 'miniapp', initData: signInitData({ id: DANI, first_name: 'D' }) })).json();
+    assert.equal(dani.allowed, false);
+    const luca = await (await post({ method: 'miniapp', initData: signInitData({ id: LUCA, first_name: 'L' }) })).json();
+    assert.equal(luca.allowed, false);
+    const chk = await (await fetch(`${base}/internal/check-admin`, { method: 'POST', headers: authHeaders, body: JSON.stringify({ userId: LUCA }) })).json();
+    assert.equal(chk.allowed, false);
+    const j = await (await fetch(`${base}/internal/members/refresh`, { method: 'POST', headers: authHeaders, body: '{}' })).json();
+    assert.deepEqual(j.menuButtons.set, []);
+    assert.equal(f.menu.set.length, 0);
+  });
+});
