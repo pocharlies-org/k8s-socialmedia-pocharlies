@@ -56,8 +56,8 @@ Los clientes de producto (Hermes, Claude, Synapse) consumen el MCP vía AgentGat
   de @SauvagePunisherBot; lee `GET /chats/:id/participants` (`chats-participants.v2`, pagina por `total`) y
   `GET /peers/:id/photos` (`peers-photos.v1`, por `professional` y si no `personal`) de los conectores de
   Telegram; y lee/escribe Postgres `whatsappmcp` con el rol propio `sauvage_admin` sobre las vistas
-  filtradas y tablas propias de la migración 062 (`db.sauvage-admin.v1`; la 063 (INFRA-2500, S2) añadirá
-  `sauvage_banned_snapshot` en su rama). Secretos por `secretKeyRef`: `sauvage-admin` (`DB_PASSWORD`,
+  filtradas y tablas propias de las migraciones 062 y 063 (`db.sauvage-admin.v1`; la 063, de INFRA-2500 S2,
+  añade `sauvage_banned_snapshot`). Secretos por `secretKeyRef`: `sauvage-admin` (`DB_PASSWORD`,
   `SAUVAGE_INTERNAL_TOKEN`), `sauvage-bot/TELEGRAM_TOKEN` y `whatsapp-mcp-secrets/CONNECTOR_SHARED_SECRET`.
   La web no llega a los conectores ni a internet (NetworkPolicy). Contratos: `http.sauvage-admin.web.v1`,
   `http.sauvage-admin.internal-worker.v1`, `db.sauvage-admin.v1`. Runbook: `docs/sauvage-admin.md`.

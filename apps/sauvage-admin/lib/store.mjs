@@ -262,11 +262,14 @@ export class Store {
   /** Última instantánea de cada persona echada, con sus grupos. */
   async getBannedLatest() {
     const { rows } = await this.q(
-      `WITH latest AS (
-         SELECT DISTINCT ON (chat_id, user_id) chat_id, user_id, username, display_name,
-                kicked_by_id, kicked_by_name, kicked_by_username, kicked_at, snapshot_at
-           FROM sauvage_banned_snapshot
-          ORDER BY chat_id, user_id, snapshot_at DESC
+      `WITH latest_snap AS (
+         SELECT chat_id, max(snapshot_at) AS snapshot_at FROM sauvage_banned_snapshot GROUP BY chat_id
+       ), latest AS (
+         SELECT DISTINCT ON (b.chat_id, b.user_id) b.chat_id, b.user_id, b.username, b.display_name,
+                b.kicked_by_id, b.kicked_by_name, b.kicked_by_username, b.kicked_at, b.snapshot_at
+           FROM sauvage_banned_snapshot b
+           JOIN latest_snap l ON l.chat_id = b.chat_id AND l.snapshot_at = b.snapshot_at
+          ORDER BY b.chat_id, b.user_id
        )
        SELECT * FROM latest ORDER BY display_name NULLS LAST, user_id`
     );

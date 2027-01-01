@@ -356,10 +356,6 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
             const mods = mod.filter(m => /^(ban|kick|expuls)/i.test(String(m.action || '')) && m.reason);
             if (mods.length) motivo = mods[mods.length - 1].reason;
           }
-          if (!motivo) {
-            const anyMotivo = [...acts].reverse().find(a => a.motivo);
-            if (anyMotivo) motivo = anyMotivo.motivo;
-          }
           const deduction = motivo ? null : await worker.deduceBanned(ver);
           const fetchedAt = await store.getMembersFetchedAt().catch(() => null);
           status = 200;

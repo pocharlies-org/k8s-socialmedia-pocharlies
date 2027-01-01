@@ -269,37 +269,46 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
   let bannedSnapshotAt = 0;
 
   async function fetchBanned(chatId) {
-    const out = [];
-    const limit = 200;
-    for (let offset = 0, pages = 0; pages < 30; pages++) {
-      const r = await connectorGet(
-        cfg.connectorProUrl,
-        `/api/v1/chats/${encodeURIComponent(chatId)}/banned?limit=${limit}&offset=${offset}`
-      );
-      if (r.status !== 200 || !r.json || !Array.isArray(r.json.participants)) throw new HttpError(502, `banned ${r.status}`);
-      const page = r.json.participants;
-      for (const p of page) {
-        const id = String(p.id ?? '').trim();
-        if (!/^\d+$/.test(id)) continue;
-        out.push({
-          chatId: String(chatId),
-          userId: id,
-          username: p.username || null,
-          displayName: [p.firstName, p.lastName].filter(Boolean).join(' ').trim() || null,
-          kickedById: p.kickedBy ? String(p.kickedBy) : null,
-          kickedByName: p.kickedByName || null,
-          kickedByUsername: p.kickedByUsername || null,
-          kickedAt: p.date || null,
-        });
+    let lastError = null;
+    for (const base of [cfg.connectorProUrl, cfg.connectorPersonalUrl]) {
+      try {
+        const out = [];
+        const limit = 200;
+        for (let offset = 0, pages = 0; pages < 30; pages++) {
+          const r = await connectorGet(
+            base,
+            `/api/v1/chats/${encodeURIComponent(chatId)}/banned?limit=${limit}&offset=${offset}`
+          );
+          if (r.status !== 200 || !r.json || !Array.isArray(r.json.participants)) throw new HttpError(502, `banned ${r.status}`);
+          const page = r.json.participants;
+          for (const p of page) {
+            const id = String(p.id ?? '').trim();
+            if (!/^\d+$/.test(id)) continue;
+            out.push({
+              chatId: String(chatId),
+              userId: id,
+              username: p.username || null,
+              displayName: [p.firstName, p.lastName].filter(Boolean).join(' ').trim() || null,
+              kickedById: p.kickedBy ? String(p.kickedBy) : null,
+              kickedByName: p.kickedByName || null,
+              kickedByUsername: p.kickedByUsername || null,
+              kickedAt: p.date || null,
+            });
+          }
+          // chats-banned.v2: `count` es el total de Telegram; una página corta no
+          // basta si count dice que faltan.
+          const total = Number(r.json.count ?? 0);
+          if (!page.length) break;
+          offset += page.length;
+          if (total && offset >= total) break;
+        }
+        return out;
+      } catch (e) {
+        lastError = e;
+        log.error(`banned ${chatId} en ${base.includes('professional') ? 'professional' : 'personal'} falló: ${e.message}`);
       }
-      // chats-banned.v2: `count` es el total de Telegram; una página corta no
-      // basta si count dice que faltan.
-      const total = Number(r.json.count ?? 0);
-      if (!page.length) break;
-      offset += page.length;
-      if (total && offset >= total) break;
     }
-    return out;
+    throw lastError || new HttpError(502, 'banned failed');
   }
 
   async function refreshBanned() {

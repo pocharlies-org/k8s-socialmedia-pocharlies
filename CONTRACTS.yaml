@@ -3620,6 +3620,7 @@ contracts:
     role: provider
     files:
       - mcp-server/src/infrastructure/database/migrations/062_sauvage_admin.sql
+      - mcp-server/src/infrastructure/database/migrations/063_sauvage_baneados.sql
       - apps/sauvage-admin/lib/store.mjs
     status: active
     note:
@@ -3630,5 +3631,5 @@ contracts:
       sauvage_moderation_audit (solo los dos grupos), y las tablas propias sauvage_admin_sessions,
       sauvage_admin_access_log, sauvage_admin_audit, sauvage_admin_settings, sauvage_members_cache y
       sauvage_admin_exemptions; el bloque DO concede GRANT a sauvage_admin si el rol ya existe. La 063
-      (INFRA-2500, S2) añade sauvage_banned_snapshot en su rama. Lectura/escritura de la web y su worker; nunca
-      accede a mensajes personales.'
+      (INFRA-2500, S2) añade sauvage_banned_snapshot con GRANT SELECT, INSERT, DELETE al mismo rol. Lectura y
+      escritura de la web y su worker; nunca accede a mensajes personales.'

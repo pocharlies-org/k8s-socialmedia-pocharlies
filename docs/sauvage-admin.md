@@ -2,10 +2,11 @@
 
 Aplicación `apps/sauvage-admin` (Node 22 ESM + `pg`, sin framework). Sirve en
 `https://sauvage-admin.e-dani.com` la entrada con Telegram y, en la historia 1,
-las pantallas **Hoy** y **Personas** (el repaso de verificados y las personas
-sin foto / sin presentación). Las historias siguientes añaden Baneados
-(INFRA-2500), detección de problemas (INFRA-2501), decisiones (INFRA-2502),
-Preguntar (INFRA-2503) y privacidad/acabado (INFRA-2504).
+las pantallas **Hoy**, **Personas** (el repaso de verificados y las personas
+sin foto / sin presentación) y **Baneados** (INFRA-2500: quién fue expulsado de
+los dos grupos, quién lo echó y cuándo, motivo guardado o suposición de la IA).
+Las historias siguientes añaden detección de problemas (INFRA-2501), decisiones
+(INFRA-2502), Preguntar (INFRA-2503) y privacidad/acabado (INFRA-2504).
 
 ## Dos procesos, una imagen
 
@@ -36,6 +37,9 @@ rol `whatsappmcp`. La migración `062_sauvage_admin.sql` crea:
 - tablas propias: `sauvage_admin_sessions`, `sauvage_admin_access_log`,
   `sauvage_admin_audit`, `sauvage_admin_settings`, `sauvage_members_cache`,
   `sauvage_admin_exemptions`.
+- la migración `063_sauvage_baneados.sql` (S2) añade `sauvage_banned_snapshot`
+  (instantánea diaria de baneados de los dos grupos), con `SELECT`, `INSERT` y
+  `DELETE` para el mismo rol si ya existe.
 
 El rol `sauvage_admin` **no lo crea la migración** (el rol de migraciones no
 tiene CREATEROLE). Lo crea el operador/security-local una vez, con una
@@ -65,6 +69,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON
   sauvage_admin_sessions, sauvage_admin_access_log, sauvage_admin_audit,
   sauvage_admin_settings, sauvage_members_cache, sauvage_admin_exemptions
 TO sauvage_admin;
+GRANT SELECT, INSERT, DELETE ON sauvage_banned_snapshot TO sauvage_admin;
 GRANT USAGE, SELECT ON SEQUENCE
   sauvage_admin_access_log_id_seq, sauvage_admin_audit_id_seq
 TO sauvage_admin;
@@ -243,7 +248,8 @@ y no tocan nada existente.
 
 ## Pendiente en historias siguientes
 
-- S2 (`INFRA-2500`): pantalla Baneados con instantánea diaria.
+- S2 (`INFRA-2500`): Baneados desplegado; instantánea diaria `sauvage_banned_snapshot`
+  (migración 063) y deducción de motivo con LiteLLM cuando no hay motivo guardado.
 - S3 (`INFRA-2501`): detección diaria de problemas con modelo local.
 - S4 (`INFRA-2502`): botones de decisión, acciones ejecutadas por el worker
   (solo con decisiones guardadas de admin con permiso) y auditoría.
