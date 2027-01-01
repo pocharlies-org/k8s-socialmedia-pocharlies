@@ -1,5 +1,5 @@
 diff --git a/lib/Socket/messages-send.js b/lib/Socket/messages-send.js
-index 80faa4192a6135acaf10d7c3530938722506df41..1872c30a43a95e7a7b4cc24a5c6e7757a46651e9 100644
+index 80faa4192a6135acaf10d7c3530938722506df41..4dd41c2fe3bf6d171a674c8b3c3605754806a71f 100644
 --- a/lib/Socket/messages-send.js
 +++ b/lib/Socket/messages-send.js
 @@ -6,7 +6,7 @@ import { aggregateMessageKeysNotFromMe, assertMediaContent, assertMeId, bindWait
@@ -11,7 +11,22 @@ index 80faa4192a6135acaf10d7c3530938722506df41..1872c30a43a95e7a7b4cc24a5c6e7757
  import { areJidsSameUser, isHostedLidUser, isHostedPnUser, isJidBot, isJidGroup, isJidMetaAI, isLidUser, isPnUser, jidDecode, jidEncode, jidNormalizedUser, PSA_WID, S_WHATSAPP_NET } from '../WABinary/index.js';
  import { USyncQuery, USyncUser } from '../WAUSync/index.js';
  import { makeNewsletterSocket } from './newsletter.js';
-@@ -843,6 +843,17 @@ export const makeMessagesSocket = (config) => {
+@@ -672,8 +672,12 @@ export const makeMessagesSocket = (config) => {
+                 }
+                 await assertSessions(allRecipients);
+                 const [{ nodes: meNodes, shouldIncludeDeviceIdentity: s1 }, { nodes: otherNodes, shouldIncludeDeviceIdentity: s2 }] = await Promise.all([
+-                    // For own devices: use DSM if available (1:1 chats only)
+-                    createParticipantNodes(meRecipients, meMsg || message, extraAttrs),
++                    // INFRA-2508 (upstream WhiskeySockets/Baileys#3177): category=peer control
++                    // messages (e.g. APP_STATE_SYNC_KEY_REQUEST) reach the primary phone unwrapped.
++                    // A deviceSentMessage-wrapped peer stanza is ignored by the phone, so the
++                    // app-state sync keys it was asked for never arrive. Ordinary 1:1 copies to
++                    // own devices keep the DSM wrapper.
++                    createParticipantNodes(meRecipients, additionalAttributes?.['category'] === 'peer' ? message : meMsg || message, extraAttrs),
+                     createParticipantNodes(otherRecipients, message, extraAttrs, meMsg)
+                 ]);
+                 participants.push(...meNodes);
+@@ -843,6 +847,17 @@ export const makeMessagesSocket = (config) => {
                      content: tcTokenBuffer
                  });
              }
