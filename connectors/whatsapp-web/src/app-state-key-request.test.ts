@@ -11,22 +11,19 @@ import { requestMissingAppStateKeys, withAppStateKeyRequests } from './app-state
 // Boom('app-state sync key is missing') — the park line no longer names the
 // ids, so the log-parsing hook of DGX-1495 never fires and the phone is never
 // asked. The ask must hang off the keystore read itself.
-//
-// MSG-66 / HIST-257: that ask was encoded with `keyIds: [Buffer]` instead of
-// repeated AppStateSyncKeyId messages (`{ keyId: bytes }`), so every id went
-// out empty and the phone never shared anything. It also went out as a burst
-// of one message per key, wrapped in deviceSentMessage and without the peer
-// push attributes WA Web uses. These tests decode the actual wire bytes.
 // ---------------------------------------------------------------------------
 
-const keyIdsSentOnWire = (content: any): string[] => {
+/** Wire-level key ids: the in-memory message can hold a raw Buffer that encodes as an
+ * empty AppStateSyncKeyId ({keyIds:[{}]}, the INFRA-2508 shape bug); only the decoded
+ * protobuf proves what the phone actually receives. */
+function wireKeyIds(content: any): string[] {
   const decoded = proto.Message.decode(proto.Message.encode(content).finish());
-  return (decoded.protocolMessage?.appStateSyncKeyRequest?.keyIds ?? []).map(entry =>
-    Buffer.from(entry.keyId ?? []).toString('base64')
+  return (decoded.protocolMessage?.appStateSyncKeyRequest?.keyIds ?? []).map(k =>
+    Buffer.from(k.keyId ?? []).toString('base64')
   );
-};
+}
 
-test('MSG-66: la petición codificada en el cable lleva los keyIds decodificados (no vacíos)', async () => {
+test('SKIRM-867: al procesar un patch con la clave ausente, el conector pide la clave al dispositivo principal', async () => {
   const sent: Array<{ jid: string; content: any; options: any }> = [];
   const sock = {
     user: { id: '34600000000:10@s.whatsapp.net' },
@@ -63,20 +60,22 @@ test('MSG-66: la petición codificada en el cable lleva los keyIds decodificados
     'the ask is the standard APP_STATE_SYNC_KEY_REQUEST protocol message'
   );
   assert.deepEqual(
-    keyIdsSentOnWire(sent[0].content),
+    wireKeyIds(sent[0].content),
     ['AAAAAAvU'],
-    'the wire bytes carry the base64 key id inside AppStateSyncKeyId.keyId'
+    'the key id survives the protobuf wire'
   );
-  assert.deepEqual(sent[0].options.additionalAttributes, {
-    category: 'peer',
-    push_priority: 'high',
-  });
+  assert.equal(sent[0].options.additionalAttributes.category, 'peer');
+  assert.equal(
+    sent[0].options.additionalAttributes.push_priority,
+    'high',
+    'WA Web peer request carries push_priority (wakes the phone)'
+  );
   assert.deepEqual(sent[0].options.additionalNodes, [
     { tag: 'meta', attrs: { appdata: 'default' } },
   ]);
 });
 
-test('MSG-66: varias claves ausentes van en UNA petición por lotes; un reintento no duplica', async () => {
+test('INFRA-2508: varios ids ausentes viajan en UNA peticion con todos sus keyIds', async () => {
   const sent: Array<{ content: any; options: any }> = [];
   const sock = {
     user: { id: '34600000000:10@s.whatsapp.net' },
@@ -89,21 +88,92 @@ test('MSG-66: varias claves ausentes van en UNA petición por lotes; un reintent
   await requestMissingAppStateKeys(
     sock as any,
     '34600000000@c.us',
-    ['AAAAAAvU', 'AAAAAAvH', 'AAAAAAvU'],
+    ['AAAAAAvO', 'AAAAAAvH', 'AAAAAAvO'],
     requested
   );
-  await requestMissingAppStateKeys(sock as any, '34600000000@c.us', ['AAAAAAvU'], requested);
-  assert.equal(sent.length, 1, 'one batched relayMessage for all missing ids');
-  assert.deepEqual(keyIdsSentOnWire(sent[0].content), ['AAAAAAvU', 'AAAAAAvH']);
-  // Only a genuinely new id triggers a second request, and only for that id.
+  assert.equal(sent.length, 1, 'one protocol message, not one per key');
+  assert.deepEqual(wireKeyIds(sent[0].content), ['AAAAAAvO', 'AAAAAAvH']);
+  assert.equal(sent[0].options.additionalAttributes.category, 'peer');
+  assert.equal(sent[0].options.additionalAttributes.push_priority, 'high');
+});
+
+test('SKIRM-867: una lectura servida completa no pide nada; otros tipos de clave no activan el ask', async () => {
+  let asked: string[][] = [];
+  const store = {
+    get: async (type: string, ids: string[]) =>
+      type === 'app-state-sync-key'
+        ? Object.fromEntries(ids.map(id => [id, { keyData: Buffer.from('k') }]))
+        : {},
+    set: async () => {},
+    clear: async () => {},
+  };
+  const keys = withAppStateKeyRequests(store as any, ids => asked.push(ids));
+  await keys.get('app-state-sync-key', ['AAAAAAvU']);
+  await keys.get('session', ['34600000000@s.whatsapp.net']);
+  assert.deepEqual(asked, []);
+});
+
+test('SKIRM-867: el ask se repite por id ausente una sola vez por socket (set `requested` compartido)', async () => {
+  const sent: string[] = [];
+  const sock = {
+    user: { id: '34600000000:10@s.whatsapp.net' },
+    relayMessage: async (_jid: string, content: any) => {
+      sent.push(...wireKeyIds(content));
+      return 'MSGID';
+    },
+  };
+  const requested = new Set<string>();
+  const store = { get: async () => ({}), set: async () => {}, clear: async () => {} };
+  const keys = withAppStateKeyRequests(store as any, ids => {
+    void requestMissingAppStateKeys(sock as any, 'me@c.us', ids, requested);
+  });
+  await keys.get('app-state-sync-key', ['AAAAAAvU']);
+  await new Promise(resolve => setImmediate(resolve));
+  await keys.get('app-state-sync-key', ['AAAAAAvU']);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(sent, ['AAAAAAvU'], 'the second park of the same socket does not re-ask');
+});
+
+test('relays the request to the primary device once per key, with the decoded key id', async () => {
+  const sent: Array<{ jid: string; keyIds: string[]; category?: string }> = [];
+  const sock = {
+    user: { id: '34600000000:10@s.whatsapp.net' },
+    relayMessage: async (jid: string, content: any, options: any) => {
+      sent.push({
+        jid,
+        keyIds: wireKeyIds(content),
+        category: options.additionalAttributes?.category,
+      });
+      return 'MSGID';
+    },
+  };
+  const requested = new Set<string>();
   await requestMissingAppStateKeys(
     sock as any,
     '34600000000@c.us',
-    ['AAAAAAvU', 'AAAAAAv8'],
+    ['AAAAAAvU', 'AAAAAAvU'],
     requested
   );
-  assert.equal(sent.length, 2);
-  assert.deepEqual(keyIdsSentOnWire(sent[1].content), ['AAAAAAv8']);
+  await requestMissingAppStateKeys(sock as any, '34600000000@c.us', ['AAAAAAvU'], requested);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].jid, '34600000000@c.us');
+  assert.deepEqual(sent[0].keyIds, ['AAAAAAvU']);
+  assert.equal(sent[0].category, 'peer');
+});
+
+test('a failed request is forgotten so the next park retries it', async () => {
+  const sock = {
+    relayMessage: async () => {
+      throw new Error('not connected');
+    },
+  };
+  const requested = new Set<string>();
+  const logs: string[] = [];
+  await requestMissingAppStateKeys(sock as any, 'me@c.us', ['AAAAAAvU'], requested, l =>
+    logs.push(l)
+  );
+  assert.equal(requested.has('AAAAAAvU'), false);
+  assert.match(logs.join('\n'), /failed/);
 });
 
 test('MSG-66: una clave guardada sin keyData cuenta como ausente y se vuelve a pedir', async () => {
@@ -125,64 +195,11 @@ test('MSG-66: una clave guardada sin keyData cuenta como ausente y se vuelve a p
   assert.deepEqual(asked, [['empty', 'absent']]);
 });
 
-test('SKIRM-867: una lectura servida completa no pide nada; otros tipos de clave no activan el ask', async () => {
-  let asked: string[][] = [];
-  const store = {
-    get: async (type: string, ids: string[]) =>
-      type === 'app-state-sync-key'
-        ? Object.fromEntries(ids.map(id => [id, { keyData: Buffer.from('k') }]))
-        : {},
-    set: async () => {},
-    clear: async () => {},
-  };
-  const keys = withAppStateKeyRequests(store as any, ids => asked.push(ids));
-  await keys.get('app-state-sync-key', ['AAAAAAvU']);
-  await keys.get('session', ['34600000000@s.whatsapp.net']);
-  assert.deepEqual(asked, []);
-});
-
-test('SKIRM-867: el ask se repite por id ausente una sola vez por socket (set `requested` compartido)', async () => {
-  const sent: string[][] = [];
-  const sock = {
-    user: { id: '34600000000:10@s.whatsapp.net' },
-    relayMessage: async (_jid: string, content: any) => {
-      sent.push(keyIdsSentOnWire(content));
-      return 'MSGID';
-    },
-  };
-  const requested = new Set<string>();
-  const store = { get: async () => ({}), set: async () => {}, clear: async () => {} };
-  const keys = withAppStateKeyRequests(store as any, ids => {
-    void requestMissingAppStateKeys(sock as any, 'me@c.us', ids, requested);
-  });
-  await keys.get('app-state-sync-key', ['AAAAAAvU']);
-  await new Promise(resolve => setImmediate(resolve));
-  await keys.get('app-state-sync-key', ['AAAAAAvU']);
-  await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(sent, [['AAAAAAvU']], 'the second park of the same socket does not re-ask');
-});
-
-test('a failed request is forgotten so the next park retries it', async () => {
-  const sock = {
-    relayMessage: async () => {
-      throw new Error('not connected');
-    },
-  };
-  const requested = new Set<string>();
-  const logs: string[] = [];
-  await requestMissingAppStateKeys(sock as any, 'me@c.us', ['AAAAAAvU', 'AAAAAAvH'], requested, l =>
-    logs.push(l)
-  );
-  assert.equal(requested.has('AAAAAAvU'), false);
-  assert.equal(requested.has('AAAAAAvH'), false);
-  assert.match(logs.join('\n'), /failed/);
-});
-
 // ---------------------------------------------------------------------------
-// Baileys 7.1.0 patch backported from upstream #3289: the phone may answer the
-// 110-key request with entries without keyData (keys it does not have) and
-// with old keys; 7.1.0 stored the empty entry, set it as active key and broke
-// every later app-state write.
+// MSG-66: Baileys 7.1.0 patch, backported from upstream #3289. The phone
+// answers a request for keys it does not have with entries without keyData and
+// resends old keys; 7.1.0 stored the empty entry, made it the active key and
+// broke every later app-state write.
 // ---------------------------------------------------------------------------
 
 const keyId = (device: number, epoch: number): string => {

@@ -480,11 +480,14 @@ images:
   # caracteres) y USER_NOT_MUTUAL_CONTACT como missing en moderacion (PR #744). Digest con crane.
   # INFRA-1950 24-12: v1.3.284 -> v1.3.286 (run 51472085025, deploy/prod@2db4ab90, build GREEN): respaldo
   # personal tambien por id y causa real cuando ninguna cuenta da foto (PR #751). Digest con crane.
-  # INFRA-2496 01-01: v1.3.286 -> v1.3.312 (run 53066675138, deploy/prod@423a3b9b, build GREEN): sin
+  # INFRA-2496 01-01: v1.3.286 -> v1.3.312 (run 53066675138, deploy/prod@423a3b9b, deploy GREEN): sin
   # escrituras a miembros sin decision de Dani; IA en initContainer sin credenciales; guia sin video. Digest con crane.
+  # INFRA-2496 01-01: v1.3.312 -> v1.3.317 (run 53117856216, deploy/prod@6d269dfb, build GREEN): la
+  # pasada espera /health connected:true de ambos conectores y reintenta un fetch fallido con su causa (PR #835).
+  # Digest comprobado con crane. v1.3.316 lo publico antes el release de INFRA-2499 (run 53113931321).
   - name: harbor.e-dani.com/homelab/whatsappmcp-sauvage-verificacion
-    newTag: v1.3.312
-    digest: sha256:0744449c3736f50222212d1f0c3c7acfd371d0aed117220217bb1dc68397b156
+    newTag: v1.3.317
+    digest: sha256:13fb9d200c832f843438b4ee2bf868a9a071298975591ee763448025f6f64ab9
   # INFRA-2497 (INFRA-2499): web de Sauvage para admins (Deployments sauvage-admin y
   # sauvage-admin-worker, ambos la misma imagen). El base la deja en :latest (no existe en
   # Harbor); este bloque es su pin. Nace con tag y SIN digest (la imagen no existia hasta el
@@ -492,6 +495,8 @@ images:
   # telegram-connector (PR #831), asi que el release se despacho con v1.3.315 (run 53101290710,
   # deploy/prod@1c4667c9, GREEN). Digest comprobado en Harbor (crane digest). Runbook:
   # docs/sauvage-admin.md.
+  # v1.3.316 (PR #834): la allowlist manda sobre Luca; botón de menú solo a quien
+  # esté autorizado y se devuelve a default al dejar de estarlo.
   - name: harbor.e-dani.com/homelab/whatsappmcp-sauvage-admin
-    newTag: v1.3.315
-    digest: sha256:15b08564ac778d1e0c1e55e26e98f15f057c5b8b94690a151eaf4d2b243a5c97
+    newTag: v1.3.316
+    digest: sha256:5e78d77f24fbeff3b873bc32902dadcfdd94c9622ebf30b04c30f9e86d061f3d
