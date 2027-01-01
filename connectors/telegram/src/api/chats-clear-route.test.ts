@@ -19,11 +19,20 @@ afterEach(() => {
 class ClearMtcute {
   calls: Array<[string, unknown]> = [];
   peer: Record<string, unknown> = { _: 'inputPeerUser', userId: 5550001, accessHash: 1 };
+  fallosResolve = 0;
   withParams() {
     return this;
   }
   async resolvePeer(peer: unknown) {
     this.calls.push(['resolvePeer', peer]);
+    if (this.fallosResolve > 0) {
+      this.fallosResolve -= 1;
+      throw new Error('Telegram rejected the edit (PEER_ID_INVALID)');
+    }
+    return this.peer;
+  }
+  async getPeer(peer: unknown) {
+    this.calls.push(['getPeer', peer]);
     return this.peer;
   }
   async deleteHistory(peer: unknown, params: unknown) {
@@ -87,4 +96,21 @@ test('clearChat registra el actor en el log, como el conector de WhatsApp', asyn
     confirmed: true,
   });
   assert.ok(lines.some(l => l === 'Chat clear 5550001 by dani'), JSON.stringify(lines));
+});
+
+test('clearChat calienta la caché de inputs con getPeer si resolvePeer lanza PEER_ID_INVALID', async () => {
+  const fake = new ClearMtcute();
+  fake.fallosResolve = 1;
+  const wrapper = wrapperWith(fake);
+  assert.deepEqual(await wrapper.clearChat('5550001'), {
+    chatId: '5550001',
+    cleared: true,
+    confirmed: true,
+  });
+  assert.deepEqual(
+    fake.calls.map(c => c[0]),
+    ['resolvePeer', 'getPeer', 'resolvePeer', 'deleteHistory']
+  );
+  assert.deepEqual(fake.calls[1][1], fake.calls[0][1], 'getPeer recibe el mismo peer que resolvePeer');
+  assert.deepEqual(fake.calls[3], ['deleteHistory', [fake.peer, { mode: 'clear' }]]);
 });

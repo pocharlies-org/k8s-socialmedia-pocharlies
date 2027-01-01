@@ -1924,7 +1924,20 @@ export class TelegramClientWrapper extends EventEmitter {
     const result = await withDownloadDeadline(async signal => {
       const client = this.actionClient(signal);
       try {
-        const peer = await client.resolvePeer(toMtcutePeer(chatId));
+        // SC-1500/DGX-2081 como sendPoll: resolvePeer con la caché de inputs fría lanza
+        // "is not found in local cache" o PEER_ID_INVALID; getPeer la reindexa desde la API
+        // y el reintento de resolvePeer ya la encuentra (QA en vivo: un grupo fallaba con
+        // PEER_ID_INVALID). Cualquier otro error sale como peerActionError, igual que antes.
+        let peer: any;
+        try {
+          peer = await client.resolvePeer(toMtcutePeer(chatId));
+        } catch (e) {
+          const s = String(e);
+          if (!s.includes('is not found in local cache') && !s.includes('PEER_ID_INVALID')) throw e;
+          this.logger.warn(`clearChat: reindexing input cache for peer ${chatId} via API`);
+          await client.getPeer(toMtcutePeer(chatId));
+          peer = await client.resolvePeer(toMtcutePeer(chatId));
+        }
         await client.deleteHistory(peer, { mode: 'clear' });
       } catch (e) {
         throw peerActionError(e, 'telegram clear chat');
