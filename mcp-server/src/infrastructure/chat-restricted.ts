@@ -3,8 +3,8 @@
  * difunde a todos los iPhone de Messages+ sin decir a qué dispositivo va: si el chat
  * está restringido en alguno, el aviso sale sin nombre ni texto para todos (fail-closed).
  *
- * Sin la migración 064 (tabla ausente) o si la consulta falla se comporta como antes
- * (false, aviso normal) y se loggea: es comodidad, no seguridad.
+ * Sin la migración 064 (tabla ausente) se comporta como antes (false, aviso normal).
+ * Ante cualquier otro error de BD falla cerrado (true): el aviso sale sin nombre ni texto.
  */
 import { Pool } from 'pg';
 
@@ -25,7 +25,8 @@ export async function chatRestringidoParaAvisos(
     );
     return rows[0]?.restringido === true;
   } catch (e) {
-    logger?.warn(`restringido ${chatId}: ${String(e)}; se manda el aviso normal`);
-    return false;
+    if ((e as { code?: string })?.code === '42P01') return false; // sin la tabla (migración 064)
+    logger?.warn(`restringido ${chatId}: ${String(e)}; el aviso sale sin nombre ni texto`);
+    return true;
   }
 }

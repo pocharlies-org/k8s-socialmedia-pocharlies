@@ -96,7 +96,7 @@ async function main(): Promise<void> {
       continue;
     }
     // MSG-65: chat restringido en algún dispositivo = resumen sin nombre ni texto (tampoco al LLM).
-    const restringido = await chatRestringidoParaAvisos(chat_id, pool);
+    const restringido = await chatRestringidoParaAvisos(chat_id, pool, console);
     const conv = await pool.query('SELECT id, name FROM conversations WHERE external_id = $1', [
       chat_id,
     ]);
