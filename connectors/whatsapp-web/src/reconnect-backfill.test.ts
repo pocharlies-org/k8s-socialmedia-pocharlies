@@ -63,7 +63,7 @@ test('reconnect backfill caps total volume at MAX_MESSAGES in batches of <=50, f
   const restoreEnv = useBackfillEnv({
     CONNECTOR_ACCOUNT: 'professional',
     WA_RECONNECT_BACKFILL_MAX_MESSAGES: '120',
-    WA_RECONNECT_BACKFILL_BATCH_TIMEOUT_MS: '5',
+    WA_RECONNECT_BACKFILL_BATCH_TIMEOUT_MS: '5000',
   });
   resetDurableStoreStateForTests();
   const fetchCalls: FetchCall[] = [];
