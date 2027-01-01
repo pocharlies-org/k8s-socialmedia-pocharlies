@@ -1,0 +1,57 @@
+// Cliente de la web hacia el proceso interno (INFRA-2497). La web no tiene
+// token del bot ni secreto de conectores: todo eso vive en el worker.
+import { fetchWithTimeout } from './http.mjs';
+
+export class WorkerClient {
+  constructor({ baseUrl, token }) {
+    this.baseUrl = baseUrl;
+    this.token = token;
+  }
+
+  async call(path, { method = 'POST', body, timeoutMs = 10000 } = {}) {
+    const res = await fetchWithTimeout(
+      `${this.baseUrl}${path}`,
+      {
+        method,
+        headers: {
+          Authorization: `Bearer ${this.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      },
+      timeoutMs
+    );
+    const text = await res.text();
+    let json = null;
+    try {
+      json = text ? JSON.parse(text) : null;
+    } catch {
+      json = null;
+    }
+    return { status: res.status, json };
+  }
+
+  async verifyLogin(payload) {
+    const r = await this.call('/internal/verify-login', { body: payload });
+    if (r.status !== 200 || !r.json) throw new Error(`worker verify-login ${r.status}`);
+    return r.json;
+  }
+
+  async checkAdmin(userId) {
+    const r = await this.call('/internal/check-admin', { body: { userId } });
+    if (r.status !== 200 || !r.json) throw new Error(`worker check-admin ${r.status}`);
+    return r.json;
+  }
+
+  async getPhoto(userId) {
+    const res = await fetchWithTimeout(
+      `${this.baseUrl}/internal/photo/${encodeURIComponent(userId)}`,
+      { method: 'GET', headers: { Authorization: `Bearer ${this.token}` } },
+      12000
+    );
+    if (res.status !== 200) return { status: res.status === 404 ? 404 : 502, contentType: null, body: null };
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > 6 * 1024 * 1024) return { status: 404, contentType: null, body: null };
+    return { status: 200, contentType: res.headers.get('content-type') || 'image/jpeg', body: buf };
+  }
+}

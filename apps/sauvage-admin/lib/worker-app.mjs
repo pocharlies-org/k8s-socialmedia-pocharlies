@@ -1,0 +1,204 @@
+// Proceso interno de Sauvage (INFRA-2497). No tiene entrada desde internet:
+// solo lo alcanza la web por la red del namespace con SAUVAGE_INTERNAL_TOKEN.
+// Es el único que lleva TELEGRAM_BOT_TOKEN y CONNECTOR_SHARED_SECRET.
+import { createHmac } from 'node:crypto';
+import { HttpError, readJson, send } from './http.mjs';
+import { safeEqual } from './security.mjs';
+import { isEntitled, parseAllowedIds, verifyInitData, verifyWidget } from './verify-telegram.mjs';
+
+const JSON_HEADERS = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
+
+function json(res, status, obj) {
+  return send(res, status, JSON_HEADERS, JSON.stringify(obj));
+}
+
+export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () => Date.now(), log = console }) {
+  const allowedIds = parseAllowedIds(cfg.allowedIdsRaw);
+  let adminCache = { ids: new Set(), at: 0, ok: false };
+  const photoCache = new Map(); // userId -> {at, contentType, body}
+
+  async function doFetch(url, options, timeoutMs) {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      return await fetchImpl(url, { ...options, signal: ctrl.signal });
+    } finally {
+      clearTimeout(t);
+    }
+  }
+
+  async function fetchAdminIds() {
+    const age = now() - adminCache.at;
+    if (adminCache.ok && age < cfg.adminCacheSeconds * 1000) return adminCache.ids;
+    try {
+      const u = `https://api.telegram.org/bot${cfg.telegramBotToken}/getChatAdministrators?chat_id=${encodeURIComponent(cfg.verifiedChatId)}`;
+      const res = await doFetch(u, { method: 'GET' }, 8000);
+      const data = await res.json();
+      if (!res.ok || !data?.ok || !Array.isArray(data.result)) throw new Error(data?.description || `http ${res.status}`);
+      const ids = new Set();
+      for (const m of data.result) {
+        const uid = m?.user?.id;
+        if (!Number.isSafeInteger(uid) || uid <= 0) continue;
+        if (m.user.is_bot) continue;
+        ids.add(uid);
+      }
+      adminCache = { ids, at: now(), ok: true };
+      return ids;
+    } catch (e) {
+      log.error(`getChatAdministrators falló: ${e.message}`);
+      // Fail-closed salvo caché reciente (≤ 10 min): si no se sabe quién es
+      // admin, no entra nadie.
+      if (adminCache.ok && now() - adminCache.at < 10 * 60 * 1000) return adminCache.ids;
+      throw new HttpError(503, 'admins_unavailable');
+    }
+  }
+
+  async function connectorGet(baseUrl, path) {
+    const ts = String(Math.floor(now() / 1000));
+    const sig = createHmac('sha256', cfg.connectorSecret).update(`${ts}:{}`).digest('hex');
+    const res = await doFetch(
+      `${baseUrl}${path}`,
+      { method: 'GET', headers: { 'x-connector-signature': `sha256=${sig}`, 'x-connector-timestamp': ts } },
+      10000
+    );
+    const text = await res.text();
+    let jsonBody = null;
+    try {
+      jsonBody = text ? JSON.parse(text) : null;
+    } catch {
+      jsonBody = null;
+    }
+    return { status: res.status, json: jsonBody };
+  }
+
+  async function fetchParticipants() {
+    const out = [];
+    const limit = 200;
+    for (let offset = 0, pages = 0; pages < 25; pages++) {
+      const r = await connectorGet(
+        cfg.connectorProUrl,
+        `/api/v1/chats/${encodeURIComponent(cfg.verifiedChatId)}/participants?limit=${limit}&offset=${offset}`
+      );
+      if (r.status !== 200 || !r.json || !Array.isArray(r.json.participants)) {
+        throw new HttpError(502, `participants ${r.status}`);
+      }
+      const page = r.json.participants;
+      for (const p of page) {
+        const id = String(p.id ?? '').trim();
+        if (!/^\d+$/.test(id)) continue;
+        const displayName = [p.firstName, p.lastName].filter(Boolean).join(' ').trim() || null;
+        out.push({ id, username: p.username || null, displayName, isBot: Boolean(p.isBot) });
+      }
+      const total = Number(r.json.count || 0);
+      offset += page.length;
+      if (page.length < limit || (total && offset >= total)) break;
+    }
+    return out;
+  }
+
+  async function refreshMembers() {
+    const [participants, admins] = await Promise.all([
+      fetchParticipants(),
+      fetchAdminIds().catch(() => new Set()),
+    ]);
+    for (const p of participants) p.isAdmin = admins.has(Number(p.id));
+    await store.replaceMembers(participants);
+    log.log(`members refresh: ${participants.length} miembros, ${admins.size} admins`);
+    return { members: participants.length, admins: admins.size };
+  }
+
+  async function fetchPhoto(userId) {
+    const hit = photoCache.get(userId);
+    if (hit && now() - hit.at < 5 * 60 * 1000) return hit;
+    for (const base of [cfg.connectorProUrl, cfg.connectorPersonalUrl]) {
+      try {
+        const r = await connectorGet(base, `/api/v1/peers/${encodeURIComponent(userId)}/photos?limit=1`);
+        if (r.status !== 200 || !r.json || !Array.isArray(r.json.photos) || !r.json.photos.length) continue;
+        const first = r.json.photos[0];
+        if (typeof first?.data !== 'string' || first.data.length > 8 * 1024 * 1024) continue;
+        const body = Buffer.from(first.data, 'base64');
+        if (!body.length || body.length > 6 * 1024 * 1024) continue;
+        const contentType = String(r.json.contentType || 'image/jpeg');
+        if (!contentType.startsWith('image/')) continue;
+        const entry = { at: now(), contentType, body };
+        if (photoCache.size >= 300) photoCache.delete(photoCache.keys().next().value);
+        photoCache.set(userId, entry);
+        return entry;
+      } catch (e) {
+        log.error(`foto ${userId} en ${base.includes('professional') ? 'professional' : 'personal'} falló: ${e.message}`);
+      }
+    }
+    return null;
+  }
+
+  return async function handle(req, res) {
+    const url = new URL(req.url, 'http://localhost');
+    const path = url.pathname;
+    const method = req.method || 'GET';
+    try {
+      if (path === '/health' && method === 'GET') return json(res, 200, { ok: true });
+      const authz = String(req.headers.authorization || '');
+      const token = authz.startsWith('Bearer ') ? authz.slice(7) : '';
+      if (!cfg.internalToken || !safeEqual(token, cfg.internalToken)) {
+        return json(res, 401, { ok: false, error: 'unauthorized' });
+      }
+
+      if (path === '/internal/verify-login' && method === 'POST') {
+        const body = await readJson(req);
+        const methodWanted = body.method;
+        let verified;
+        if (methodWanted === 'miniapp') verified = verifyInitData(body.initData, cfg.telegramBotToken, { nowMs: now() });
+        else if (methodWanted === 'widget') verified = verifyWidget(body.fields, cfg.telegramBotToken, { nowMs: now() });
+        else return json(res, 400, { ok: false, reason: 'method' });
+        if (!verified.ok) {
+          log.log(`verify-login rechazado: ${verified.reason}`);
+          return json(res, 200, { ok: false, reason: verified.reason });
+        }
+        let admins;
+        try {
+          admins = await fetchAdminIds();
+        } catch {
+          return json(res, 503, { ok: false, reason: 'unavailable' });
+        }
+        const ent = isEntitled(verified.user.id, admins, allowedIds);
+        return json(res, 200, { ok: true, user: verified.user, allowed: ent.allowed, reason: ent.reason });
+      }
+
+      if (path === '/internal/check-admin' && method === 'POST') {
+        const body = await readJson(req);
+        let admins;
+        try {
+          admins = await fetchAdminIds();
+        } catch {
+          return json(res, 503, { ok: false, reason: 'unavailable' });
+        }
+        const ent = isEntitled(body.userId, admins, allowedIds);
+        return json(res, 200, { ok: true, allowed: ent.allowed, reason: ent.reason });
+      }
+
+      if (path === '/internal/members/refresh' && method === 'POST') {
+        try {
+          const r = await refreshMembers();
+          return json(res, 200, { ok: true, ...r });
+        } catch (e) {
+          log.error(`members refresh falló: ${e.message}`);
+          return json(res, 502, { ok: false, error: e.message });
+        }
+      }
+
+      if (path.startsWith('/internal/photo/') && method === 'GET') {
+        const id = decodeURIComponent(path.slice('/internal/photo/'.length));
+        if (!/^\d{1,20}$/.test(id)) return json(res, 400, { ok: false, error: 'bad_id' });
+        const photo = await fetchPhoto(id);
+        if (!photo) return json(res, 404, { ok: false, error: 'no_photo' });
+        return send(res, 200, { 'Content-Type': photo.contentType, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }, photo.body);
+      }
+
+      return json(res, 404, { ok: false, error: 'not_found' });
+    } catch (e) {
+      if (e instanceof HttpError) return json(res, e.status, { ok: false, error: e.message });
+      log.error(`error worker: ${e.message}`);
+      return json(res, 500, { ok: false, error: 'internal' });
+    }
+  };
+}

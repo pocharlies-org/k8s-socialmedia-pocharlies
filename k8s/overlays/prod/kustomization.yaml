@@ -21,6 +21,10 @@ patches:
   # INFRA-2496: el informe va solo al DM de Dani; sin SAUVAGE_REPORT_CHAT_ID el
   # segundo destino es el self-chat de la cuenta `personal` (chatInforme).
   - path: patch-sauvage-informe-grupo-admins.yaml
+  # INFRA-2497: web de Sauvage para admins. Entra solo Dani (33285833) hasta que
+  # el operador cambie SAUVAGE_ADMIN_ALLOWED_IDS; el resto de la allowlist es
+  # getChatAdministrators en vivo + Luca (670221471) en el worker.
+  - path: patch-sauvage-admin.yaml
   # SC-4836: leen CONNECTOR_SHARED_SECRET por env; Reloader los reinicia cuando su Secret cambia
   # (31-10 una rotación no llegó a los pods hasta un rollout restart manual).
   - target:

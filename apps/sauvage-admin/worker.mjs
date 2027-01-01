@@ -1,0 +1,58 @@
+// Arranque del proceso interno de Sauvage (INFRA-2497).
+import { createServer } from 'node:http';
+import { parseEnv } from './lib/config.mjs';
+import { makePool, Store } from './lib/store.mjs';
+import { createWorkerHandler } from './lib/worker-app.mjs';
+
+const cfg = parseEnv(process.env);
+for (const [name, v] of [
+  ['DATABASE_URL', cfg.databaseUrl],
+  ['SAUVAGE_INTERNAL_TOKEN', cfg.internalToken],
+  ['TELEGRAM_BOT_TOKEN', cfg.telegramBotToken],
+  ['CONNECTOR_SHARED_SECRET', cfg.connectorSecret],
+]) {
+  if (!v) {
+    console.error(`${name} vacío`);
+    process.exit(1);
+  }
+}
+const pool = makePool(cfg.databaseUrl);
+const store = new Store(pool);
+const handler = createWorkerHandler({ cfg, store });
+
+const server = createServer((req, res) => {
+  handler(req, res).catch(e => {
+    console.error(`error no controlado: ${e.message}`);
+    if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: false, error: 'internal' }));
+  });
+});
+server.listen(cfg.port, '0.0.0.0', () => {
+  console.log(`sauvage-admin worker escuchando en :${cfg.port}`);
+});
+
+// Refresco periódico de miembros del verificado (nombre y admin para la web).
+async function refresh() {
+  try {
+    const r = await fetch(`http://127.0.0.1:${cfg.port}/internal/members/refresh`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${cfg.internalToken}`, 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    if (!r.ok) console.error(`members refresh respondió ${r.status}`);
+  } catch (e) {
+    console.error(`members refresh: ${e.message}`);
+  }
+}
+const every = Math.max(5, cfg.membersRefreshMinutes) * 60 * 1000;
+const timer = setInterval(refresh, every);
+timer.unref();
+setTimeout(refresh, 1500).unref();
+
+for (const sig of ['SIGTERM', 'SIGINT']) {
+  process.on(sig, () => {
+    clearInterval(timer);
+    server.close(() => pool.end().finally(() => process.exit(0)));
+    setTimeout(() => process.exit(0), 5000).unref();
+  });
+}

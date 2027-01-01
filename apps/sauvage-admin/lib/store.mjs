@@ -1,0 +1,241 @@
+// Acceso a Postgres con el rol propio `sauvage_admin` (INFRA-2497).
+// Solo usa las vistas filtradas por los dos grupos de Sauvage
+// (`sauvage_messages`, `sauvage_latest_verdicts`, `sauvage_actions`,
+// `sauvage_pasadas`) y sus tablas propias. Nunca toca `messages` ni otras.
+import pg from 'pg';
+import { telegramIdFromSender, chatKindFromConversation, VERIFIED_CHAT_ID, OPEN_CHAT_ID } from './decisions.mjs';
+
+const { Pool } = pg;
+
+export function makePool(databaseUrl) {
+  if (!databaseUrl) throw new Error('DATABASE_URL vacío');
+  return new Pool({ connectionString: databaseUrl, max: 5, idleTimeoutMillis: 30000, connectionTimeoutMillis: 10000 });
+}
+
+export class Store {
+  constructor(pool) {
+    this.pool = pool;
+  }
+
+  async q(sql, params = []) {
+    return this.pool.query(sql, params);
+  }
+
+  // ---- Sesiones ----
+  async createSession({ idHash, userId, username, displayName, method, ip, userAgent, ttlHours }) {
+    await this.q(
+      `INSERT INTO sauvage_admin_sessions (id, telegram_user_id, username, display_name, login_method, expires_at, ip, user_agent)
+       VALUES ($1, $2, $3, $4, $5, now() + ($6 || ' hours')::interval, $7, $8)`,
+      [idHash, userId, username, displayName, method, String(ttlHours), ip, userAgent]
+    );
+  }
+
+  async getSession(idHash) {
+    const { rows } = await this.q(
+      `SELECT id, telegram_user_id, username, display_name, login_method, created_at, last_seen_at, expires_at
+         FROM sauvage_admin_sessions
+        WHERE id = $1 AND revoked_at IS NULL AND expires_at > now()`,
+      [idHash]
+    );
+    return rows[0] || null;
+  }
+
+  async touchSession(idHash) {
+    await this.q(`UPDATE sauvage_admin_sessions SET last_seen_at = now() WHERE id = $1`, [idHash]);
+  }
+
+  async revokeSession(idHash) {
+    await this.q(`UPDATE sauvage_admin_sessions SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL`, [idHash]);
+  }
+
+  // ---- Registro ----
+  async logAccess({ userId = null, method, path, status, ip = null, userAgent = null, detail = null }) {
+    try {
+      await this.q(
+        `INSERT INTO sauvage_admin_access_log (telegram_user_id, method, path, status, ip, user_agent, detail)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [userId, method, path, status, ip, userAgent, detail]
+      );
+    } catch (e) {
+      console.error(`access log falló: ${e.message}`);
+    }
+  }
+
+  async logAudit({ actorId, actorUsername, actorName, action, targetUserId = null, detail = {} }) {
+    await this.q(
+      `INSERT INTO sauvage_admin_audit (actor_telegram_id, actor_username, actor_name, action, target_user_id, detail)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+      [actorId, actorUsername, actorName, action, targetUserId, JSON.stringify(detail)]
+    );
+  }
+
+  // ---- Ajustes ----
+  async getSetting(key) {
+    const { rows } = await this.q(`SELECT value, updated_at, updated_by FROM sauvage_admin_settings WHERE key = $1`, [key]);
+    return rows[0] || null;
+  }
+
+  async setSetting(key, value, updatedBy) {
+    await this.q(
+      `INSERT INTO sauvage_admin_settings (key, value, updated_at, updated_by)
+       VALUES ($1, $2::jsonb, now(), $3)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now(), updated_by = EXCLUDED.updated_by`,
+      [key, JSON.stringify(value), updatedBy]
+    );
+  }
+
+  // ---- Lecturas de Sauvage (vistas) ----
+  async getLastPasada() {
+    const { rows } = await this.q(`SELECT max(pasada_at) AS at FROM sauvage_pasadas WHERE account = 'professional'`);
+    return rows[0]?.at || null;
+  }
+
+  async getMembers() {
+    const { rows } = await this.q(
+      `SELECT user_id, username, display_name, is_bot, is_admin, fetched_at
+         FROM sauvage_members_cache ORDER BY display_name NULLS LAST, user_id`
+    );
+    const map = new Map();
+    for (const r of rows) map.set(String(r.user_id), { ...r, user_id: String(r.user_id) });
+    return map;
+  }
+
+  async getLatestVerdicts() {
+    const { rows } = await this.q(`SELECT user_id, verdict, audited_at FROM sauvage_latest_verdicts`);
+    const map = new Map();
+    for (const r of rows) map.set(String(r.user_id), { verdict: r.verdict, audited_at: r.audited_at });
+    return map;
+  }
+
+  async getActionsFor(userIds) {
+    const map = new Map();
+    if (!userIds.length) return map;
+    const { rows } = await this.q(
+      `SELECT user_id, action, at, confirmed, motivo FROM sauvage_actions WHERE user_id = ANY($1::text[]) ORDER BY user_id, at`,
+      [userIds.map(String)]
+    );
+    for (const r of rows) {
+      const id = String(r.user_id);
+      if (!map.has(id)) map.set(id, []);
+      map.get(id).push({ action: r.action, at: new Date(r.at).toISOString(), confirmed: Boolean(r.confirmed), motivo: r.motivo });
+    }
+    return map;
+  }
+
+  /**
+   * Ids que se han presentado: tema 906 del verificado o tema 3 del abierto.
+   * Un tema de presentación en el grupo que no toca no cuenta.
+   */
+  async getPresenters() {
+    const { rows } = await this.q(
+      `SELECT DISTINCT sender_wa_id
+         FROM sauvage_messages
+        WHERE ((conversation_id LIKE '%' || $1 AND topic_id = '906')
+            OR (conversation_id LIKE '%' || $2 AND topic_id = '3'))
+          AND is_deleted = false
+          AND sender_wa_id IS NOT NULL
+          AND coalesce(trim(content), '') <> ''`,
+      [VERIFIED_CHAT_ID, OPEN_CHAT_ID]
+    );
+    const out = new Set();
+    for (const r of rows) {
+      const id = telegramIdFromSender(r.sender_wa_id);
+      if (id) out.add(id);
+    }
+    return out;
+  }
+
+  async getExemptions(kind = 'presentacion') {
+    const { rows } = await this.q(
+      `SELECT user_id, kind, reason, created_at, created_by FROM sauvage_admin_exemptions WHERE kind = $1`,
+      [kind]
+    );
+    return rows.map(r => ({ ...r, user_id: String(r.user_id) }));
+  }
+
+  /** Cuenta de mensajes de ayer (Europe/Madrid) por grupo. */
+  async getYesterdayCounts() {
+    const { rows } = await this.q(
+      `WITH bounds AS (
+         SELECT date_trunc('day', now() AT TIME ZONE 'Europe/Madrid') AT TIME ZONE 'Europe/Madrid' AS hoy_inicio
+       )
+       SELECT conversation_id, count(*)::int AS n
+         FROM sauvage_messages, bounds
+        WHERE wa_timestamp >= bounds.hoy_inicio - interval '1 day'
+          AND wa_timestamp < bounds.hoy_inicio
+          AND is_deleted = false
+        GROUP BY conversation_id`
+    );
+    const out = { verified: 0, open: 0, total: 0 };
+    for (const r of rows) {
+      const kind = chatKindFromConversation(r.conversation_id);
+      if (kind === 'verified') out.verified += Number(r.n);
+      else if (kind === 'open') out.open += Number(r.n);
+      out.total += Number(r.n);
+    }
+    return out;
+  }
+
+  /** Da de alta la línea base de presentación: exime a los miembros actuales. */
+  async setPresentationBaseline({ memberIds, actorId, actorUsername, actorName }) {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      let inserted = 0;
+      for (const id of memberIds) {
+        const r = await client.query(
+          `INSERT INTO sauvage_admin_exemptions (user_id, kind, reason, created_by)
+           VALUES ($1, 'presentacion', 'se quedan los de ahora', $2)
+           ON CONFLICT (user_id, kind) DO NOTHING`,
+          [id, actorId]
+        );
+        inserted += r.rowCount || 0;
+      }
+      await client.query(
+        `INSERT INTO sauvage_admin_settings (key, value, updated_at, updated_by)
+         VALUES ('presentacion_baseline', $1::jsonb, now(), $2)
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now(), updated_by = EXCLUDED.updated_by`,
+        [JSON.stringify({ at: new Date().toISOString(), by: actorId, by_name: actorName, count: memberIds.length }), actorId]
+      );
+      await client.query(
+        `INSERT INTO sauvage_admin_audit (actor_telegram_id, actor_username, actor_name, action, detail)
+         VALUES ($1, $2, $3, 'presentacion_baseline', $4::jsonb)`,
+        [actorId, actorUsername, actorName, JSON.stringify({ count: memberIds.length, inserted })]
+      );
+      await client.query('COMMIT');
+      return { count: memberIds.length, inserted };
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+
+  /** Guarda la instantánea de miembros (worker). */
+  async replaceMembers(members) {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('DELETE FROM sauvage_members_cache');
+      for (const m of members) {
+        await client.query(
+          `INSERT INTO sauvage_members_cache (user_id, username, display_name, is_bot, is_admin, fetched_at)
+           VALUES ($1, $2, $3, $4, $5, now())`,
+          [m.id, m.username || null, m.displayName || null, Boolean(m.isBot), Boolean(m.isAdmin)]
+        );
+      }
+      await client.query('COMMIT');
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+
+  async getMembersFetchedAt() {
+    const { rows } = await this.q(`SELECT max(fetched_at) AS at FROM sauvage_members_cache`);
+    return rows[0]?.at || null;
+  }
+}

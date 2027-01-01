@@ -25,6 +25,8 @@ resources:
   - networkpolicy-social-pairing.yaml
   # INFRA-745: CronJob diario de verificacion facial del grupo Sauvage (A).
   - sauvage-verificacion.yaml
+  # INFRA-2497: web de Sauvage para los admins (web + worker interno).
+  - sauvage-admin.yaml
 
 # SC-1144 fase 2: la tabla de vinculos sub->cuentas vive en
 # social-identity-bindings.yaml (el fichero checked-in es el trace GitOps: cada

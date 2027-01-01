@@ -1,0 +1,32 @@
+# INFRA-2497 — quién puede entrar en la web de Sauvage en producción.
+#
+# Hasta que el operador lo pida, solo Dani (33285833): la comprobación en vivo
+# de admin del grupo verificado (getChatAdministrators) más Luca (670221471)
+# sigue haciéndose siempre en el worker; esta lista es un filtro extra.
+# Abrirla a los demás admins = cambiar/quitar este valor (lista separada por
+# comas de ids de Telegram). Rollback = revert de este fichero.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sauvage-admin
+  namespace: whatsapp-mcp
+spec:
+  template:
+    spec:
+      containers:
+        - name: web
+          env:
+            - { name: SAUVAGE_ADMIN_ALLOWED_IDS, value: "33285833" }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sauvage-admin-worker
+  namespace: whatsapp-mcp
+spec:
+  template:
+    spec:
+      containers:
+        - name: worker
+          env:
+            - { name: SAUVAGE_ADMIN_ALLOWED_IDS, value: "33285833" }

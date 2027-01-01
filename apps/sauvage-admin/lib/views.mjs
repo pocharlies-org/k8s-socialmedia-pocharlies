@@ -1,0 +1,249 @@
+// HTML de la web de Sauvage para admins (INFRA-2497 S1: Entrada, Hoy, Personas).
+// Todo lo que viene de Telegram o de los grupos se escapa siempre.
+import { escapeHtml as esc } from './security.mjs';
+import { icon } from './icons.mjs';
+import { formatDateTimeMadrid } from './decisions.mjs';
+
+const TABS = [
+  { key: 'hoy', label: 'Hoy', icon: 'sun' },
+  { key: 'personas', label: 'Personas', icon: 'users' },
+];
+
+export function displayNameOf(member, userId) {
+  if (member?.display_name) return member.display_name;
+  if (member?.username) return '@' + member.username;
+  return `Persona ${userId || ''}`.trim();
+}
+
+function initials(name) {
+  return String(name || '?')
+    .replace(/^@/, '')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map(w => w[0].toUpperCase())
+    .join('') || '?';
+}
+
+function photoDiv(userId, member, size = '') {
+  const name = displayNameOf(member, userId);
+  const src = `/foto/${encodeURIComponent(userId)}`;
+  return `<div class="foto ${size}" role="img" aria-label="Foto de ${esc(name)}"><img src="${src}" alt="" loading="lazy" data-iniciales="${esc(initials(name))}"></div>`;
+}
+
+export function layout({ title, body, user, current, csrf, extraHead = '' }) {
+  const nav =
+    user &&
+    `<nav class="menu dos" aria-label="Pantallas">${TABS.map(
+      t => `<a class="menu-btn" href="/${t.key}" ${current === t.key ? 'aria-current="page"' : ''}>${icon(t.icon)}${t.label}</a>`
+    ).join('')}</nav>`;
+  const cab = user
+    ? `<div class="cab"><div class="marca">Sauvage</div><div class="cuenta"><span class="apoyo">${esc(displayNameOf(user.member, user.id))}</span><form method="post" action="/logout"><input type="hidden" name="csrf" value="${esc(csrf)}"><button class="logout" type="submit" aria-label="Salir">${icon('sign-out')}Salir</button></form></div></div>`
+    : '';
+  return `<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
+<meta name="referrer" content="no-referrer">
+<title>${esc(title)} · Sauvage</title>
+<link rel="stylesheet" href="/estatico/tokens.css">
+<link rel="stylesheet" href="/estatico/componentes.css">
+<link rel="stylesheet" href="/estatico/app.css">
+<script src="/estatico/app.js" defer></script>
+${extraHead}
+</head>
+<body>
+<div id="raiz"><div class="lienzo" id="lienzo"><div class="app">${cab}<main class="cuerpo">${body}</main>${nav}</div></div></div>
+</body>
+</html>`;
+}
+
+export function entradaPage({ denied = false, botUsername, miniAppName, widgetError = false }) {
+  const aviso = denied
+    ? `<div role="alert" class="nota roja">${icon('lock-simple')}<div><b>No puedes entrar con esta cuenta.</b><p>Ahora mismo no eres admin del grupo de verificados. Si crees que es un error, habla con Luca.</p></div></div>`
+    : widgetError
+      ? `<div role="alert" class="nota roja">${icon('warning')}<div><b>No se ha podido comprobar tu cuenta.</b><p>Inténtalo otra vez en un momento.</p></div></div>`
+      : '';
+  const miniAppUrl = `https://t.me/${encodeURIComponent(botUsername)}?startapp=${encodeURIComponent(miniAppName)}`;
+  const widget = `<div class="widget" id="widget-login">
+  <script async src="https://telegram.org/js/telegram-widget.js?22" data-telegram-login="${esc(botUsername)}" data-size="large" data-radius="14" data-request-access="write" data-auth-url="/auth/widget"></script>
+  </div>`;
+  const head = `<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
+<title>Entrar · Sauvage</title>
+<link rel="stylesheet" href="/estatico/tokens.css">
+<link rel="stylesheet" href="/estatico/componentes.css">
+<link rel="stylesheet" href="/estatico/app.css">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="/estatico/app.js" defer></script>`;
+  return `<!doctype html>
+<html lang="es">
+<head>
+${head}
+</head>
+<body>
+<main class="entrada">
+  <div class="grande" aria-label="Sauvage">Sauvage</div>
+  <div class="pila gr">
+    <div id="entrada-error"></div>
+    ${aviso}
+    <h1 tabindex="-1">Decide quién se queda en el grupo</h1>
+    <p>Solo entran los admins del grupo de verificados.</p>
+    <a class="btn" id="entrar-telegram" href="${miniAppUrl}">${icon('telegram-logo')}Entrar con Telegram</a>
+    <div class="sep">o desde el ordenador</div>
+    <div class="widget-slot">${widget}</div>
+    <p class="entrada-nota">No hace falta contraseña. Nadie más ve lo que hay dentro.</p>
+  </div>
+</main>
+</body>
+</html>`;
+}
+
+export function deniedPage(cfg) {
+  return layout({
+    title: 'No puedes entrar',
+    body: `<div class="ancho pila gr"><div role="alert" class="nota roja">${icon('lock-simple')}<div><b>No puedes entrar con esta cuenta.</b><p>Ahora mismo no eres admin del grupo de verificados. Si crees que es un error, habla con Luca.</p></div></div><a class="btn" href="/entrada">Volver</a></div>`,
+    user: null,
+  });
+}
+
+function cardPhotoAndName(userId, member) {
+  const name = displayNameOf(member, userId);
+  return `<div class="quien">${photoDiv(userId, member)}<div><h2 class="nombre">${esc(name)}</h2><p class="apoyo">Verificados</p></div></div>`;
+}
+
+export function hoyPage(d) {
+  const { user, csrf, lastPasada, lastPasadaToday, cases, stays, missingCount, baseline, newMissing, yesterday, yesterdayDay } = d;
+  const sub = lastPasada
+    ? lastPasadaToday
+      ? `Repaso hecho ${esc(formatDateTimeMadrid(lastPasada))}`
+      : `Último repaso: ${esc(formatDateTimeMadrid(lastPasada))}`
+    : 'Aún no se ha hecho ningún repaso';
+
+  let tit;
+  let cuerpo = '';
+  if (!lastPasada) {
+    tit = 'Todavía no hay nada';
+    cuerpo = `<div class="nota">${icon('clock')}<div>El primer repaso se hace por la mañana. Aquí saldrá quién necesita una decisión.</div></div>`;
+  } else {
+    const n = cases.length;
+    tit = n === 0 ? 'Hoy no hay nada que decidir' : n === 1 ? 'Falta decidir sobre una persona' : `Faltan ${n} personas por decidir`;
+    const viejo = lastPasadaToday
+      ? ''
+      : `<div class="nota ambar">${icon('clock')}<div><b>El repaso de hoy no se ha hecho.</b><p>Lo que ves es de ${esc(formatDateTimeMadrid(lastPasada))}.</p></div></div>`;
+    const tarjetas = cases
+      .map(c => {
+        const name = displayNameOf(c.member, c.userId);
+        return `<article class="tarjeta" id="c-${esc(c.userId)}">${cardPhotoAndName(c.userId, c.member)}<p class="pasa">No tiene foto de perfil.</p><a class="enlace" href="/personas?filtro=todos#p-${esc(c.userId)}">Ver su ficha</a></article>`;
+      })
+      .join('');
+    const nuevas = baseline
+      ? newMissing
+          .map(m => `<article class="tarjeta">${cardPhotoAndName(m.userId, m.member)}<p class="pasa">No consta presentación.</p><a class="enlace" href="/personas?filtro=todos#p-${esc(m.userId)}">Ver su ficha</a></article>`)
+          .join('')
+      : '';
+    const linea =
+      missingCount > 0
+        ? `<a class="nota nota-enlace" href="/personas?filtro=presentacion">${icon('users')}<div><b>${missingCount === 1 ? 'Hay una persona sin presentación' : `Hay ${missingCount} personas sin presentación`}</b><p>no consta presentación. Toca para verlas.</p></div></a>`
+        : `<div class="nota">${icon('check-circle')}<div>Todos tienen presentación.</div></div>`;
+    cuerpo = `${viejo}<div class="pila">${tarjetas}${nuevas}</div>${linea}`;
+    if (stays.size) {
+      cuerpo += `<p class="apoyo">${stays.size === 1 ? 'Una persona se queda' : `${stays.size} personas se quedan`} porque lo dijeron Luca o Dani.</p>`;
+    }
+  }
+
+  const resumen = lastPasada
+    ? `<section class="pila"><div><h2>Resumen de ayer</h2><p class="apoyo">${esc(yesterdayDay ? yesterdayDay[0].toUpperCase() + yesterdayDay.slice(1) : 'Ayer')}</p></div>
+  <div class="tarjeta"><div class="pila"><h3>Verificados</h3><p>${yesterday.verified === 0 ? 'Ayer no se escribió ningún mensaje.' : `Ayer se escribieron ${yesterday.verified} mensajes.`}</p></div></div>
+  <div class="tarjeta"><div class="pila"><h3>Sauvage Club</h3><p>${yesterday.open === 0 ? 'Ayer no se escribió ningún mensaje.' : `Ayer se escribieron ${yesterday.open} mensajes.`}</p></div></div></section>`
+    : '';
+  const privado = `<p class="apoyo privacidad">${icon('eye-slash')}<span>Aquí hay cosas privadas de la gente. No las enseñes ni las reenvíes.</span></p>`;
+
+  const body = `<div class="ancho pila gr"><header><h1 tabindex="-1">${esc(tit)}</h1><p class="apoyo">${sub}</p></header><div class="pila">${cuerpo}</div>${resumen}${privado}</div>`;
+  return layout({ title: tit, body, user, current: 'hoy', csrf });
+}
+
+function verdictTag(verdict) {
+  if (verdict === 'cara') return '<span>Con foto</span>';
+  if (verdict === 'sin_cara') return '<span class="falta">Sin foto</span>';
+  if (verdict === 'dudoso') return '<span>Foto dudosa</span>';
+  return '<span>Foto sin revisar</span>';
+}
+
+export function personasPage(d) {
+  const { user, csrf, members, latestVerdicts, presenters, exemptions, stays, baseline, filtro } = d;
+  const exMap = new Map(exemptions.map(e => [String(e.user_id), e]));
+  const baselineBy = baseline?.by_name || 'Dani';
+  const people = [];
+  for (const [userId, m] of members) {
+    if (!m || m.is_bot) continue;
+    const memberName = displayNameOf(m, userId);
+    const v = latestVerdicts.get(userId)?.verdict || null;
+    const hasPres = presenters.has(userId);
+    const exempt = exMap.has(userId);
+    const stay = stays.get(userId) || null;
+    people.push({ userId, m, name: memberName, verdict: v, hasPres, exempt, stay });
+  }
+  people.sort((a, b) => a.name.localeCompare(b.name, 'es'));
+  const filters = [
+    { key: 'todos', label: 'Todos', fn: () => true },
+    { key: 'foto', label: 'Sin foto', fn: p => p.verdict === 'sin_cara' },
+    { key: 'presentacion', label: 'Sin presentación', fn: p => !p.hasPres },
+    { key: 'queda', label: 'Se quedan', fn: p => p.stay || p.exempt },
+  ];
+  const counts = Object.fromEntries(filters.map(f => [f.key, people.filter(f.fn).length]));
+  const active = filters.find(f => f.key === filtro) ? filtro : 'todos';
+  const list = people.filter(filters.find(f => f.key === active).fn);
+
+  const rows = list
+    .map(p => {
+      const tags = [
+        verdictTag(p.verdict),
+        p.hasPres ? '<span>Con presentación</span>' : '<span class="falta">no consta presentación</span>',
+      ].join('');
+      let stayTag = '';
+      if (p.stay) stayTag = `<span class="dijo">Se queda porque lo dijo ${esc(p.stay.actor || 'un admin')}</span>`;
+      else if (p.exempt && !p.hasPres) stayTag = `<span class="dijo">Se queda porque lo dijo ${esc(baselineBy)}</span>`;
+      return `<div class="fila" id="p-${esc(p.userId)}">${photoDiv(p.userId, p.m, 'm')}<div><b>${esc(p.name)}</b><span class="sino">${tags}</span>${stayTag}</div></div>`;
+    })
+    .join('');
+
+  const chips = filters
+    .map(f => `<a class="chip" href="/personas?filtro=${f.key}" aria-pressed="${active === f.key}">${f.label} (${counts[f.key]})</a>`)
+    .join('');
+
+  const puedeBaseline = d.canBaseline && active === 'presentacion' && counts.presentacion > 0;
+  const baselineBox = puedeBaseline
+    ? baseline
+      ? ''
+      : `<form method="get" action="/personas/baseline" class="pila"><button class="btn si" type="submit">Se quedan todos los de ahora</button><p class="apoyo">Los ${counts.presentacion} que no constan presentados dejan de salir pendientes. Después solo saldrán los que entren nuevos y no se presenten.</p></form>`
+    : '';
+
+  const body = `<div class="ancho pila gr"><header><h1 tabindex="-1">Personas</h1><p class="apoyo">Quién está en verificados${d.fetchedAt ? `. Datos de ${esc(formatDateTimeMadrid(d.fetchedAt))}` : ''}</p></header>
+<div class="chips">${chips}</div>
+${baselineBox}
+${list.length ? `<div class="lista">${rows}</div>` : '<p class="nota">No hay nadie así.</p>'}
+${privado()}</div>`;
+  return layout({ title: 'Personas', body, user, current: 'personas', csrf });
+}
+
+function privado() {
+  return `<p class="apoyo privacidad">${icon('eye-slash')}<span>Aquí hay cosas privadas de la gente. No las enseñes ni las reenvíes.</span></p>`;
+}
+
+export function baselineConfirmPage({ user, csrf, count }) {
+  const body = `<div class="ancho pila gr"><header><h1 tabindex="-1">¿Se quedan todos los de ahora?</h1><p class="apoyo">Personas sin presentación en verificados</p></header>
+<div class="nota ambar">${icon('warning')}<div><b>Hay ${count} personas que no constan presentadas.</b><p>Si confirmas, dejarán de salir pendientes y no se les pedirá la presentación. Después solo saldrán las que entren nuevas y no se presenten. Queda apuntado quién lo decidió.</p></div></div>
+<form method="post" action="/personas/baseline" class="pila"><input type="hidden" name="csrf" value="${esc(csrf)}"><button class="btn si" type="submit">Sí, se quedan todos los de ahora</button><a class="btn" href="/personas?filtro=presentacion">No, volver</a></form></div>`;
+  return layout({ title: 'Se quedan todos los de ahora', body, user, current: 'personas', csrf });
+}
+
+export function errorPage({ message = 'Algo ha fallado. Prueba otra vez.', status = 500 }) {
+  return layout({
+    title: 'Error',
+    body: `<div class="ancho pila gr"><div role="alert" class="nota roja">${icon('warning')}<div><b>${esc(message)}</b><p>Mira si tienes internet y prueba otra vez.</p></div></div><a class="btn" href="/hoy">Probar otra vez</a></div>`,
+    user: null,
+  });
+}

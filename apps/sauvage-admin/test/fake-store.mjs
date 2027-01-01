@@ -1,0 +1,97 @@
+// Doble en memoria del Store para las pruebas (INFRA-2497).
+export class FakeStore {
+  constructor() {
+    this.sessions = new Map();
+    this.access = [];
+    this.audit = [];
+    this.settings = new Map();
+    this.members = new Map();
+    this.verdicts = new Map();
+    this.actions = new Map();
+    this.presenters = new Set();
+    this.exemptions = [];
+    this.lastPasada = new Date('2027-01-01T07:00:00Z');
+    this.yesterday = { verified: 3, open: 10, total: 13 };
+    this.fetchedAt = new Date('2027-01-01T07:05:00Z');
+    this.membersFetchedAt = new Date('2027-01-01T07:05:00Z');
+  }
+
+  async createSession(s) {
+    this.sessions.set(s.idHash, {
+      id: s.idHash,
+      telegram_user_id: s.userId,
+      username: s.username,
+      display_name: s.displayName,
+      login_method: s.method,
+      expires_at: new Date(Date.now() + 3600_000),
+      revoked_at: null,
+      last_seen_at: new Date(),
+    });
+  }
+  async getSession(idHash) {
+    const s = this.sessions.get(idHash);
+    if (!s || s.revoked_at || s.expires_at <= new Date()) return null;
+    return s;
+  }
+  async touchSession() {}
+  async revokeSession(idHash) {
+    const s = this.sessions.get(idHash);
+    if (s) s.revoked_at = new Date();
+  }
+  async logAccess(e) {
+    this.access.push(e);
+  }
+  async logAudit(e) {
+    this.audit.push(e);
+  }
+  async getSetting(key) {
+    return this.settings.get(key) || null;
+  }
+  async setSetting(key, value, by) {
+    this.settings.set(key, { value, updated_by: by, updated_at: new Date() });
+  }
+  async getLastPasada() {
+    return this.lastPasada;
+  }
+  async getMembers() {
+    return this.members;
+  }
+  async getLatestVerdicts() {
+    return this.verdicts;
+  }
+  async getActionsFor(ids) {
+    const out = new Map();
+    for (const id of ids) if (this.actions.has(id)) out.set(String(id), this.actions.get(String(id)));
+    return out;
+  }
+  async getPresenters() {
+    return this.presenters;
+  }
+  async getExemptions(kind) {
+    return this.exemptions.filter(e => e.kind === kind);
+  }
+  async getYesterdayCounts() {
+    return this.yesterday;
+  }
+  async getMembersFetchedAt() {
+    return this.fetchedAt;
+  }
+  async setPresentationBaseline({ memberIds, actorId, actorUsername, actorName }) {
+    let inserted = 0;
+    for (const id of memberIds) {
+      if (!this.exemptions.some(e => e.user_id === id && e.kind === 'presentacion')) {
+        this.exemptions.push({ user_id: id, kind: 'presentacion', reason: 'se quedan los de ahora', created_by: actorId });
+        inserted++;
+      }
+    }
+    this.settings.set('presentacion_baseline', {
+      value: { at: new Date().toISOString(), by: actorId, by_name: actorName, count: memberIds.length },
+    });
+    this.audit.push({ actorId, actorUsername, actorName, action: 'presentacion_baseline', detail: { count: memberIds.length, inserted } });
+    return { count: memberIds.length, inserted };
+  }
+  async replaceMembers(list) {
+    this.members = new Map(list.map(m => [m.id, { user_id: m.id, display_name: m.displayName, username: m.username, is_bot: m.isBot, is_admin: m.isAdmin, fetched_at: new Date() }]));
+    this.fetchedAt = new Date();
+  }
+}

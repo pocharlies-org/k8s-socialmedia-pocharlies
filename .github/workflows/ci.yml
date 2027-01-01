@@ -134,6 +134,39 @@ jobs:
           TELEGRAM_TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/socialmedia_shared_qa
         run: pnpm exec tsx --test src/send-idempotency.test.ts
 
+  # INFRA-2497: web de Sauvage para admins. Pruebas unitarias (entrada Telegram
+  # con firmas sintéticas, permisos, decisiones, vistas) y la del rol propio
+  # `sauvage_admin` contra un Postgres desechable: con ese rol, leer otro chat
+  # da error y las vistas solo traen los dos grupos de Sauvage.
+  sauvage-admin:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: sauvage_admin_test
+          POSTGRES_USER: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d sauvage_admin_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      MIGRATION_TEST_ADMIN_DSN: postgresql://postgres@127.0.0.1:5432/sauvage_admin_test
+    defaults:
+      run:
+        working-directory: apps/sauvage-admin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/sauvage-admin/package-lock.json
+      - run: npm ci
+      - run: npm test
+
   s3-tests:
     if: ${{ !contains(github.event.head_commit.message || '', '[skip ci]') }}
     runs-on: ubuntu-latest
@@ -210,7 +243,8 @@ jobs:
           {"name":"whatsappmcp-whatsapp-open-worker","context":".","dockerfile":"workers/whatsapp-open-worker/Dockerfile"},
           {"name":"whatsappmcp-mcp-server","context":".","dockerfile":"mcp-server/Dockerfile"},
           {"name":"whatsappmcp-whatsapp-app","context":"apps/whatsapp","dockerfile":"apps/whatsapp/Dockerfile"},
-          {"name":"whatsappmcp-sauvage-verificacion","context":".","dockerfile":"sauvage-verificacion/Dockerfile"}
+          {"name":"whatsappmcp-sauvage-verificacion","context":".","dockerfile":"sauvage-verificacion/Dockerfile"},
+          {"name":"whatsappmcp-sauvage-admin","context":"apps/sauvage-admin","dockerfile":"apps/sauvage-admin/Dockerfile"}
         ]
     secrets:
       HARBOR_USER: ${{ secrets.HARBOR_USER }}
