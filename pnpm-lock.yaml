@@ -24,7 +24,7 @@ overrides:
 
 patchedDependencies:
   '@mtcute/core@0.29.7': d2afdaceb756ea1664be51c0d81374aa5c2f0701a0cb9bc7c26c33e56ab55801
-  '@whiskeysockets/baileys@7.1.0': edbf5b8dc986621af631183f01b956cf9d2fc00b49ccded7a2fb32595301bd81
+  '@whiskeysockets/baileys@7.1.0': b7ffcace05e0c65bc3331ff6d9f6284dd6ad25d2f2b1f7694f6bac56c2a12bf8
   domutils@4.1.2: 9674ba9589f0a083d41a57c7eded30ca8d4c7ead2f4aae83b499b7d4e9ebd28d
   protococktail@1.1029496320.1: 2125f27b71108a8138af3e2fa5039f42b622f7c75ce3978f7011c80984850372
 
@@ -240,7 +240,7 @@ importers:
         version: 8.20.0
       '@whiskeysockets/baileys':
         specifier: 7.1.0
-        version: 7.1.0(patch_hash=edbf5b8dc986621af631183f01b956cf9d2fc00b49ccded7a2fb32595301bd81)(better-sqlite3@11.10.0)(link-preview-js@4.0.4)(sharp@0.35.5(@types/node@22.20.1))(supports-color@8.1.1)
+        version: 7.1.0(patch_hash=b7ffcace05e0c65bc3331ff6d9f6284dd6ad25d2f2b1f7694f6bac56c2a12bf8)(better-sqlite3@11.10.0)(link-preview-js@4.0.4)(sharp@0.35.5(@types/node@22.20.1))(supports-color@8.1.1)
       express:
         specifier: ^4.18.2
         version: 4.22.2(supports-color@8.1.1)
@@ -5141,7 +5141,7 @@ snapshots:
 
   '@whiskeysockets/baileys-core@0.6.0': {}
 
-  '@whiskeysockets/baileys@7.1.0(patch_hash=edbf5b8dc986621af631183f01b956cf9d2fc00b49ccded7a2fb32595301bd81)(better-sqlite3@11.10.0)(link-preview-js@4.0.4)(sharp@0.35.5(@types/node@22.20.1))(supports-color@8.1.1)':
+  '@whiskeysockets/baileys@7.1.0(patch_hash=b7ffcace05e0c65bc3331ff6d9f6284dd6ad25d2f2b1f7694f6bac56c2a12bf8)(better-sqlite3@11.10.0)(link-preview-js@4.0.4)(sharp@0.35.5(@types/node@22.20.1))(supports-color@8.1.1)':
     dependencies:
       '@cacheable/node-cache': 1.7.6
       '@hapi/boom': 9.1.4

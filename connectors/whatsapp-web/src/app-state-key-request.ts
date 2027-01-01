@@ -17,10 +17,16 @@
  * keys.get('app-state-sync-key', ids) and throws `app-state sync key is missing` without
  * ids — the log parse silently stopped asking. The keystore read is now the seam: it is
  * the only place the missing ids are known.
+ *
+ * INFRA-2508: the 7.1.0 request never got an answer from the phone. Baileys 7.1.0 wrapped
+ * category=peer sends to our own devices in deviceSentMessage (upstream 6d0b4a923b, Dec 17:
+ * "do not wrap category=peer sends in deviceSentMessage"); the patched 7.1.0 no longer does.
+ * The shape of the ask also now matches WA Web/whatsmeow and the later upstream
+ * requestAppStateKeys (3e60fe1b84): ONE protocol message with every missing key id, sent
+ * with push_priority=high and the <meta appdata="default"/> node.
  */
 import {
   generateMessageIDV2,
-  generateWAMessageFromContent,
   proto,
   type SignalKeyStore,
 } from '@whiskeysockets/baileys';
@@ -46,7 +52,7 @@ export function withAppStateKeyRequests(
   };
 }
 
-/** Raw content never reaches the wire through `sendMessage` in Baileys rc13 (no `message`
+/** Raw content never reaches the wire through `sendMessage` in Baileys (no `message`
  * branch in generateWAMessageContent — it falls to prepareWAMessageMedia and throws
  * "Invalid media type"). Relay it the way the connector relays votes and responses. */
 export interface AppStateKeyRequestSocket {
@@ -54,14 +60,19 @@ export interface AppStateKeyRequestSocket {
   relayMessage(
     jid: string,
     content: proto.IMessage,
-    options: { messageId: string; additionalAttributes?: Record<string, string> }
+    options: {
+      messageId: string;
+      additionalAttributes?: Record<string, string>;
+      additionalNodes?: unknown[];
+    }
   ): Promise<unknown>;
 }
 
 /**
- * Ask the primary device for `keyIds`, skipping those already `requested` (the park line
- * repeats every retry cycle; a fresh socket —a reconnect— asks again, the phone may have
- * been offline). A failed request is forgotten so the next park retries it.
+ * Ask the primary device for `keyIds` in ONE APP_STATE_SYNC_KEY_REQUEST, skipping those
+ * already `requested` (the park repeats every retry cycle; a fresh socket —a reconnect—
+ * asks again, the phone may have been offline). A failed request is forgotten so the next
+ * park retries it.
  */
 export async function requestMissingAppStateKeys(
   sock: AppStateKeyRequestSocket,
@@ -70,38 +81,44 @@ export async function requestMissingAppStateKeys(
   requested: Set<string>,
   log: (line: string) => void = console.warn
 ): Promise<void> {
-  for (const id of keyIds) {
-    if (requested.has(id)) continue;
-    requested.add(id);
-    try {
-      const messageId = generateMessageIDV2(sock.user?.id);
-      const full = generateWAMessageFromContent(
+  const missing = [...new Set(keyIds)].filter(id => !requested.has(id));
+  if (!missing.length) return;
+  for (const id of missing) requested.add(id);
+  const label = missing.join(',');
+  try {
+    const messageId = generateMessageIDV2(sock.user?.id);
+    log(`app-state key ${label}: relaying request to the primary device`);
+    // category=peer skips relayMessage's device enumeration (fetchDevices on our own PN
+    // never answers here) and, with the patched relayMessage, sends the protocol message
+    // unwrapped to the primary phone. push_priority=high + <meta appdata="default"/> are
+    // what WA Web uses so the phone wakes up and answers the key request. The timeout is a
+    // guard: a stalled ask must never outlive the park cycle.
+    await Promise.race([
+      sock.relayMessage(
         primaryJid,
         {
           protocolMessage: {
             type: proto.Message.ProtocolMessage.Type.APP_STATE_SYNC_KEY_REQUEST,
-            appStateSyncKeyRequest: { keyIds: [Buffer.from(id, 'base64')] },
+            appStateSyncKeyRequest: {
+              keyIds: missing.map(id => ({ keyId: Buffer.from(id, 'base64') })),
+            },
           },
         } as proto.IMessage,
-        { messageId, userJid: sock.user?.id || primaryJid }
-      );
-      log(`app-state key ${id}: relaying request to the primary device`);
-      // category=peer skips relayMessage's device enumeration (fetchDevices on our own PN
-      // never answers here) — the same shape Baileys uses to relay PDO messages to meJid.
-      // The timeout is a guard: a stalled ask must never outlive the park cycle.
-      await Promise.race([
-        sock.relayMessage(primaryJid, full.message as proto.IMessage, {
+        {
           messageId,
-          additionalAttributes: { category: 'peer' },
-        }),
-        new Promise((_, reject) =>
-          setTimeout(() => reject(new Error('relay timeout after 30s')), 30_000).unref()
-        ),
-      ]);
-      log(`app-state key ${id} requested from the primary device`);
-    } catch (e) {
-      requested.delete(id);
-      log(`app-state key request for ${id} failed: ${e instanceof Error ? e.message : String(e)}`);
-    }
+          additionalAttributes: { category: 'peer', push_priority: 'high' },
+          additionalNodes: [{ tag: 'meta', attrs: { appdata: 'default' } }],
+        }
+      ),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('relay timeout after 30s')), 30_000).unref()
+      ),
+    ]);
+    log(`app-state key ${label} requested from the primary device`);
+  } catch (e) {
+    for (const id of missing) requested.delete(id);
+    log(
+      `app-state key request for ${label} failed: ${e instanceof Error ? e.message : String(e)}`
+    );
   }
 }
