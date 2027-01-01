@@ -1,3 +1,4 @@
+// CONTRACT: http.sauvage-admin.web.v1
 // HTML de la web de Sauvage para admins (INFRA-2497 S1: Entrada, Hoy, Personas).
 // Todo lo que viene de Telegram o de los grupos se escapa siempre.
 import { escapeHtml as esc } from './security.mjs';
@@ -61,16 +62,11 @@ ${extraHead}
 </html>`;
 }
 
-export function entradaPage({ denied = false, botUsername, miniAppName, widgetError = false }) {
+export function entradaPage({ denied = false, botUsername }) {
+  const botUrl = `https://t.me/${encodeURIComponent(botUsername)}`;
   const aviso = denied
     ? `<div role="alert" class="nota roja">${icon('lock-simple')}<div><b>No puedes entrar con esta cuenta.</b><p>Ahora mismo no eres admin del grupo de verificados. Si crees que es un error, habla con Luca.</p></div></div>`
-    : widgetError
-      ? `<div role="alert" class="nota roja">${icon('warning')}<div><b>No se ha podido comprobar tu cuenta.</b><p>Inténtalo otra vez en un momento.</p></div></div>`
-      : '';
-  const miniAppUrl = `https://t.me/${encodeURIComponent(botUsername)}/${encodeURIComponent(miniAppName)}`;
-  const widget = `<div class="widget" id="widget-login">
-  <script async src="https://telegram.org/js/telegram-widget.js?22" data-telegram-login="${esc(botUsername)}" data-size="large" data-radius="14" data-request-access="write" data-auth-url="/auth/widget"></script>
-  </div>`;
+    : '';
   const head = `<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
 <title>Entrar · Sauvage</title>
@@ -89,12 +85,12 @@ ${head}
   <div class="grande" aria-label="Sauvage">Sauvage</div>
   <div class="pila gr">
     <div id="entrada-error">${aviso}</div>
-    <h1 tabindex="-1">Mira quién está en verificados</h1>
-    <p>Solo entran los admins del grupo de verificados.</p>
-    <a class="btn" id="entrar-telegram" href="${miniAppUrl}">${icon('telegram-logo')}Entrar con Telegram</a>
-    <div class="sep">o desde el ordenador</div>
-    <div class="widget-slot">${widget}</div>
-    <p class="entrada-nota">No hace falta contraseña. Nadie más ve lo que hay dentro.</p>
+    <h1 tabindex="-1">Ábrela desde Telegram</h1>
+    <div class="pila" id="entrada-fuera">
+      <p>Mira quién está en verificados. Abre el chat con <b>@${esc(botUsername)}</b> y toca el botón de abajo; también vale Telegram de escritorio.</p>
+      <a class="btn" id="entrar-telegram" href="${botUrl}">${icon('telegram-logo')}Abrir Telegram</a>
+    </div>
+    <p class="entrada-nota">Solo entran los admins del grupo de verificados. No hace falta contraseña y nadie más ve lo que hay dentro.</p>
   </div>
 </main>
 </body>

@@ -1,3 +1,4 @@
+// CONTRACT: db.sauvage-admin.v1
 // Acceso a Postgres con el rol propio `sauvage_admin` (INFRA-2497).
 // Solo usa las vistas filtradas por los dos grupos de Sauvage
 // (`sauvage_messages`, `sauvage_latest_verdicts`, `sauvage_actions`,

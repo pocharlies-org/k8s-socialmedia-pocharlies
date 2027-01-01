@@ -4,27 +4,15 @@
 //   HMAC-SHA256("WebAppData", token del bot) sobre las líneas ordenadas
 //   "clave=valor" sin `hash` (documentación oficial de Telegram Mini Apps:
 //   Validating data received via the Mini App).
-// - Login Widget (ordenador): campos sueltos firmados con HMAC-SHA256 sobre
-//   SHA256(token del bot) (documentación oficial del Login Widget).
 // - Además del hash: `auth_date` reciente (un login viejo no vale).
 //
 // Quién entra: administradores del grupo verificado en vivo (getChatAdministrators)
-// más Luca (670221471); y una lista de permitidos opcional (en producción solo
-// Dani hasta que el operador la cambie).
+// más Luca (670221471, siempre); y una lista de permitidos opcional (en producción
+// solo Dani hasta que el operador la cambie). Luca entra aunque no esté en la lista.
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 
 export const LUCA_TELEGRAM_ID = 670221471;
 export const DANI_TELEGRAM_ID = 33285833;
-
-const WIDGET_FIELDS = new Set([
-  'id',
-  'first_name',
-  'last_name',
-  'username',
-  'photo_url',
-  'auth_date',
-  'hash',
-]);
 
 function hexEqual(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
@@ -48,26 +36,6 @@ function cleanUser(raw) {
   const last = typeof raw.last_name === 'string' ? raw.last_name.trim() : '';
   const username = typeof raw.username === 'string' && raw.username.trim() ? raw.username.trim().replace(/^@/, '') : null;
   return { id, username, name: [first, last].filter(Boolean).join(' ') || (username ? '@' + username : String(id)) };
-}
-
-/** Comprueba los campos del Login Widget de Telegram. */
-export function verifyWidget(fields, botToken, { nowMs = Date.now(), maxAgeSec = 600 } = {}) {
-  if (!fields || typeof fields !== 'object' || Array.isArray(fields)) return { ok: false, reason: 'malformed' };
-  if (typeof botToken !== 'string' || !botToken) return { ok: false, reason: 'malformed' };
-  for (const key of Object.keys(fields)) if (!WIDGET_FIELDS.has(key)) return { ok: false, reason: 'malformed' };
-  const hash = fields.hash;
-  const authDate = Number(fields.auth_date);
-  const user = cleanUser(fields);
-  if (typeof hash !== 'string' || !hash || !user || !Number.isFinite(authDate)) return { ok: false, reason: 'malformed' };
-  const lines = Object.keys(fields)
-    .filter(k => k !== 'hash' && fields[k] !== undefined && fields[k] !== null && String(fields[k]) !== '')
-    .sort()
-    .map(k => `${k}=${String(fields[k])}`);
-  const secret = createHash('sha256').update(botToken).digest();
-  const expected = createHmac('sha256', secret).update(lines.join('\n')).digest('hex');
-  if (!hexEqual(expected, hash.toLowerCase())) return { ok: false, reason: 'invalid_signature' };
-  if (!fresh(authDate, nowMs, maxAgeSec)) return { ok: false, reason: 'expired' };
-  return { ok: true, user };
 }
 
 /** Comprueba el initData de una Mini App de Telegram. */
@@ -118,11 +86,12 @@ export function parseAllowedIds(value) {
 export function isEntitled(userId, adminIds, allowedIds = []) {
   const id = Number(userId);
   if (!Number.isSafeInteger(id) || id <= 0) return { allowed: false, reason: 'malformed' };
+  if (id === LUCA_TELEGRAM_ID) return { allowed: true, reason: null };
   if (Array.isArray(allowedIds) && allowedIds.length > 0 && !allowedIds.includes(id)) {
     return { allowed: false, reason: 'not_allowed' };
   }
   const admins = adminIds instanceof Set ? adminIds : new Set((adminIds || []).map(Number));
-  if (admins.has(id) || id === LUCA_TELEGRAM_ID) return { allowed: true, reason: null };
+  if (admins.has(id)) return { allowed: true, reason: null };
   return { allowed: false, reason: 'not_admin' };
 }
 

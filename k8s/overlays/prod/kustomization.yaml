@@ -479,3 +479,10 @@ images:
   - name: harbor.e-dani.com/homelab/whatsappmcp-sauvage-verificacion
     newTag: v1.3.286
     digest: sha256:2a7bc1ed2d1db545d96e8e6f75280dd173ba3c2bb082c3a53ccb13b45e5d277e
+  # INFRA-2497 (INFRA-2499): web de Sauvage para admins (Deployments sauvage-admin y
+  # sauvage-admin-worker, ambos la misma imagen). El base la deja en :latest (no existe en
+  # Harbor); este bloque es su pin. Nace con tag y SIN digest (la imagen no existe hasta el
+  # despacho con image_tag v1.3.314); el PR de pines siguiente fija el digest (norma:
+  # tag@digest, nunca tag suelto). Runbook: docs/sauvage-admin.md.
+  - name: harbor.e-dani.com/homelab/whatsappmcp-sauvage-admin
+    newTag: v1.3.314

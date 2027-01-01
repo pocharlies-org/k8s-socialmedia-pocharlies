@@ -1,5 +1,6 @@
+// CONTRACT: http.sauvage-admin.web.v1
 // Servidor web de la administración de Sauvage (INFRA-2497 S1).
-// Entrada con Telegram (Mini App y Login Widget), Hoy y Personas. Las fotos
+// Entrada con Telegram (Mini App), Hoy y Personas. Las fotos
 // se piden al worker; la web nunca habla con los conectores.
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -145,7 +146,7 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
       actorId: user.id,
       actorUsername: user.username || null,
       actorName: user.name || null,
-      action: method === 'miniapp' ? 'login_miniapp' : 'login_widget',
+      action: 'login_miniapp',
       detail: { ip: clientIp(req) },
     });
     return cookieHeader(token, cfg.sessionTtlHours * 3600);
@@ -235,14 +236,14 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
           status = 403;
           const h = securityHeaders('text/html; charset=utf-8');
           h['Set-Cookie'] = clearCookie();
-          return send(res, 403, h, views.entradaPage({ denied: true, botUsername: cfg.botUsername, miniAppName: cfg.miniAppName }));
+          return send(res, 403, h, views.entradaPage({ denied: true, botUsername: cfg.botUsername }));
         }
         status = 200;
         return send(
           res,
           200,
           securityHeaders('text/html; charset=utf-8'),
-          views.entradaPage({ denied: url.searchParams.get('negado') === '1', widgetError: url.searchParams.get('error') === '1', botUsername: cfg.botUsername, miniAppName: cfg.miniAppName })
+          views.entradaPage({ denied: url.searchParams.get('negado') === '1', botUsername: cfg.botUsername })
         );
       }
 
@@ -277,51 +278,6 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
         const h = securityHeaders('application/json');
         h['Set-Cookie'] = cookie;
         detail = 'login:miniapp';
-        return send(res, 200, h, JSON.stringify({ ok: true, redirect: '/hoy' }));
-      }
-
-      if (path === '/auth/widget' && (method === 'GET' || method === 'POST')) {
-        if (!allowed(ipNow, 'widget', 30)) {
-          status = 429;
-          return method === 'GET' ? redirect(res, '/entrada?error=1') : send(res, 429, securityHeaders('application/json'), JSON.stringify({ ok: false, error: 'too_many_requests' }));
-        }
-        let fields;
-        if (method === 'GET') {
-          fields = Object.fromEntries(url.searchParams.entries());
-        } else {
-          const ct = String(req.headers['content-type'] || '');
-          if (ct.includes('application/x-www-form-urlencoded')) {
-            fields = Object.fromEntries((await readForm(req)).entries());
-          } else {
-            fields = await readJson(req);
-          }
-        }
-        let result;
-        try {
-          result = await worker.verifyLogin({ method: 'widget', fields });
-        } catch (e) {
-          log.error(`verify widget falló: ${e.message}`);
-          status = 503;
-          return method === 'GET' ? redirect(res, '/entrada?error=1') : send(res, 503, securityHeaders('application/json'), JSON.stringify({ ok: false, error: 'unavailable' }));
-        }
-        if (!result.ok || !result.user) {
-          status = 401;
-          if (method === 'GET') return redirect(res, '/entrada?error=1');
-          return send(res, 401, securityHeaders('application/json'), JSON.stringify({ ok: false, error: result.reason || 'invalid' }));
-        }
-        userId = result.user.id;
-        if (!result.allowed) {
-          await store.logAudit({ actorId: userId, actorUsername: result.user.username, actorName: result.user.name, action: 'login_denied', detail: { method: 'widget', reason: result.reason } });
-          status = 403;
-          if (method === 'GET') return redirect(res, '/entrada?negado=1');
-          return send(res, 403, securityHeaders('application/json'), JSON.stringify({ ok: false, error: 'not_allowed' }));
-        }
-        const cookie = await createSessionAndCookie(res, result.user, 'widget', req);
-        status = method === 'GET' ? 303 : 200;
-        detail = 'login:widget';
-        const h = securityHeaders('application/json');
-        h['Set-Cookie'] = cookie;
-        if (method === 'GET') return redirect(res, '/hoy', { 'Set-Cookie': cookie });
         return send(res, 200, h, JSON.stringify({ ok: true, redirect: '/hoy' }));
       }
 

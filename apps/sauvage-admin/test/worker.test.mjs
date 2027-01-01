@@ -21,6 +21,7 @@ function makeCfg(extra = {}) {
     verifiedChatId: '-1003365295248',
     allowedIdsRaw: String(DANI),
     adminCacheSeconds: 45,
+    publicUrl: 'https://sauvage-admin.e-dani.com',
     ...extra,
   };
 }
@@ -33,10 +34,27 @@ function signInitData(user, token = BOT_TOKEN, authDate = Math.floor(Date.now() 
   return params.toString();
 }
 
-function fakeFetch({ admins = [DANI], participants = [], photos = { pro: null, per: null }, adminFails = false } = {}) {
+function fakeFetch({ admins = [DANI], participants = [], photos = { pro: null, per: null }, adminFails = false, menu = {} } = {}) {
   const calls = [];
+  const menuState = { default: menu.default || { type: 'default' }, chats: { ...(menu.chats || {}) }, set: [] };
   const fn = async (url, opts = {}) => {
     calls.push(String(url));
+    if (String(url).includes('getChatMenuButton')) {
+      const body = opts.body ? JSON.parse(opts.body) : {};
+      if (body.chat_id === undefined) return new Response(JSON.stringify({ ok: true, result: menuState.default }), { status: 200 });
+      const id = String(body.chat_id);
+      if (menu.notFound && menu.notFound.includes(Number(body.chat_id))) {
+        return new Response(JSON.stringify({ ok: false, error_code: 400, description: 'Bad Request: chat not found' }), { status: 400 });
+      }
+      return new Response(JSON.stringify({ ok: true, result: menuState.chats[id] || { type: 'default' } }), { status: 200 });
+    }
+    if (String(url).includes('setChatMenuButton')) {
+      const body = opts.body ? JSON.parse(opts.body) : {};
+      const btn = typeof body.menu_button === 'string' ? JSON.parse(body.menu_button) : body.menu_button;
+      menuState.set.push({ chatId: Number(body.chat_id), button: btn });
+      menuState.chats[String(body.chat_id)] = btn;
+      return new Response(JSON.stringify({ ok: true, result: true }), { status: 200 });
+    }
     if (String(url).includes('api.telegram.org')) {
       if (String(url).includes('getChatAdministrators')) {
         if (adminFails) return new Response(JSON.stringify({ ok: false, description: 'boom' }), { status: 500 });
@@ -44,7 +62,7 @@ function fakeFetch({ admins = [DANI], participants = [], photos = { pro: null, p
       }
     }
     if (String(url).includes('/participants')) {
-      return new Response(JSON.stringify({ count: participants.length, participants }), { status: 200 });
+      return new Response(JSON.stringify({ total: participants.length, count: participants.length, participants }), { status: 200 });
     }
     if (String(url).includes('/photos')) {
       const which = String(url).startsWith('http://pro.test') ? 'pro' : 'per';
@@ -54,7 +72,7 @@ function fakeFetch({ admins = [DANI], participants = [], photos = { pro: null, p
     }
     return new Response('{}', { status: 404 });
   };
-  return { fn, calls };
+  return { fn, calls, menu: menuState };
 }
 
 async function withServer(cfg, store, fetchImpl, fn) {
@@ -92,25 +110,19 @@ test('worker: verify-login miniapp con lista solo Dani', async () => {
     assert.equal(dani.allowed, true);
     const luca = await (await post({ method: 'miniapp', initData: signInitData({ id: LUCA, first_name: 'L' }) })).json();
     assert.equal(luca.ok, true);
-    assert.equal(luca.allowed, false);
-    assert.equal(luca.reason, 'not_allowed');
+    assert.equal(luca.allowed, true); // Luca entra siempre, aunque la lista sea solo Dani
     const malo = await (await post({ method: 'miniapp', initData: signInitData({ id: DANI }, 'otro:TOKEN') })).json();
     assert.equal(malo.ok, false);
     assert.equal(malo.reason, 'invalid_signature');
   });
 });
 
-test('worker: verify-login widget y check-admin', async () => {
+test('worker: verify-login solo admite miniapp y check-admin', async () => {
   const store = new FakeStore();
   const { fn } = fakeFetch({ admins: [DANI] });
   await withServer(makeCfg({ allowedIdsRaw: '' }), store, fn, async base => {
-    const fields = { id: String(LUCA), first_name: 'L', auth_date: String(Math.floor(Date.now() / 1000)) };
-    const lines = Object.keys(fields).sort().map(k => `${k}=${fields[k]}`).join('\n');
-    const { createHash } = await import('node:crypto');
-    const secret = createHash('sha256').update(BOT_TOKEN).digest();
-    fields.hash = createHmac('sha256', secret).update(lines).digest('hex');
-    const r = await (await fetch(`${base}/internal/verify-login`, { method: 'POST', headers: authHeaders, body: JSON.stringify({ method: 'widget', fields }) })).json();
-    assert.equal(r.allowed, true); // lista vacía: Luca entra
+    const w = await fetch(`${base}/internal/verify-login`, { method: 'POST', headers: authHeaders, body: JSON.stringify({ method: 'widget', fields: {} }) });
+    assert.equal(w.status, 400);
     const chk = await (await fetch(`${base}/internal/check-admin`, { method: 'POST', headers: authHeaders, body: JSON.stringify({ userId: 555 }) })).json();
     assert.equal(chk.allowed, false);
   });
@@ -223,5 +235,87 @@ test('worker: baneados snapshot y deducción IA', async () => {
     const d = await fetch(`${base}/internal/banned/deduce`, { method: 'POST', headers: authHeaders, body: JSON.stringify({ userId: '501' }) });
     const dj = await d.json();
     assert.equal(dj.deduction, 'Probable publicidad.');
+  });
+});
+
+test('worker: botón de menú web_app por chat solo para autorizados; no toca el de por defecto', async () => {
+  const store = new FakeStore();
+  const f = fakeFetch({ admins: [DANI] });
+  await withServer(makeCfg(), store, f.fn, async base => {
+    const r = await fetch(`${base}/internal/members/refresh`, { method: 'POST', headers: authHeaders, body: '{}' });
+    const j = await r.json();
+    assert.deepEqual(j.menuButtons.set, [DANI]);
+    assert.equal(j.menuButtons.defaultType, 'default');
+    assert.equal(f.menu.set.length, 1);
+    assert.equal(f.menu.set[0].chatId, DANI);
+    assert.equal(f.menu.set[0].button.type, 'web_app');
+    assert.equal(f.menu.set[0].button.web_app.url, 'https://sauvage-admin.e-dani.com/');
+    assert.equal(f.menu.default.type, 'default');
+    assert.deepEqual(store.settings.get('webapp_menu_chats').value.ids, [DANI]);
+    // Segunda pasada: ya es nuestro, no se vuelve a poner.
+    const r2 = await (await fetch(`${base}/internal/members/refresh`, { method: 'POST', headers: authHeaders, body: '{}' })).json();
+    assert.deepEqual(r2.menuButtons.kept, [DANI]);
+    assert.equal(f.menu.set.length, 1);
+  });
+});
+
+test('worker: botón de menú devuelve al valor por defecto a quien deja de estar autorizado', async () => {
+  const store = new FakeStore();
+  store.settings.set('webapp_menu_chats', { value: { ids: [DANI, 777] } });
+  const ours = { type: 'web_app', text: 'Abrir Sauvage', web_app: { url: 'https://sauvage-admin.e-dani.com/' } };
+  const f = fakeFetch({ admins: [DANI], menu: { chats: { [DANI]: ours, 777: ours } } });
+  await withServer(makeCfg(), store, f.fn, async base => {
+    const j = await (await fetch(`${base}/internal/members/refresh`, { method: 'POST', headers: authHeaders, body: '{}' })).json();
+    assert.deepEqual(j.menuButtons.kept, [DANI]);
+    assert.deepEqual(j.menuButtons.reset, [777]);
+    const reset = f.menu.set.find(x => x.chatId === 777);
+    assert.equal(reset.button.type, 'default');
+    assert.deepEqual(store.settings.get('webapp_menu_chats').value.ids, [DANI]);
+  });
+});
+
+test('worker: botón de menú no pisa otro botón propio y avisa si el chat no existe', async () => {
+  const store = new FakeStore();
+  const ajeno = { type: 'web_app', text: 'Otra', web_app: { url: 'https://otra.e-dani.com/' } };
+  const f = fakeFetch({ admins: [DANI], menu: { chats: { [DANI]: ajeno } } });
+  await withServer(makeCfg(), store, f.fn, async base => {
+    const j = await (await fetch(`${base}/internal/members/refresh`, { method: 'POST', headers: authHeaders, body: '{}' })).json();
+    assert.equal(j.menuButtons.conflicts.length, 1);
+    assert.equal(j.menuButtons.conflicts[0].id, DANI);
+    assert.equal(f.menu.set.length, 0);
+    assert.ok(!store.settings.has('webapp_menu_chats'));
+  });
+  const store2 = new FakeStore();
+  const f2 = fakeFetch({ admins: [DANI], menu: { notFound: [DANI] } });
+  await withServer(makeCfg(), store2, f2.fn, async base => {
+    const j = await (await fetch(`${base}/internal/members/refresh`, { method: 'POST', headers: authHeaders, body: '{}' })).json();
+    assert.deepEqual(j.menuButtons.needsStart, [DANI]);
+    assert.equal(j.menuButtons.error, null);
+  });
+});
+
+test('worker: participantes pagina por total aunque la pagina sea corta', async () => {
+  const store = new FakeStore();
+  const pages = [
+    [{ id: DANI, firstName: 'Uno', isBot: false }],
+    [{ id: 555, firstName: 'Dos', isBot: false }],
+  ];
+  const fn = async url => {
+    if (String(url).includes('getChatAdministrators')) return new Response(JSON.stringify({ ok: true, result: [{ user: { id: DANI, is_bot: false } }] }), { status: 200 });
+    if (String(url).includes('getChatMenuButton')) return new Response(JSON.stringify({ ok: true, result: { type: 'default' } }), { status: 200 });
+    if (String(url).includes('setChatMenuButton')) return new Response(JSON.stringify({ ok: true, result: true }), { status: 200 });
+    if (String(url).includes('/participants')) {
+      const off = Number(new URL(String(url)).searchParams.get('offset') || 0);
+      const page = off === 0 ? pages[0] : pages[1];
+      return new Response(JSON.stringify({ total: 2, participants: off >= 2 ? [] : page }), { status: 200 });
+    }
+    return new Response('{}', { status: 404 });
+  };
+  await withServer(makeCfg(), store, fn, async base => {
+    const r = await fetch(`${base}/internal/members/refresh`, { method: 'POST', headers: authHeaders, body: '{}' });
+    assert.equal(r.status, 200);
+    const j = await r.json();
+    assert.equal(j.members, 2);
+    assert.ok(store.members.has('555'));
   });
 });

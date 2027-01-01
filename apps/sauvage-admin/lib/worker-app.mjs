@@ -1,10 +1,11 @@
+// CONTRACT: http.sauvage-admin.internal-worker.v1
 // Proceso interno de Sauvage (INFRA-2497). No tiene entrada desde internet:
 // solo lo alcanza la web por la red del namespace con SAUVAGE_INTERNAL_TOKEN.
 // Es el único que lleva TELEGRAM_BOT_TOKEN y CONNECTOR_SHARED_SECRET.
 import { createHmac } from 'node:crypto';
 import { HttpError, readJson, send } from './http.mjs';
 import { safeEqual } from './security.mjs';
-import { isEntitled, parseAllowedIds, verifyInitData, verifyWidget } from './verify-telegram.mjs';
+import { isEntitled, parseAllowedIds, verifyInitData, LUCA_TELEGRAM_ID } from './verify-telegram.mjs';
 
 const JSON_HEADERS = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
 
@@ -103,9 +104,12 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
         const displayName = [p.firstName, p.lastName].filter(Boolean).join(' ').trim() || null;
         out.push({ id, username: p.username || null, displayName, isBot: Boolean(p.isBot) });
       }
-      const total = Number(r.json.count || 0);
+      // chats-participants.v2: `total` es el número real de miembros; una
+      // página corta no basta si total dice que faltan.
+      const total = Number(r.json.total ?? r.json.count ?? 0);
+      if (!page.length) break;
       offset += page.length;
-      if (page.length < limit || (total && offset >= total)) break;
+      if (total && offset >= total) break;
     }
     return out;
   }
@@ -117,6 +121,110 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
     await store.replaceMembers(participants);
     log.log(`members refresh: ${participants.length} miembros, ${admins.size} admins`);
     return { members: participants.length, admins: admins.size };
+  }
+
+  // Botón de menú (web_app) por chat privado: solo para quien puede entrar,
+  // nunca el botón por defecto del bot. Estado gestionado en
+  // sauvage_admin_settings ('webapp_menu_chats') para poder devolver al valor
+  // por defecto a quien deje de estar autorizado.
+  const MENU_URL = `${cfg.publicUrl}/`;
+  const MENU_TEXT = 'Abrir Sauvage';
+  let menuState = { at: null, error: null, defaultType: null, authorized: [], set: [], kept: [], reset: [], conflicts: [], needsStart: [] };
+
+  function normUrl(u) {
+    return String(u || '').replace(/\/+$/, '');
+  }
+
+  async function botApi(apiMethod, body) {
+    const r = await doFetch(
+      `https://api.telegram.org/bot${cfg.telegramBotToken}/${apiMethod}`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) },
+      8000
+    );
+    const data = await r.json().catch(() => null);
+    return { ok: Boolean(r.ok && data?.ok), result: data?.result, description: data?.description || `http ${r.status}` };
+  }
+
+  function isOurButton(b) {
+    return b?.type === 'web_app' && normUrl(b.web_app?.url) === normUrl(MENU_URL);
+  }
+
+  async function authorizedIds(admins) {
+    if (allowedIds.length > 0) return allowedIds.filter(id => id === LUCA_TELEGRAM_ID || admins.has(id));
+    return [...new Set([...admins, LUCA_TELEGRAM_ID])];
+  }
+
+  async function syncMenuButtons() {
+    const next = { at: new Date(now()).toISOString(), error: null, defaultType: null, authorized: [], set: [], kept: [], reset: [], conflicts: [], needsStart: [] };
+    try {
+      const admins = await fetchAdminIds();
+      const authorized = await authorizedIds(admins);
+      next.authorized = authorized;
+      const row = await store.getSetting('webapp_menu_chats');
+      const prev = Array.isArray(row?.value?.ids) ? row.value.ids.map(Number).filter(Number.isSafeInteger) : [];
+      const managed = new Set(prev);
+      const def = await botApi('getChatMenuButton', {});
+      if (def.ok) next.defaultType = def.result?.type || null;
+      for (const id of authorized) {
+        const cur = await botApi('getChatMenuButton', { chat_id: id });
+        if (!cur.ok) {
+          if (/chat not found/i.test(cur.description || '')) next.needsStart.push(id);
+          else throw new Error(`getChatMenuButton ${id}: ${cur.description}`);
+          continue;
+        }
+        if (isOurButton(cur.result)) {
+          next.kept.push(id);
+          managed.add(id);
+          continue;
+        }
+        if (cur.result?.type === 'default') {
+          const set = await botApi('setChatMenuButton', {
+            chat_id: id,
+            menu_button: JSON.stringify({ type: 'web_app', text: MENU_TEXT, web_app: { url: MENU_URL } }),
+          });
+          if (!set.ok) {
+            if (/chat not found/i.test(set.description || '')) {
+              next.needsStart.push(id);
+              continue;
+            }
+            throw new Error(`setChatMenuButton ${id}: ${set.description}`);
+          }
+          next.set.push(id);
+          managed.add(id);
+          continue;
+        }
+        // Otro botón propio puesto a mano: no se pisa.
+        next.conflicts.push({ id, type: cur.result?.type || null, url: cur.result?.web_app?.url || null });
+        managed.delete(id);
+      }
+      for (const id of prev) {
+        if (authorized.includes(id)) continue;
+        const cur = await botApi('getChatMenuButton', { chat_id: id });
+        if (!cur.ok) {
+          managed.delete(id);
+          if (/chat not found/i.test(cur.description || '')) continue;
+          throw new Error(`getChatMenuButton ${id}: ${cur.description}`);
+        }
+        if (!isOurButton(cur.result)) {
+          managed.delete(id);
+          continue;
+        }
+        const reset = await botApi('setChatMenuButton', { chat_id: id, menu_button: JSON.stringify({ type: 'default' }) });
+        if (!reset.ok) throw new Error(`resetChatMenuButton ${id}: ${reset.description}`);
+        next.reset.push(id);
+        managed.delete(id);
+      }
+      const ids = [...managed].sort((a, b) => a - b);
+      if (ids.join(',') !== prev.slice().sort((a, b) => a - b).join(',')) {
+        await store.setSetting('webapp_menu_chats', { ids }, 'worker');
+      }
+      log.log(`menu buttons: set=${next.set.length} kept=${next.kept.length} reset=${next.reset.length} conflicts=${next.conflicts.length} needsStart=${next.needsStart.length}`);
+    } catch (e) {
+      next.error = e.message;
+      log.error(`menu buttons falló: ${e.message}`);
+    }
+    menuState = next;
+    return menuState;
   }
 
   async function fetchPhoto(userId) {
@@ -176,9 +284,12 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
           kickedAt: p.date || null,
         });
       }
-      const total = Number(r.json.count || 0);
+      // chats-banned.v2: `count` es el total de Telegram; una página corta no
+      // basta si count dice que faltan.
+      const total = Number(r.json.count ?? 0);
+      if (!page.length) break;
       offset += page.length;
-      if (page.length < limit || (total && offset >= total)) break;
+      if (total && offset >= total) break;
     }
     return out;
   }
@@ -254,11 +365,8 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
 
       if (path === '/internal/verify-login' && method === 'POST') {
         const body = await readJson(req);
-        const methodWanted = body.method;
-        let verified;
-        if (methodWanted === 'miniapp') verified = verifyInitData(body.initData, cfg.telegramBotToken, { nowMs: now() });
-        else if (methodWanted === 'widget') verified = verifyWidget(body.fields, cfg.telegramBotToken, { nowMs: now() });
-        else return json(res, 400, { ok: false, reason: 'method' });
+        if (body.method !== 'miniapp') return json(res, 400, { ok: false, reason: 'method' });
+        const verified = verifyInitData(body.initData, cfg.telegramBotToken, { nowMs: now() });
         if (!verified.ok) {
           log.log(`verify-login rechazado: ${verified.reason}`);
           return json(res, 200, { ok: false, reason: verified.reason });
@@ -305,7 +413,8 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
       if (path === '/internal/members/refresh' && method === 'POST') {
         try {
           const r = await refreshMembers();
-          return json(res, 200, { ok: true, ...r });
+          const menuButtons = await syncMenuButtons();
+          return json(res, 200, { ok: true, ...r, menuButtons });
         } catch (e) {
           log.error(`members refresh falló: ${e.message}`);
           return json(res, 502, { ok: false, error: e.message });
