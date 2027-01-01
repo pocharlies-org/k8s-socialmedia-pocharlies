@@ -38,7 +38,13 @@ export function withAppStateKeyRequests(
     get: async (type, ids) => {
       const res = await origGet(type, ids);
       if (type === 'app-state-sync-key') {
-        const missing = ids.filter(id => !res[id]);
+        // MSG-66: an entry without keyData is not a usable key. The phone answers a
+        // request for a key it does not have with an empty entry, and Baileys 7.1.0
+        // stores it as `{}`; treating it as present hides the key from the next ask
+        // while applyAppStatePage still throws "app-state sync key is missing".
+        const missing = ids.filter(
+          id => !(res[id] as { keyData?: Uint8Array } | undefined)?.keyData?.length
+        );
         if (missing.length) onMissing(missing);
       }
       return res;
