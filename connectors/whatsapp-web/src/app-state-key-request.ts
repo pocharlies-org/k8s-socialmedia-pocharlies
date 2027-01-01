@@ -52,6 +52,30 @@ export function withAppStateKeyRequests(
   };
 }
 
+/** MSG-66: Baileys logs the phone's APP_STATE_SYNC_KEY_SHARE at `info` and the
+ * connector runs it at `warn`, so nobody could tell whether the phone answered.
+ * Every stored key passes here: say which ids arrived, never their content. */
+export function logAppStateKeyShares(
+  keys: SignalKeyStore,
+  log: (line: string) => void
+): SignalKeyStore {
+  const origSet = keys.set.bind(keys);
+  return {
+    ...keys,
+    set: async data => {
+      const shared = Object.entries(data['app-state-sync-key'] ?? {});
+      if (shared.length) {
+        log(
+          `app-state key share stored: ${shared
+            .map(([id, v]) => (v?.keyData?.length ? id : `${id} (empty)`))
+            .join(', ')}`
+        );
+      }
+      return origSet(data);
+    },
+  };
+}
+
 /** Raw content never reaches the wire through `sendMessage` in Baileys rc13 (no `message`
  * branch in generateWAMessageContent — it falls to prepareWAMessageMedia and throws
  * "Invalid media type"). Relay it the way the connector relays votes and responses. */
@@ -117,7 +141,9 @@ export async function requestMissingAppStateKeys(
         setTimeout(() => reject(new Error('relay timeout after 30s')), 30_000).unref()
       ),
     ]);
-    log(`app-state keys (${pending.length}) requested from the primary device`);
+    log(
+      `app-state keys (${pending.length}) requested from the primary device: ${pending.join(', ')}`
+    );
   } catch (e) {
     for (const id of pending) requested.delete(id);
     log(
