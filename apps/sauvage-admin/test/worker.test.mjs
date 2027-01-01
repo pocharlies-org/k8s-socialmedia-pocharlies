@@ -199,3 +199,29 @@ test('worker: no sirve una foto que no sea jpeg/png/webp de verdad', async () =>
     assert.equal(r.status, 404);
   });
 });
+
+test('worker: baneados snapshot y deducción IA', async () => {
+  const store = new FakeStore();
+  store.userMessages = [{ userId: '501', conversation_id: 'tg_-1003365295248', content: 'hola', wa_timestamp: new Date(), telegram_message_id: 1 }];
+  const fn = async (url, opts = {}) => {
+    if (String(url).includes('/banned')) {
+      return new Response(JSON.stringify({ count: 1, participants: [{ id: 501, firstName: 'Persona', username: 'spamero', kickedBy: 900, kickedByName: 'Admin Ejemplo', date: '2026-12-30T10:00:00Z' }] }), { status: 200 });
+    }
+    if (String(url).includes('/chat/completions')) {
+      return new Response(JSON.stringify({ choices: [{ message: { content: 'Probable publicidad.' } }] }), { status: 200 });
+    }
+    return new Response('{}', { status: 404 });
+  };
+  const cfg = makeCfg({ openChatId: '-1003672565710', llmBaseUrl: 'http://llm.test/v1', llmApiKey: 'k', llmModel: 'm' });
+  await withServer(cfg, store, fn, async base => {
+    const r = await fetch(`${base}/internal/banned/refresh`, { method: 'POST', headers: authHeaders, body: '{}' });
+    assert.equal(r.status, 200);
+    const j = await r.json();
+    assert.equal(j.banned, 2);
+    assert.equal(store.bannedSnapshots.length, 2);
+    assert.ok(store.bannedSnapshots.some(b => b.chatId === '-1003672565710'));
+    const d = await fetch(`${base}/internal/banned/deduce`, { method: 'POST', headers: authHeaders, body: JSON.stringify({ userId: '501' }) });
+    const dj = await d.json();
+    assert.equal(dj.deduction, 'Probable publicidad.');
+  });
+});

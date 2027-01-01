@@ -234,6 +234,84 @@ export class Store {
     }
   }
 
+  // ---- Baneados (S2, migración 063) ----
+  async saveBannedSnapshot(snapshotAt, rows) {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      for (const r of rows) {
+        await client.query(
+          `INSERT INTO sauvage_banned_snapshot
+             (snapshot_at, chat_id, user_id, username, display_name, kicked_by_id, kicked_by_name, kicked_by_username, kicked_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+           ON CONFLICT (snapshot_at, chat_id, user_id) DO NOTHING`,
+          [snapshotAt, r.chatId, r.userId, r.username || null, r.displayName || null, r.kickedById || null, r.kickedByName || null, r.kickedByUsername || null, r.kickedAt || null]
+        );
+      }
+      await client.query('COMMIT');
+      return rows.length;
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+
+  /** Última instantánea de cada persona echada, con sus grupos. */
+  async getBannedLatest() {
+    const { rows } = await this.q(
+      `WITH latest AS (
+         SELECT DISTINCT ON (chat_id, user_id) chat_id, user_id, username, display_name,
+                kicked_by_id, kicked_by_name, kicked_by_username, kicked_at, snapshot_at
+           FROM sauvage_banned_snapshot
+          ORDER BY chat_id, user_id, snapshot_at DESC
+       )
+       SELECT * FROM latest ORDER BY display_name NULLS LAST, user_id`
+    );
+    const byUser = new Map();
+    for (const r of rows) {
+      const uid = String(r.user_id);
+      if (!byUser.has(uid)) byUser.set(uid, { userId: uid, username: r.username, displayName: r.display_name, chats: [], entries: [] });
+      const p = byUser.get(uid);
+      if (r.username && !p.username) p.username = r.username;
+      if (r.display_name && !p.displayName) p.displayName = r.display_name;
+      p.chats.push(String(r.chat_id));
+      p.entries.push({
+        chatId: String(r.chat_id),
+        kickedById: r.kicked_by_id,
+        kickedByName: r.kicked_by_name,
+        kickedByUsername: r.kicked_by_username,
+        kickedAt: r.kicked_at ? new Date(r.kicked_at).toISOString() : null,
+      });
+    }
+    return [...byUser.values()];
+  }
+
+  async getModerationFor(userIds) {
+    if (!userIds.length) return [];
+    const { rows } = await this.q(
+      `SELECT target_user_id, chat_id, action, reason, ts FROM sauvage_moderation_audit
+        WHERE target_user_id = ANY($1::text[]) ORDER BY ts`,
+      [userIds.map(String)]
+    );
+    return rows.map(r => ({ userId: String(r.target_user_id), chatId: String(r.chat_id), action: r.action, reason: r.reason, ts: new Date(r.ts).toISOString() }));
+  }
+
+  async getLastMessagesForUser(userId, limit = 10) {
+    const { rows } = await this.q(
+      `SELECT conversation_id, sender_wa_id, sender_name, content, wa_timestamp, topic_id, telegram_message_id
+         FROM sauvage_messages
+        WHERE (sender_wa_id = 'tg_' || $1 OR sender_wa_id = 'professional:tg_' || $1 OR sender_wa_id LIKE '%:tg_' || $1)
+          AND is_deleted = false
+          AND coalesce(trim(content), '') <> ''
+        ORDER BY wa_timestamp DESC
+        LIMIT $2`,
+      [String(userId), Number(limit)]
+    );
+    return rows;
+  }
+
   async getMembersFetchedAt() {
     const { rows } = await this.q(`SELECT max(fetched_at) AS at FROM sauvage_members_cache`);
     return rows[0]?.at || null;
