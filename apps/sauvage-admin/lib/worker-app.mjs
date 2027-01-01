@@ -150,8 +150,9 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
   }
 
   async function authorizedIds(admins) {
-    if (allowedIds.length > 0) return allowedIds.filter(id => id === LUCA_TELEGRAM_ID || admins.has(id));
-    return [...new Set([...admins, LUCA_TELEGRAM_ID])];
+    // Mismo criterio que isEntitled: Luca siempre, aunque la allowlist no lo incluya.
+    const list = allowedIds.length > 0 ? allowedIds.filter(id => admins.has(id)) : [...admins];
+    return [...new Set([LUCA_TELEGRAM_ID, ...list])];
   }
 
   async function syncMenuButtons() {
@@ -216,7 +217,7 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
       }
       const ids = [...managed].sort((a, b) => a - b);
       if (ids.join(',') !== prev.slice().sort((a, b) => a - b).join(',')) {
-        await store.setSetting('webapp_menu_chats', { ids }, 'worker');
+        await store.setSetting('webapp_menu_chats', { ids }, null); // updated_by es bigint: sin actor
       }
       log.log(`menu buttons: set=${next.set.length} kept=${next.kept.length} reset=${next.reset.length} conflicts=${next.conflicts.length} needsStart=${next.needsStart.length}`);
     } catch (e) {

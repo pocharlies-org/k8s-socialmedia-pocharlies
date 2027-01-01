@@ -84,6 +84,11 @@ test('rol sauvage_admin: lee solo los dos grupos y no toca messages', { skip: !a
       await app.query(`INSERT INTO sauvage_admin_sessions (id, telegram_user_id, login_method, expires_at) VALUES ('h1', 1, 'test', now() + interval '1 hour')`);
       await app.query(`INSERT INTO sauvage_admin_access_log (method, path, status) VALUES ('GET', '/hoy', 200)`);
       assert.equal((await app.query('SELECT count(*)::int AS n FROM sauvage_admin_sessions')).rows[0].n, 1);
+      // updated_by es bigint nullable: el worker guarda su estado con NULL (no 'worker').
+      await app.query(`INSERT INTO sauvage_admin_settings (key, value, updated_by) VALUES ('webapp_menu_chats', $1::jsonb, NULL)`, [JSON.stringify({ ids: [33285833] })]);
+      const st = await app.query(`SELECT value, updated_by FROM sauvage_admin_settings WHERE key = 'webapp_menu_chats'`);
+      assert.deepEqual(st.rows[0].value, { ids: [33285833] });
+      assert.equal(st.rows[0].updated_by, null);
     } finally {
       await app.end();
     }
