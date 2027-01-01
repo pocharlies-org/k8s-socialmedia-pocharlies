@@ -19,8 +19,8 @@ class FakeMtcute {
   }
 }
 
-function member(id: number) {
-  return { user: { id: { toString: () => String(id) }, firstName: `P${id}`, isBot: false } };
+function member(id: number, status?: string) {
+  return { user: { id: { toString: () => String(id) }, firstName: `P${id}`, isBot: false }, status };
 }
 
 const serve = connectorFixture(SECRET, afterEach);
@@ -67,4 +67,22 @@ test('limit topado a 200 por llamada (el tope de MTProto) y offset negativo a 0'
 
   await get(base, `/api/v1/chats/${CHAT}/participants?limit=100&offset=-5`);
   assert.equal(fake.calls[1].params.offset, 0, 'offset negativo no puede pedir atras');
+});
+
+
+test('INFRA-2496: cada participante dice si es administrador (creator/admin)', async () => {
+  const fake = new FakeMtcute();
+  fake.page = [member(1, 'creator'), member(2, 'admin'), member(3, 'member'), member(4, 'restricted')];
+  fake.total = 4;
+  const base = await serve(fake);
+
+  const r = await get(base, `/api/v1/chats/${CHAT}/participants?limit=100`);
+  assert.equal(r.status, 200);
+  const ps = r.body.participants as Array<{ id: string; isAdmin: boolean }>;
+  assert.deepEqual(ps.map(p => [p.id, p.isAdmin]), [
+    ['1', true],
+    ['2', true],
+    ['3', false],
+    ['4', false],
+  ]);
 });

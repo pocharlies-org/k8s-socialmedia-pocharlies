@@ -302,7 +302,8 @@ spec:
           # DGX-2263: v1.3.306 -> v1.3.308 (Release Production run 52432073908, deploy/prod@e5310665, GREEN): los adjuntos de voz y audio llevan durationSeconds (#801); arrastra MSG-60 (grupos en común). Digest por crane.
           # MSG-63: v1.3.308 -> v1.3.310 (Release Production run 52937517186, deploy/prod@8a952d35, GREEN): rutas de persona en Telegram (block, report, contact, ttl) bajo la puerta de envío (#814). Digest por crane.
           # MSG-64: v1.3.310 -> v1.3.311 (Release Production run 53039611429, deploy/prod@7d5fe069, GREEN): POST /api/v1/chats/:id/clear (vaciar chat) y migración 061 (favoritos y listas). Solo las dos casas (personal y professional); telegram-pairing sigue en v1.3.57. Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.311@sha256:293ff40f2b07f9984eb26a6e0886e14e1309b830d4df553f35956f58674161ac
+          # MSG-64: v1.3.312 -> v1.3.313 (Release Production run 53069394151, deploy/prod@734e6029, GREEN): clearChat calienta la caché de inputs con getPeer antes de deleteHistory; arregla PEER_ID_INVALID al vaciar grupos (#825). Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.313@sha256:390b74eeb122580d7ce260eecde118c935ee906f05e4209c85da73864a7ff750
 ---
 # telegram-connector-professional was pinned ONLY by the `images:` block
 # (generated/connectors.yaml ships it `:latest`); explicit pin, same digest
@@ -353,7 +354,8 @@ spec:
           # DGX-2263: v1.3.306 -> v1.3.308 (Release Production run 52432073908, deploy/prod@e5310665, GREEN): los adjuntos de voz y audio llevan durationSeconds (#801); arrastra MSG-60 (grupos en común). Digest por crane.
           # MSG-63: avanza a v1.3.310 con la casa personal (mismo run 52937517186 y digest): rutas de persona en Telegram (#814).
           # MSG-64: avanza a v1.3.311 con la casa personal (mismo run 53039611429 y digest): POST /api/v1/chats/:id/clear (vaciar chat) y migración 061 (favoritos y listas).
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.311@sha256:293ff40f2b07f9984eb26a6e0886e14e1309b830d4df553f35956f58674161ac
+          # MSG-64: avanza a v1.3.313 con la casa personal (mismo run 53069394151 y digest): clearChat calienta la caché de inputs (getPeer) antes de deleteHistory; arregla PEER_ID_INVALID al vaciar grupos (#825).
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.313@sha256:390b74eeb122580d7ce260eecde118c935ee906f05e4209c85da73864a7ff750
 ---
 # SC-1197 encendido — the pairing pools ran v1.3.57 (run 36135670213,
 # deploy/prod@115c066, the tip carrying #70..#85: the pairing entrypoints
