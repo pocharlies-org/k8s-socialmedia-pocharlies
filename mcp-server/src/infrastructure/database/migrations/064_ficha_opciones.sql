@@ -4,8 +4,9 @@
 --
 -- Todas son de Messages+ (la consola), no de la red social: no viajan a WhatsApp,
 -- Telegram ni Instagram y la otra persona no las ve. `conversation_chat_limited` la
--- cumple la consola en el servidor (la IA no lee el chat, no se exporta, sus medios
--- no se descargan) y el emisor de avisos calla nombre y texto si el chat está
+-- cumple la consola en el servidor (la IA no lee el chat, no se exporta ni se guarda
+-- en Fotos; las fotos y vídeos siguen viéndose en el hilo y en Archivos) y el emisor de avisos
+-- calla nombre y texto si el chat está
 -- restringido en algún dispositivo.
 --
 -- EXPAND only, idempotente. Bajada: DROP TABLE dispositivo_sesiones,
