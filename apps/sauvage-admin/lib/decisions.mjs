@@ -172,6 +172,13 @@ export function formatDayMadrid(value, tz = 'Europe/Madrid') {
   return new Intl.DateTimeFormat('es-ES', { timeZone: tz, weekday: 'long', day: 'numeric', month: 'long' }).format(d);
 }
 
+export function formatDayMonthMadrid(value, tz = 'Europe/Madrid') {
+  if (!value) return null;
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return null;
+  return new Intl.DateTimeFormat('es-ES', { timeZone: tz, day: 'numeric', month: 'long' }).format(d);
+}
+
 export function isLastWordActor(telegramId) {
   const id = Number(telegramId);
   return id === LUCA_TELEGRAM_ID || id === DANI_TELEGRAM_ID;

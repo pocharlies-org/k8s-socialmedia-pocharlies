@@ -3,7 +3,7 @@
 // Todo lo que viene de Telegram o de los grupos se escapa siempre.
 import { escapeHtml as esc } from './security.mjs';
 import { icon } from './icons.mjs';
-import { formatDateTimeMadrid, formatTimeMadrid } from './decisions.mjs';
+import { formatDateTimeMadrid, formatTimeMadrid, formatDayMonthMadrid } from './decisions.mjs';
 
 const TABS = [
   { key: 'hoy', label: 'Hoy', icon: 'sun' },
@@ -139,7 +139,7 @@ export function hoyPage(d) {
     tit = n === 0 ? 'Hoy no hay nada que revisar' : n === 1 ? 'Hay una persona que revisar' : `Hay ${n} personas que revisar`;
     const viejo = lastPasadaToday
       ? ''
-      : `<div class="nota ambar">${icon('clock')}<div><b>El repaso de hoy no se ha hecho.</b><p>Lo que ves es del ${esc(formatDateTimeMadrid(lastPasada))}.</p></div></div>`;
+      : `<div class="nota ambar">${icon('clock')}<div><b>La revisión de fotos de hoy ha fallado o no se ha hecho.</b><p>Ves los datos del ${esc(formatDayMonthMadrid(lastPasada))}.</p></div></div>`;
     const tarjetas = personas
       .map(p => {
         const name = displayNameOf(p.member, p.userId);
@@ -270,6 +270,22 @@ function tgLink(conversationId, telegramMessageId) {
   return `https://t.me/c/${m[1]}/${msg}`;
 }
 
+function kickedEntryLine(e) {
+  const quien = e.kickedByName || (e.kickedByUsername ? '@' + e.kickedByUsername : e.kickedById ? `Persona ${e.kickedById}` : null);
+  if (!quien) return 'No consta quién lo echó';
+  const cuando = e.kickedAt ? formatDayMonthMadrid(e.kickedAt) : null;
+  return `Lo echó ${quien}${cuando ? ` · ${cuando}` : ''}`;
+}
+
+function kickedLine(entries) {
+  const list = Array.isArray(entries) ? entries : [];
+  if (!list.length) return 'No consta quién lo echó';
+  if (list.length === 1) return kickedEntryLine(list[0]);
+  const parts = list.map(e => `${chatName(e.chatId)}: ${kickedEntryLine(e)}`);
+  const uniq = [...new Set(parts)];
+  return uniq.length === 1 ? kickedEntryLine(list[0]) : uniq.join('; ');
+}
+
 function normalizeSearch(s) {
   return String(s || '')
     .normalize('NFD')
@@ -295,7 +311,8 @@ export function baneadosPage({ user, csrf, q, people, fetchedAt }) {
       const nombre = p.displayName || (p.username ? '@' + p.username : `Persona ${p.userId}`);
       const uname = p.username ? `<span class="apoyo">@${esc(p.username)}</span>` : '';
       const grupos = p.chats.map(c => chatName(c)).join(' y ');
-      return `<a class="fila fila-enlace" href="/baneados?ver=${encodeURIComponent(p.userId)}${q ? `&q=${encodeURIComponent(q)}` : ''}"><div class="foto m" role="img" aria-label="Foto de ${esc(nombre)}"><img src="/foto/${encodeURIComponent(p.userId)}" alt="" loading="lazy" data-iniciales="${esc(initials(nombre))}"></div><div><b>${esc(nombre)}</b>${uname ? ' ' + uname : ''}<span class="sino"><span>${esc(grupos)}</span></span></div></a>`;
+      const kicked = kickedLine(p.entries);
+      return `<a class="fila fila-enlace" href="/baneados?ver=${encodeURIComponent(p.userId)}${q ? `&q=${encodeURIComponent(q)}` : ''}"><div class="foto m" role="img" aria-label="Foto de ${esc(nombre)}"><img src="/foto/${encodeURIComponent(p.userId)}" alt="" loading="lazy" data-iniciales="${esc(initials(nombre))}"></div><div><b>${esc(nombre)}</b>${uname ? ' ' + uname : ''}<span class="sino"><span>${esc(grupos)}</span><span>${esc(kicked)}</span></span></div></a>`;
     })
     .join('');
 

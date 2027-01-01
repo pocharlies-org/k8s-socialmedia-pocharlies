@@ -288,6 +288,7 @@ test('web: Baneados busca por nombre y @usuario y enseña ficha con motivo o sup
   store.bannedSnapshots = [
     { snapshot_at: '2027-01-01T06:00:00Z', chatId: '-1003365295248', userId: '501', username: 'spamero', displayName: 'Persona Uno', kickedById: '900', kickedByName: 'Admin Ejemplo', kickedAt: '2026-12-30T10:00:00Z' },
     { snapshot_at: '2027-01-01T06:00:00Z', chatId: '-1003672565710', userId: '502', username: 'otro', displayName: 'Persona Dos', kickedById: '900', kickedByName: 'Admin Ejemplo', kickedAt: '2026-12-29T09:00:00Z' },
+    { snapshot_at: '2027-01-01T06:00:00Z', chatId: '-1003365295248', userId: '503', username: 'sinquien', displayName: 'Persona Tres', kickedById: null, kickedByName: null, kickedByUsername: null, kickedAt: null },
   ];
   store.actions = new Map([['502', [{ action: 'ban', at: '2026-12-29T09:00:00Z', confirmed: true, motivo: 'Publicidad de la competencia' }]]]);
   store.userMessages = [
@@ -301,6 +302,9 @@ test('web: Baneados busca por nombre y @usuario y enseña ficha con motivo o sup
     assert.match(all, /Baneados/);
     assert.match(all, /Persona Uno/);
     assert.match(all, /Persona Dos/);
+    assert.match(all, /Lo echó Admin Ejemplo · 30 de diciembre/);
+    assert.match(all, /Lo echó Admin Ejemplo · 29 de diciembre/);
+    assert.match(all, /No consta quién lo echó/);
     const byName = await (await fetch(`${base}/baneados?q=persona%20dos`, { headers: { cookie } })).text();
     assert.match(byName, /Persona Dos/);
     assert.doesNotMatch(byName, /Persona Uno/);
