@@ -55,9 +55,12 @@ Los clientes de producto (Hermes, Claude, Synapse) consumen el MCP vía AgentGat
   (`getChatMenuButton`/`setChatMenuButton`, siempre con `chat_id`; nunca el botón por defecto) con el token
   de @SauvagePunisherBot; lee `GET /chats/:id/participants` (`chats-participants.v2`, pagina por `total`) y
   `GET /peers/:id/photos` (`peers-photos.v1`, por `professional` y si no `personal`) de los conectores de
-  Telegram; y lee/escribe Postgres `whatsappmcp` con el rol propio `sauvage_admin` sobre las vistas
-  filtradas y tablas propias de la migración 062 (`db.sauvage-admin.v1`; la 063 (INFRA-2500, S2) añadirá
-  `sauvage_banned_snapshot` en su rama). Secretos por `secretKeyRef`: `sauvage-admin` (`DB_PASSWORD`,
+  Telegram; en la historia 2 (INFRA-2500) añade la pantalla Baneados: el worker lee
+  `GET /chats/:id/banned` (`chats-banned.v2`, por `count`) de los dos grupos hacia `sauvage_banned_snapshot`
+  (migración 063) y deduce el motivo con LiteLLM local (`LITELLM_BASE_URL`, `OPENAI_API_KEY` en el worker,
+  egress solo a `ns litellm:4000`) cuando no hay motivo guardado; y lee/escribe Postgres `whatsappmcp` con
+  el rol propio `sauvage_admin` sobre las vistas filtradas y tablas propias de las migraciones 062 y 063
+  (`db.sauvage-admin.v1`; la 063, de INFRA-2500 S2, añade `sauvage_banned_snapshot`). Secretos por `secretKeyRef`: `sauvage-admin` (`DB_PASSWORD`,
   `SAUVAGE_INTERNAL_TOKEN`), `sauvage-bot/TELEGRAM_TOKEN` y `whatsapp-mcp-secrets/CONNECTOR_SHARED_SECRET`.
   La web no llega a los conectores ni a internet (NetworkPolicy). Contratos: `http.sauvage-admin.web.v1`,
   `http.sauvage-admin.internal-worker.v1`, `db.sauvage-admin.v1`. Runbook: `docs/sauvage-admin.md`.

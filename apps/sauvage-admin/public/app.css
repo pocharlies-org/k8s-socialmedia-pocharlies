@@ -2,6 +2,7 @@
 @font-face{font-family:"Atkinson Hyperlegible Next";src:url("/estatico/atkinson.woff2") format("woff2");font-weight:200 800;font-display:swap;font-style:normal}
 body{font-family:"Atkinson Hyperlegible Next",system-ui,sans-serif}
 .menu.dos{grid-template-columns:repeat(2,1fr)}
+.menu.tres{grid-template-columns:repeat(3,1fr)}
 .foto{position:relative;overflow:hidden}
 .foto img{width:100%;height:100%;object-fit:cover;display:block}
 .entrada .btn,.entrada a.btn{text-decoration:none}
@@ -13,7 +14,15 @@ body{font-family:"Atkinson Hyperlegible Next",system-ui,sans-serif}
 .cuenta form{margin:0}
 .logout{border:0;background:none;min-height:48px;display:flex;align-items:center;gap:8px;font-weight:650;padding:0;color:var(--color-verde)}
 .tarjeta .foto img,.quien .foto img{width:100%;height:100%;object-fit:cover}
-@media(min-width:900px){.desk .menu.dos{grid-template-columns:1fr}}
+@media(min-width:900px){.desk .menu.dos,.desk .menu.tres{grid-template-columns:1fr}}
+
+.aviso-foto{font-size:16px;text-align:left;margin:4px 0 0}
+.foto .foto-pendiente,.foto .foto-iniciales{display:none}
+.foto.sin-ver img{display:none}
+.foto.sin-ver .foto-pendiente{display:block;width:60%;height:60%;color:var(--color-tinta-2)}
+.foto.sin-ver .foto-pendiente .ico{width:100%;height:100%}
+.foto.letra img,.foto.letra .foto-pendiente{display:none}
+.foto.letra .foto-iniciales{display:block}
 
 /* Enlaces con aspecto de botón y utilidades (sin style inline: CSP estricta). */
 a.btn,a.menu-btn,a.chip,a.nota-enlace{text-decoration:none}
@@ -35,3 +44,15 @@ a.btn:not(.si){color:var(--color-tinta)}
 a.chip[aria-current=true]{color:#fff}
 
 .entrada .apoyo{color:#fff}
+
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.busca{display:flex;gap:10px;align-items:center}
+.busca input{flex:1 1 0;width:auto;min-width:0;min-height:48px;border-radius:var(--medida-radio-boton);border:1px solid var(--color-borde);padding:0 14px;font-size:16px;background:var(--color-papel);color:var(--color-tinta)}
+.busca .btn{width:auto;flex:0 0 auto;padding:10px 14px}
+.fila-enlace{text-decoration:none;color:inherit}
+.ficha{background:var(--color-papel);border:1px solid var(--color-borde);border-radius:var(--medida-radio-tarjeta);padding:16px}
+.lista-simple{margin:0;padding-left:0;list-style:none}
+.volver{display:inline-flex;align-items:center;gap:6px;min-height:44px;color:var(--color-tinta);text-decoration:none;font-weight:640}
+.mensajes{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.msg{display:block;background:var(--color-papel);border:1px solid var(--color-borde);border-radius:var(--medida-radio-tarjeta);padding:12px;color:inherit;text-decoration:none}
+.msg p{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}

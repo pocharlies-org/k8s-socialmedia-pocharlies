@@ -22,10 +22,10 @@ function baseData(extra = {}) {
   };
 }
 
-test('Hoy: sin repaso hoy sale aviso ámbar y la hora del último', () => {
+test('Hoy: sin repaso hoy sale aviso ámbar del fallo y el día de los datos', () => {
   const html = hoyPage(baseData({ lastPasada: new Date('2026-12-31T07:00:00Z'), lastPasadaToday: false }));
-  assert.match(html, /El repaso de hoy no se ha hecho/);
-  assert.match(html, /Lo que ves es del 31 de diciembre/);
+  assert.match(html, /La revisión de fotos de hoy ha fallado o no se ha hecho/);
+  assert.match(html, /Ves los datos del 31 de diciembre/);
   assert.match(html, /Último repaso: 31 de diciembre/);
   assert.match(html, /name="robots" content="noindex/);
 });

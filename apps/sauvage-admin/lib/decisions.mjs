@@ -172,6 +172,32 @@ export function formatDayMadrid(value, tz = 'Europe/Madrid') {
   return new Intl.DateTimeFormat('es-ES', { timeZone: tz, weekday: 'long', day: 'numeric', month: 'long' }).format(d);
 }
 
+function yearInTz(d, tz) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric' }).format(d);
+}
+
+export function formatDayMonthMadrid(value, tz = 'Europe/Madrid', nowDate = new Date()) {
+  if (!value) return null;
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return null;
+  const sameYear = yearInTz(d, tz) === yearInTz(nowDate, tz);
+  const opts = sameYear
+    ? { timeZone: tz, day: 'numeric', month: 'long' }
+    : { timeZone: tz, day: 'numeric', month: 'long', year: 'numeric' };
+  return new Intl.DateTimeFormat('es-ES', opts).format(d);
+}
+
+export function formatDateTimeYearMadrid(value, tz = 'Europe/Madrid', nowDate = new Date()) {
+  if (!value) return null;
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return null;
+  const sameYear = yearInTz(d, tz) === yearInTz(nowDate, tz);
+  const opts = sameYear
+    ? { timeZone: tz, day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', hour12: false }
+    : { timeZone: tz, day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false };
+  return new Intl.DateTimeFormat('es-ES', opts).format(d);
+}
+
 export function isLastWordActor(telegramId) {
   const id = Number(telegramId);
   return id === LUCA_TELEGRAM_ID || id === DANI_TELEGRAM_ID;

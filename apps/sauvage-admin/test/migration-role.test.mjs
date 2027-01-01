@@ -11,6 +11,7 @@ import pg from 'pg';
 const here = dirname(fileURLToPath(import.meta.url));
 const adminDsn = process.env.MIGRATION_TEST_ADMIN_DSN;
 const migration = readFileSync(join(here, '..', '..', '..', 'mcp-server', 'src', 'infrastructure', 'database', 'migrations', '062_sauvage_admin.sql'), 'utf8');
+const migration063 = readFileSync(join(here, '..', '..', '..', 'mcp-server', 'src', 'infrastructure', 'database', 'migrations', '063_sauvage_baneados.sql'), 'utf8');
 
 test('rol sauvage_admin: lee solo los dos grupos y no toca messages', { skip: !adminDsn && 'sin MIGRATION_TEST_ADMIN_DSN' }, async () => {
   const admin = new pg.Client({ connectionString: adminDsn });
@@ -57,10 +58,12 @@ test('rol sauvage_admin: lee solo los dos grupos y no toca messages', { skip: !a
     END $$;`);
     await admin.query('DROP VIEW IF EXISTS sauvage_messages, sauvage_verdicts, sauvage_latest_verdicts, sauvage_actions, sauvage_pasadas, sauvage_moderation_audit');
     await admin.query(migration);
+    await admin.query(migration063);
     await admin.query('REVOKE ALL ON ALL TABLES IN SCHEMA public FROM sauvage_admin');
     await admin.query('GRANT USAGE ON SCHEMA public TO sauvage_admin');
     await admin.query('GRANT SELECT ON sauvage_messages, sauvage_verdicts, sauvage_latest_verdicts, sauvage_actions, sauvage_pasadas, sauvage_moderation_audit TO sauvage_admin');
     await admin.query('GRANT SELECT, INSERT, UPDATE, DELETE ON sauvage_admin_sessions, sauvage_admin_access_log, sauvage_admin_audit, sauvage_admin_settings, sauvage_members_cache, sauvage_admin_exemptions TO sauvage_admin');
+    await admin.query('GRANT SELECT, INSERT, DELETE ON sauvage_banned_snapshot TO sauvage_admin');
     await admin.query('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO sauvage_admin');
 
     const u = new URL(adminDsn);
@@ -89,6 +92,14 @@ test('rol sauvage_admin: lee solo los dos grupos y no toca messages', { skip: !a
       const st = await app.query(`SELECT value, updated_by FROM sauvage_admin_settings WHERE key = 'webapp_menu_chats'`);
       assert.deepEqual(st.rows[0].value, { ids: [33285833] });
       assert.equal(st.rows[0].updated_by, null);
+      // 063: instantánea de baneados propia del rol (SELECT, INSERT, DELETE).
+      await app.query(
+        `INSERT INTO sauvage_banned_snapshot (snapshot_at, chat_id, user_id, username, display_name, kicked_by_id, kicked_by_name, kicked_at)
+         VALUES (now(), '-1003365295248', '501', 'sintetico', 'Persona Sintetica', '900', 'Admin Sintetico', now())`
+      );
+      assert.equal((await app.query('SELECT count(*)::int AS n FROM sauvage_banned_snapshot')).rows[0].n, 1);
+      await app.query('DELETE FROM sauvage_banned_snapshot');
+      assert.equal((await app.query('SELECT count(*)::int AS n FROM sauvage_banned_snapshot')).rows[0].n, 0);
     } finally {
       await app.end();
     }
