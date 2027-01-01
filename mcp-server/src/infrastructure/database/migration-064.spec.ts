@@ -11,7 +11,9 @@ describe('064_ficha_opciones.sql (MSG-65)', () => {
       expect(body).toMatch(new RegExp(`CREATE TABLE IF NOT EXISTS ${tabla} \\(`));
     }
     expect(body).toMatch(/conversation_id TEXT PRIMARY KEY REFERENCES conversations\(id\) ON DELETE CASCADE/);
-    expect(body).toMatch(/message_id\s+BIGINT NOT NULL REFERENCES messages\(id\) ON DELETE CASCADE/);
+    // message_id toma el tipo de messages.id (uuid o bigint según la instalación).
+    expect(body).toMatch(/message_id\s+%s NOT NULL REFERENCES messages\(id\) ON DELETE CASCADE/);
+    expect(body).toMatch(/format_type\(a\.atttypid, a\.atttypmod\)[\s\S]*attname = 'id'/);
     expect(body).toMatch(/PRIMARY KEY \(dispositivo_id, conversation_id\)/);
     expect(body).toMatch(/PRIMARY KEY \(dispositivo_id, credential_id\)/);
     expect(body).toMatch(/token_hash\s+TEXT PRIMARY KEY/);

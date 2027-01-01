@@ -246,8 +246,21 @@ export class NotificationDispatcher {
     }
   }
 
-  private enviar(chatId: string, titulo: string, senderName: string, text: string, restringido = false): Promise<void> {
-    return this.encolar(chatId, titulo, 1, restringido ? '' : `${senderName}: ${text}`, '', restringido);
+  private enviar(
+    chatId: string,
+    titulo: string,
+    senderName: string,
+    text: string,
+    restringido = false
+  ): Promise<void> {
+    return this.encolar(
+      chatId,
+      titulo,
+      1,
+      restringido ? '' : `${senderName}: ${text}`,
+      '',
+      restringido
+    );
   }
 
   private encolar(

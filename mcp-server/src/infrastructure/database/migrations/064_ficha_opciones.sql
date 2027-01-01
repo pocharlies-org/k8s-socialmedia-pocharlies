@@ -35,12 +35,22 @@ CREATE TABLE IF NOT EXISTS conversation_chat_limited (
 );
 
 -- Destacados de mensajes de Messages+ (no la estrella de WhatsApp): una fila por mensaje.
-CREATE TABLE IF NOT EXISTS message_highlights (
-  message_id      BIGINT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
-  conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  PRIMARY KEY (message_id)
-);
+-- message_id toma el tipo de messages.id: uuid en instalaciones UUID y bigint en las del autor.
+DO $highlights$
+DECLARE
+  id_type text;
+BEGIN
+  SELECT format_type(a.atttypid, a.atttypmod) INTO id_type
+  FROM pg_attribute a
+  WHERE a.attrelid = 'messages'::regclass AND a.attname = 'id' AND NOT a.attisdropped;
+  EXECUTE format(
+    'CREATE TABLE IF NOT EXISTS message_highlights ('
+    '  message_id      %s NOT NULL REFERENCES messages(id) ON DELETE CASCADE,'
+    '  conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,'
+    '  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),'
+    '  PRIMARY KEY (message_id)'
+    ')', id_type);
+END $highlights$;
 
 CREATE INDEX IF NOT EXISTS idx_message_highlights_conversation
   ON message_highlights (conversation_id);
