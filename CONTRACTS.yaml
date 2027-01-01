@@ -3653,3 +3653,19 @@ contracts:
       sauvage_admin_exemptions; el bloque DO concede GRANT a sauvage_admin si el rol ya existe. La 063
       (INFRA-2500, S2) añade sauvage_banned_snapshot con GRANT SELECT, INSERT, DELETE al mismo rol. Lectura y
       escritura de la web y su worker; nunca accede a mensajes personales.'
+  - id: db.ficha-opciones.v1
+    kind: schema
+    value: dispositivos_restringidos
+    role: provider
+    files:
+      - mcp-server/src/infrastructure/database/migrations/064_ficha_opciones.sql
+      - mcp-server/src/infrastructure/chat-restricted.ts
+    status: active
+    note:
+      'MSG-65. Migración 064 (expand only): tablas de las opciones de la Ficha de Messages+
+      que lee y escribe dgx-messages: chat_styles, conversation_save_to_photos,
+      conversation_chat_limited, message_highlights, dispositivos_restringidos,
+      dispositivo_credenciales y dispositivo_sesiones. El emisor de avisos
+      (notification-dispatch y digest-notificaciones) consulta dispositivos_restringidos por
+      conversations.external_id y, si el chat está restringido en algún dispositivo, manda el
+      aviso sin nombre ni texto; sin la tabla falla abierto (aviso normal).'

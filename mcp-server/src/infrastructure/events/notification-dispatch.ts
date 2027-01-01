@@ -22,6 +22,7 @@ import { enviarAlertaNormal, alertasConfigurado } from '../alertas-client';
 import { accountKey } from '../../domain/account';
 import { isHiddenTelegramConversationId } from '../../domain/telegram-hidden';
 import { chatSilenciadoEnLaRed } from '../chat-mute';
+import { chatRestringidoParaAvisos } from '../chat-restricted';
 
 const ORIGEN = 'socialmedia-notificaciones';
 
@@ -82,6 +83,7 @@ interface Ventana {
   count: number;
   lastSender: string;
   lastText: string;
+  restringido: boolean;
 }
 
 interface Aviso {
@@ -90,6 +92,7 @@ interface Aviso {
   count: number; // 0 = `mensaje` ya compuesto (ventana de coalescencia); >0 = se agrupa en cola
   ultimo: string; // "remitente: texto" del último mensaje agrupado
   mensaje: string;
+  restringido: boolean;
   listo: Array<() => void>;
 }
 
@@ -184,35 +187,47 @@ export class NotificationDispatcher {
       this.logger.info(`silenciado en la red (${chatSafe(msg.chatId)}): sin aviso`);
       return;
     }
-    const titulo = await this.tituloDelChat(msg.chatId);
+    // MSG-65: un chat restringido (en algún dispositivo) avisa sin nombre ni texto.
+    const restringido = await chatRestringidoParaAvisos(msg.chatId, this.pool, this.logger);
+    if (restringido) {
+      this.logger.info(`chat restringido (${chatSafe(msg.chatId)}): aviso sin nombre ni texto`);
+    }
+    const titulo = restringido ? 'Mensaje nuevo' : await this.tituloDelChat(msg.chatId);
     const coalesceS = Number(rows[0].coalesce_s) || 0;
     if (coalesceS <= 0) {
-      await this.enviar(msg.chatId, titulo, msg.senderName, msg.text);
+      await this.enviar(msg.chatId, titulo, msg.senderName, msg.text, restringido);
       return;
     }
     const abierta = this.windows.get(msg.chatId);
     if (abierta) {
       abierta.count += 1;
-      abierta.lastSender = msg.senderName;
-      abierta.lastText = msg.text;
+      abierta.restringido = abierta.restringido || restringido;
+      if (!restringido) {
+        abierta.lastSender = msg.senderName;
+        abierta.lastText = msg.text;
+      }
       return;
     }
-    await this.enviar(msg.chatId, titulo, msg.senderName, msg.text);
+    await this.enviar(msg.chatId, titulo, msg.senderName, msg.text, restringido);
     const ventana: Ventana = {
       timer: undefined as unknown as NodeJS.Timeout,
       count: 1,
       lastSender: msg.senderName,
       lastText: msg.text,
+      restringido,
     };
     ventana.timer = setTimeout(() => {
       this.windows.delete(msg.chatId);
       if (ventana.count > 1) {
         this.encolar(
           msg.chatId,
-          titulo,
+          ventana.restringido ? 'Mensaje nuevo' : titulo,
           0,
           '',
-          `${ventana.count} mensajes más · último: ${ventana.lastSender}: ${ventana.lastText}`
+          ventana.restringido
+            ? `${ventana.count} mensajes más`
+            : `${ventana.count} mensajes más · último: ${ventana.lastSender}: ${ventana.lastText}`,
+          ventana.restringido
         ).catch(e => this.logger.error(`coalescencia: ${e}`));
       }
     }, coalesceS * 1000);
@@ -231,8 +246,21 @@ export class NotificationDispatcher {
     }
   }
 
-  private enviar(chatId: string, titulo: string, senderName: string, text: string): Promise<void> {
-    return this.encolar(chatId, titulo, 1, `${senderName}: ${text}`);
+  private enviar(
+    chatId: string,
+    titulo: string,
+    senderName: string,
+    text: string,
+    restringido = false
+  ): Promise<void> {
+    return this.encolar(
+      chatId,
+      titulo,
+      1,
+      restringido ? '' : `${senderName}: ${text}`,
+      '',
+      restringido
+    );
   }
 
   private encolar(
@@ -240,7 +268,8 @@ export class NotificationDispatcher {
     titulo: string,
     count: number,
     ultimo: string,
-    mensaje = ''
+    mensaje = '',
+    restringido = false
   ): Promise<void> {
     return new Promise(resolve => {
       const abierto =
@@ -248,9 +277,17 @@ export class NotificationDispatcher {
       if (abierto) {
         abierto.count += count;
         abierto.ultimo = ultimo;
+        abierto.restringido = abierto.restringido || restringido;
+        // MSG-65: si el aviso encolado pasa a estar restringido, ni el título ni el cuerpo
+        // pueden conservar el nombre real del chat ni el texto del último mensaje.
+        if (abierto.restringido) {
+          abierto.titulo = 'Mensaje nuevo';
+          abierto.mensaje = '';
+          abierto.ultimo = '';
+        }
         abierto.listo.push(resolve);
       } else {
-        this.cola.push({ chatId, titulo, count, ultimo, mensaje, listo: [resolve] });
+        this.cola.push({ chatId, titulo, count, ultimo, mensaje, restringido, listo: [resolve] });
       }
       void this.bombear();
     });
@@ -265,9 +302,13 @@ export class NotificationDispatcher {
         const aviso = this.cola.shift() as Aviso;
         const mensaje =
           aviso.mensaje ||
-          (aviso.count === 1
-            ? aviso.ultimo
-            : `${aviso.count} mensajes nuevos · último: ${aviso.ultimo}`);
+          (aviso.restringido
+            ? aviso.count === 1
+              ? 'Tienes un mensaje nuevo'
+              : `${aviso.count} mensajes nuevos`
+            : aviso.count === 1
+              ? aviso.ultimo
+              : `${aviso.count} mensajes nuevos · último: ${aviso.ultimo}`);
         // DGX-2144: el aviso de mensajes nuevos es de Messages+ (destino=messages); la urgente de pago sigue a la app DGX.
         const res = await enviarAlertaNormal({
           titulo: aviso.titulo,
