@@ -13,7 +13,7 @@ Las historias siguientes añaden detección de problemas (INFRA-2501), decisione
 | Deployment | Puerto | Qué hace | Secretos |
 |---|---|---|---|
 | `sauvage-admin` (web) | 3090 | Lo único expuesto a internet (`sauvage-admin.e-dani.com`). Sirve HTML; habla con Postgres y con el worker. | `DB_PASSWORD`, `SAUVAGE_INTERNAL_TOKEN` |
-| `sauvage-admin-worker` (interno) | 3092 | Sin entrada desde internet. Verifica la firma del `initData` de la Mini App, consulta `getChatAdministrators` en vivo, refresca los miembros del verificado, pone y quita el botón de menú `web_app` por chat privado (`setChatMenuButton`) y baja fotos por los conectores. | `DB_PASSWORD`, `SAUVAGE_INTERNAL_TOKEN`, `TELEGRAM_BOT_TOKEN` (bot @SauvagePunisherBot), `CONNECTOR_SHARED_SECRET` |
+| `sauvage-admin-worker` (interno) | 3092 | Sin entrada desde internet. Verifica la firma del `initData` de la Mini App, consulta `getChatAdministrators` en vivo, refresca los miembros del verificado, pone y quita el botón de menú `web_app` por chat privado (`setChatMenuButton`), baja fotos por los conectores, refresca la instantánea de baneados de los dos grupos y deduce el motivo con LiteLLM cuando no hay motivo guardado. | `DB_PASSWORD`, `SAUVAGE_INTERNAL_TOKEN`, `TELEGRAM_BOT_TOKEN` (bot @SauvagePunisherBot), `CONNECTOR_SHARED_SECRET`, `OPENAI_API_KEY` |
 
 Red (NetworkPolicy, `k8s/base/sauvage-admin.yaml` + exclusión en
 `whatsapp-mcp-allow-same-namespace`):
@@ -21,9 +21,45 @@ Red (NetworkPolicy, `k8s/base/sauvage-admin.yaml` + exclusión en
 - Web: entra solo desde `traefik-edge` (y kubelet para las probes). Su salida
   es solo DNS, Postgres y el worker: **no llega a los conectores ni a internet**.
 - Worker: entra solo la web (y kubelet). Su salida es DNS, Postgres, los dos
-  conectores de Telegram (3002) y HTTPS a internet (solo `api.telegram.org`).
+  conectores de Telegram (3002), LiteLLM (`litellm:4000`) y HTTPS a internet
+  (solo `api.telegram.org`).
 
 La web no lleva `CONNECTOR_SHARED_SECRET` ni `TELEGRAM_BOT_TOKEN`.
+
+## Baneados (historia 2, INFRA-2500)
+
+Rutas con sesión: `GET /baneados` (lista de expulsados de los dos grupos, con
+búsqueda `?q` por nombre o @usuario, quién lo echó y el día) y
+`GET /baneados?ver=<id>` (ficha: quién lo echó y cuándo por grupo, motivo
+guardado o «Motivo no guardado» + suposición de la IA de LiteLLM, últimos
+mensajes con enlace `https://t.me/c/<canal>/<tema>/<id>`).
+
+El worker refresca la instantánea cada `SAUVAGE_BANNED_REFRESH_HOURS` (24 por
+defecto; ≤0 lo apaga) con `GET /chats/:id/banned` (`chats-banned.v2`, pagina
+por `count`, conector `professional` y si no `personal`) de los dos grupos y la
+guarda en `sauvage_banned_snapshot`. La deducción de motivo usa LiteLLM local:
+`LITELLM_BASE_URL` (por defecto
+`http://litellm.litellm.svc.cluster.local:4000/v1`), `SAUVAGE_BANNED_MODEL`
+(por defecto `local-flash-uncensored`) y `OPENAI_API_KEY` (solo en el worker;
+egress de su NetworkPolicy limitado a `ns litellm:4000`). Si falla el modelo,
+la web enseña igualmente la ficha sin suposición.
+
+**Orden de despliegue**: la migración `063_sauvage_baneados.sql` viaja dentro
+de la imagen `whatsappmcp-mcp-server` (la aplica el Job PreSync
+`whatsapp-mcp-migrate`). Hay que fijar antes (o a la vez) el pin de
+`whatsappmcp-mcp-server` con la 063 y después el de `whatsappmcp-sauvage-admin`;
+si la web llega antes de la 063, `/baneados` da 500.
+
+**Fotos**: el worker baja la foto con el mismo camino que la pasada
+(`professional` por id; si no, `personal` por @usuario y luego por id tras
+calentar la lista de participantes). Las peticiones van en una cola espaciada
+(`SAUVAGE_PHOTO_MIN_INTERVAL_MS`, 500 por defecto) con reintento ante corte de
+red o 5xx y espera corta de un 429. La foto se guarda en memoria del worker
+(`SAUVAGE_PHOTO_CACHE_TTL_MINUTES`, 1440 por defecto, 16 MiB/500 entradas) y
+se tira cuando la pasada diaria es más nueva o la persona sale del grupo. La
+web solo devuelve 404 si ambas cuentas dicen 404; un fallo es 502/403, y la
+página reintenta la imagen una vez y, si sigue sin cargar, pone «No se ha
+podido cargar la foto» en su hueco.
 
 ## Base de datos: rol propio `sauvage_admin`
 
@@ -248,7 +284,7 @@ y no tocan nada existente.
 
 ## Pendiente en historias siguientes
 
-- S2 (`INFRA-2500`): Baneados desplegado; instantánea diaria `sauvage_banned_snapshot`
+- S2 (`INFRA-2500`): Baneados; instantánea diaria `sauvage_banned_snapshot`
   (migración 063) y deducción de motivo con LiteLLM cuando no hay motivo guardado.
 - S3 (`INFRA-2501`): detección diaria de problemas con modelo local.
 - S4 (`INFRA-2502`): botones de decisión, acciones ejecutadas por el worker

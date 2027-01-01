@@ -263,10 +263,12 @@ function chatName(chatId) {
   return CHAT_NAMES[String(chatId)] || 'el grupo';
 }
 
-function tgLink(conversationId, telegramMessageId) {
+function tgLink(conversationId, telegramMessageId, topicId) {
   const m = String(conversationId || '').match(/-100(\d+)/);
   const msg = Number(telegramMessageId);
   if (!m || !Number.isFinite(msg) || msg <= 0) return null;
+  const topic = Number(topicId);
+  if (Number.isInteger(topic) && topic > 0) return `https://t.me/c/${m[1]}/${topic}/${msg}`;
   return `https://t.me/c/${m[1]}/${msg}`;
 }
 
@@ -353,7 +355,7 @@ export function baneadoDetailPage({ user, csrf, person, motivo, kickedBy, kicked
       : '';
   const msgs = (messages || [])
     .map(m => {
-      const href = tgLink(m.conversation_id, m.telegram_message_id);
+      const href = tgLink(m.conversation_id, m.telegram_message_id, m.topic_id);
       const cuando = m.wa_timestamp ? formatDateTimeMadrid(m.wa_timestamp) : '';
       const texto = String(m.content || '').trim();
       const cuerpo = `<span class="apoyo">${esc(cuando)}</span><p>${esc(texto.length > 600 ? texto.slice(0, 600) + '…' : texto)}</p>`;

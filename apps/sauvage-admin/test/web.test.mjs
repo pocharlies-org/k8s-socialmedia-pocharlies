@@ -293,6 +293,7 @@ test('web: Baneados busca por nombre y @usuario y enseña ficha con motivo o sup
   store.actions = new Map([['502', [{ action: 'ban', at: '2026-12-29T09:00:00Z', confirmed: true, motivo: 'Publicidad de la competencia' }]]]);
   store.userMessages = [
     { userId: '501', conversation_id: 'tg_-1003365295248', sender_wa_id: 'tg_501', sender_name: 'Persona Uno', content: 'Venid a mi local', wa_timestamp: '2026-12-30T09:00:00Z', telegram_message_id: 777, topic_id: null },
+    { userId: '501', conversation_id: 'tg_-1003365295248', sender_wa_id: 'tg_501', sender_name: 'Persona Uno', content: 'Mensaje en un tema', wa_timestamp: '2026-12-30T09:05:00Z', telegram_message_id: 778, topic_id: '906' },
   ];
   await withWeb({ store }, async ({ base }) => {
     const noSes = await fetch(`${base}/baneados`, { redirect: 'manual' });
@@ -316,6 +317,7 @@ test('web: Baneados busca por nombre y @usuario y enseña ficha con motivo o sup
     assert.match(sinMotivo, /Suposición de la IA, no es un hecho/);
     assert.match(sinMotivo, /Admin Ejemplo/);
     assert.match(sinMotivo, /https:\/\/t\.me\/c\/3365295248\/777/);
+    assert.match(sinMotivo, /https:\/\/t\.me\/c\/3365295248\/906\/778/);
     const conMotivo = await (await fetch(`${base}/baneados?ver=502`, { headers: { cookie } })).text();
     assert.match(conMotivo, /Publicidad de la competencia/);
     assert.doesNotMatch(conMotivo, /Suposición de la IA/);

@@ -1,3 +1,4 @@
+-- CONTRACT: db.sauvage-admin.v1
 -- 063: instantánea diaria de baneados de los dos grupos (INFRA-2500 S2).
 --
 -- La lista de expulsados la da el conector Telegram (GET /chats/:id/banned):

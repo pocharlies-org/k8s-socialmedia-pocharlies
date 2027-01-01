@@ -434,8 +434,9 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
           return { status: 502, body: null };
         });
         if (photo.status !== 200 || !photo.body) {
-          status = 404;
-          return send(res, 404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' }, '');
+          const st = photo.status === 404 || photo.status === 403 ? photo.status : 502;
+          status = st;
+          return send(res, st, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' }, '');
         }
         const ct = ['image/jpeg', 'image/png', 'image/webp'].includes(photo.contentType) ? photo.contentType : 'application/octet-stream';
         if (ct === 'application/octet-stream') {

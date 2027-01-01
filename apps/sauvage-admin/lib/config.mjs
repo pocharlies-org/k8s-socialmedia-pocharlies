@@ -32,5 +32,7 @@ export function parseEnv(env = process.env) {
     llmModel: env.SAUVAGE_BANNED_MODEL || 'local-flash-uncensored',
     adminCacheSeconds: num(env.SAUVAGE_ADMIN_CACHE_SECONDS, 45),
     allowedIdsRaw: env.SAUVAGE_ADMIN_ALLOWED_IDS ?? '',
+    photoMinIntervalMs: num(env.SAUVAGE_PHOTO_MIN_INTERVAL_MS, 500),
+    photoCacheTtlMinutes: num(env.SAUVAGE_PHOTO_CACHE_TTL_MINUTES, 1440),
   };
 }

@@ -7,12 +7,23 @@
   applyDesk();
   window.addEventListener('resize', applyDesk);
 
-  // Fotos que no cargan: iniciales en su hueco.
+  // Fotos que no cargan: se reintenta una vez y, si sigue sin cargar, se dice
+  // claramente que no se ha podido cargar (nunca iniciales ni «sin foto»).
   function fallback(img) {
     var box = img.parentElement;
-    if (!box || box.classList.contains('letra')) return;
-    box.classList.add('letra');
-    box.textContent = img.getAttribute('data-iniciales') || '?';
+    if (!box || box.classList.contains('fallo')) return;
+    if (!img.dataset.reintento) {
+      img.dataset.reintento = '1';
+      setTimeout(function () {
+        var base = String(img.getAttribute('src') || '').split('?')[0];
+        img.src = base + '?r=1';
+      }, 1500);
+      return;
+    }
+    box.classList.add('fallo');
+    box.textContent = 'No se ha podido cargar la foto';
+    box.setAttribute('role', 'img');
+    box.setAttribute('aria-label', 'No se ha podido cargar la foto');
   }
   document.querySelectorAll('.foto img').forEach(function (img) {
     img.addEventListener('error', function () { fallback(img); });
