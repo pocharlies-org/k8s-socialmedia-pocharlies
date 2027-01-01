@@ -141,7 +141,8 @@ spec:
           # INFRA-2201: v1.3.307 -> v1.3.309 (Release Production run 52911027409, deploy/prod@d755f064, GREEN): red de seguridad de 12 h para la sesión muda (WA_RECONNECT_SAFETY_MINUTES, 720 por defecto, 0 = OFF): tras 12 h sin mensajes en vivo con el móvil sin contestar la sonda y el servidor vivo, forcing safety reconnect con backfill (#805). Digest por crane.
           # MSG-64: v1.3.309 -> v1.3.311 (Release Production run 53039611429, deploy/prod@7d5fe069, GREEN): POST /api/v1/chats/clear (vaciar chat) y migración 061 (favoritos y listas). Solo las dos casas (personal y professional); pairing intacto. Digest por crane.
           # INFRA-2508: v1.3.311 -> v1.3.318 (Release Production run 53135495939, deploy/prod@febcc3c, GREEN): la petición de app-state keys lleva keyIds {keyId} reales en lote con push_priority/meta de WA Web y el patch de Baileys 7.1.0 ya no envuelve category=peer en deviceSentMessage (upstream #3177). Solo las dos casas; pairing intacto. Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.318@sha256:a867cbc06359d28e1053182b222457a61353c123cf9d7956efb0c28917852488
+          # MSG-66: v1.3.318 -> v1.3.321 (run 53148428190, deploy/prod con #843): sin puesta al día completa en cada arranque y log de app-state keys. Solo las dos casas. Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.321@sha256:46bddad0c719f31567461ab236c7d1b7a8201233085c731661c91c356e0e6682
 ---
 # SKIRM-103 10-10: whatsapp-connector-professional advances v1.3.103 -> v1.3.109 (run 38008072969,
 # deploy/prod@3cdf251: F4a-F4d and the signed /api/public/* and /api/v1/history/* doors).
@@ -186,7 +187,8 @@ spec:
           # INFRA-2201: v1.3.307 -> v1.3.309 (Release Production run 52911027409, deploy/prod@d755f064, GREEN): igual que la casa personal (mismo run y digest): red de seguridad de 12 h para la sesión muda (#805). Digest por crane.
           # MSG-64: avanza a v1.3.311 con la casa personal (mismo run 53039611429 y digest): POST /api/v1/chats/clear (vaciar chat) y migración 061 (favoritos y listas).
           # INFRA-2508: avanza a v1.3.318 con la casa personal (mismo run 53135495939 y digest): app-state keys con keyIds reales y petición peer sin deviceSentMessage.
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.318@sha256:a867cbc06359d28e1053182b222457a61353c123cf9d7956efb0c28917852488
+          # MSG-66: v1.3.318 -> v1.3.321 (run 53148428190, deploy/prod con #843): sin puesta al día completa en cada arranque y log de app-state keys. Solo las dos casas. Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.321@sha256:46bddad0c719f31567461ab236c7d1b7a8201233085c731661c91c356e0e6682
 ---
 # SC-4613 04-11: instagram-connector advances v1.3.106 -> instagram-33e39d5
 # (release-instagram run 41927395010, deploy/prod@33e39d5: #436 strips the Graph
