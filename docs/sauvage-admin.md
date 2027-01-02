@@ -344,7 +344,7 @@ se registra también en `sauvage_admin_audit`.
   de las decisiones de foto) y la de presentación en
   `sauvage_admin_exemptions`; no llama a Telegram y quita la tarjeta entera
   (con todos sus motivos) y baja el número del título. Se puede cambiar con
-  «Cambiar» (aviso de resultado y Personas; acción `cambiar_se_queda`): quita
+  «Deshacer» (aviso de resultado y Personas; acción `cambiar_se_queda`): quita
   la excepción/exención y devuelve la persona a Hoy, con permiso. «Avisar» enseña el
   texto exacto y editable antes de confirmar y lo manda por privado desde
   @sauvageadminbot; si no se entrega, dice «No se le ha podido avisar.» y no
