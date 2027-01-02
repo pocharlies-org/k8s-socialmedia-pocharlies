@@ -522,6 +522,10 @@ images:
   # problemas contados una vez por mensaje de Telegram (vista sauvage_messages_once), repaso con timeout
   # de 180 s y reintento solo de los lotes fallidos, prompt v4, línea de IA, logo oficial y colores
   # negros y rojos. Va después del pin de mcp-server (067 aplicada). Digest comprobado en Harbor (crane digest).
+  # INFRA-2504 (S6): v1.3.326 -> v1.3.327 (Release Production run 53334735942, deploy/prod@42403ed1, GREEN):
+  # retención y borrado de lo antiguo (accesos, sesiones caducadas, hallazgos de problemas, instantáneas
+  # de baneados), solo tablas propias; páginas sin indexar ni caché. Mismo pin para web y worker.
+  # Sin migración nueva. Digest comprobado en Harbor (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-sauvage-admin
-    newTag: v1.3.326
-    digest: sha256:949cf98a1f6828fbd9254ae1d16defbe0e5383d1bc922c911fdba6b4036fac9b
+    newTag: v1.3.327
+    digest: sha256:5e3b502a4f8aa5e8e516aea8f8777bc842aa722f6bbb0fa2929efe40a6725254
