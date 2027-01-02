@@ -201,12 +201,13 @@ test('rol sauvage_admin: lee solo los dos grupos y no toca messages', { skip: !a
         await ins(old2, V, '502');
         await ins(today, V, '501');
         await ins(today, V, '502');
-        // O: hoy siguen baneados 503 y 505; antes estaban 503, 504 y 506.
+        // O: hoy siguen baneados 503, 505 y 507; antes estaban 503, 504 y 506.
         await ins(old2, O, '503');
         await ins(old2, O, '504');
         await ins(old2, O, '506');
         await ins(today, O, '503');
         await ins(today, O, '505');
+        await ins(today, O, '507');
         assert.equal(await store.bannedSnapshotsFresh({ since: cuts.todayStart, chats: [V, O] }), true);
         const purged = await store.purgeBannedSnapshots({ before: cuts.bannedBefore, chats: [V, O] });
         assert.equal(purged, 3); // 509@old1 (V), 504@old2 y 506@old2 (O): ya no baneados y fuera de la última
@@ -216,7 +217,7 @@ test('rol sauvage_admin: lee solo los dos grupos y no toca messages', { skip: !a
           `${V}|501|${old1}`, `${V}|501|${old2}`, `${V}|501|${today}`,
           `${V}|502|${old1}`, `${V}|502|${old2}`, `${V}|502|${today}`,
           `${O}|503|${old2}`, `${O}|503|${today}`,
-          `${O}|505|${today}`,
+          `${O}|505|${today}`, `${O}|507|${today}`,
         ]);
         assert.equal(keys.filter(k => k.includes('|509|')).length, 0);
         assert.equal(keys.filter(k => k.includes('|504|') || k.includes('|506|')).length, 0);
