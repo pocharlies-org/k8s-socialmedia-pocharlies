@@ -57,7 +57,7 @@ test('S3 problems: filtros excluyen admins, bots, comandos, enlaces internos, te
 });
 
 test('S3 problems: prompt versionado con las normas de Dani y respuesta estricta', () => {
-  assert.equal(PROBLEMS_PROMPT_VERSION, 'v1');
+  assert.equal(PROBLEMS_PROMPT_VERSION, 'v2');
   const sys = buildSystemPrompt();
   for (const s of ['sexo', 'insulto_acoso', 'publicidad', 'spam', 'competencia', 'privado_sin_permiso', 'dudoso', 'Verificados']) assert.match(sys, new RegExp(s, 'i'));
   const msg = { messageId: '15', senderName: 'Alguien', content: 'x'.repeat(MAX_PROMPT_TEXT + 50) };

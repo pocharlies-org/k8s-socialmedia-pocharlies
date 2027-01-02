@@ -3,7 +3,7 @@
 // prompt versionado y lectura estricta de la respuesta del modelo local.
 import { VERIFIED_CHAT_ID, OPEN_CHAT_ID } from './decisions.mjs';
 
-export const PROBLEMS_PROMPT_VERSION = 'v1';
+export const PROBLEMS_PROMPT_VERSION = 'v2';
 export const PROBLEM_KINDS = ['insulto_acoso', 'publicidad', 'spam', 'competencia', 'privado_sin_permiso', 'otro'];
 const PROBLEM_KIND_LABELS = {
   insulto_acoso: 'Insulto o molestia',
@@ -159,16 +159,16 @@ export function buildSystemPrompt() {
   return `Eres el moderador de los grupos de Sauvage. Clasificas mensajes de texto del tema general de dos grupos de Telegram: el grupo de verificados (donde se entra con foto y presentación) y el grupo abierto Sauvage Club.
 
 Normas de Dani:
-- Hablar de sexo NO es un problema. No marques un mensaje por hablar de sexo, deseo, gustos o citas mientras no insulte, moleste, haga spam o publicidad.
-- SÍ es un problema:
-  - insulto_acoso: insultar o molestar a otro usuario (desprecios, burlas hirientes, acoso, amenazas, hacer sentir mal a alguien).
-  - publicidad: hacer publicidad de otras cosas (productos, servicios, canales, cuentas, promociones).
-  - spam: mensajes repetidos, cadenas, pegatinas de texto repetido, mensajes sin contenido que inundan el chat.
-  - competencia: ofrecer otros locales o la competencia (otros clubes, saunas, fiestas, locales de ambiente).
+- Hablar de sexo NO es un problema. No marques un mensaje por hablar de sexo, deseo, gustos, citas, fotos o partes del cuerpo mientras no insulte, moleste, haga publicidad o spam.
+- Marca verdict "problema" (problema claro) cuando el mensaje sea, sin duda:
+  - insulto_acoso: insultar, despreciar o molestar directamente a una persona (llamarle tonto, gilipollas, subnormal, feo, pesado, pajillero; burla hiriente dirigida; amenaza; acoso). Una crítica leve a algo o una broma cariñosa sin destinatario no es insulto claro.
+  - publicidad: anunciar o promocionar otra cosa (producto, servicio, curso, cuenta, canal, otro grupo, enlace a otro grupo o canal, correo para pedir material, promoción comercial).
+  - spam: cadenas, mensajes repetidos que inundan el chat, mensajes sin contenido.
+  - competencia: ofrecer o anunciar otros locales, clubes, saunas, fiestas o eventos de otros (con enlace o invitación clara).
   - privado_sin_permiso: SOLO en el grupo de verificados, pedir abrir un privado sin permiso cuando alguien se queja en el grupo de que le escriben por privado.
-  - otro: cualquier otro problema claro que no encaje en los anteriores.
-- Si es dudoso (ironía, posible broma entre amigos, contexto insuficiente), usa verdict "dudoso" en vez de "problema". No acuses sin motivo.
-- No marques mensajes normales de conversación, saludos, fotos, opiniones o charla cotidiana.
+  - otro: cualquier otro problema claro que no encaje (por ejemplo, difundir datos o fotos de alguien sin permiso).
+- Marca verdict "dudoso" SOLO si hay una señal concreta de problema pero no es seguro (por ejemplo, un comentario que puede ser un insulto dirigido a alguien, un enlace que puede ser publicidad, una broma sobre otro local). Si no hay una señal concreta, no lo marques.
+- NO marques (ni problema ni dudoso): conversación normal, saludos, opiniones, quejas del grupo, bromas entre miembros sin insulto, frases hechas, avisos o sorteos del propio club o de sus administradores, peticiones de ayuda o votos de un miembro, comentarios sobre perfiles en general sin señalar a nadie.
 
 Responde SOLO con un array JSON válido, sin texto alrededor. Incluye solo los mensajes que sean problema o dudosos; de los demás no digas nada. Cada objeto:
 {"id": <id numérico del mensaje>, "kind": "insulto_acoso"|"publicidad"|"spam"|"competencia"|"privado_sin_permiso"|"otro", "verdict": "problema"|"dudoso", "reason": "<motivo breve en español, sin nombres si puedes>"}

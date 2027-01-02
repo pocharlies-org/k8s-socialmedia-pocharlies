@@ -138,3 +138,43 @@ test('S3 web: el texto del mensaje y el motivo se escapan (sin XSS)', async () =
     assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
   });
 });
+
+test('S3 web: solo dudosos → «Ayer no hubo problemas claros», título sin problemas y dudosos plegados en una línea', async () => {
+  const store = new FakeStore();
+  seed(store);
+  store.verdicts = new Map();
+  store.problemRuns.set('2027-01-01', { day: '2027-01-01', status: 'ok', finishedAt: '2027-01-02T00:30:00Z', findings: 1 });
+  store.problemFindings.set('2027-01-01', [
+    finding({ kind: 'publicidad', verdict: 'dudoso', reason: 'Puede ser publicidad' }),
+  ]);
+  await withWeb({ store }, async ({ base, cookie }) => {
+    const html = await (await fetch(`${base}/hoy`, { headers: { cookie } })).text();
+    assert.match(html, /Ayer no hubo problemas claros/);
+    assert.match(html, /1 mensaje dudoso\. Ver/);
+    assert.match(html, /<details class="problema-dudosos">/);
+    assert.match(html, /Hoy no hay nada que revisar/);
+    const antes = html.slice(0, html.indexOf('<details class="problema-dudosos">'));
+    assert.doesNotMatch(antes, /Para revisar/);
+  });
+});
+
+test('S3 web: los problemas claros mandan; los dudosos no cambian el título y van plegados al final', async () => {
+  const store = new FakeStore();
+  seed(store);
+  store.problemRuns.set('2027-01-01', { day: '2027-01-01', status: 'ok', finishedAt: '2027-01-02T00:30:00Z', findings: 2 });
+  store.problemFindings.set('2027-01-01', [
+    finding(),
+    finding({ id: 2, conversationId: 'professional:tg_-1003672565710', messageId: '10', telegramMessageId: '1010', kind: 'competencia', verdict: 'dudoso', reason: 'Puede ser otro local' }),
+  ]);
+  await withWeb({ store }, async ({ base, cookie }) => {
+    const html = await (await fetch(`${base}/hoy`, { headers: { cookie } })).text();
+    assert.match(html, /Insulto o molestia/);
+    assert.match(html, /1 mensaje dudoso\. Ver/);
+    const iClaro = html.indexOf('Insulto o molestia');
+    const iDudoso = html.indexOf('<details class="problema-dudosos">');
+    assert.ok(iClaro > -1 && iDudoso > iClaro, 'dudosos después de los claros');
+    const antes = html.slice(0, iDudoso);
+    assert.doesNotMatch(antes, /Puede ser otro local/);
+    assert.match(html.slice(iDudoso), /Puede ser otro local/);
+  });
+});

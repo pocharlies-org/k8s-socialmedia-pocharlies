@@ -115,7 +115,7 @@ test('S3 worker: repaso diario clasifica solo los mensajes elegibles y guarda ha
     const run = await store.getProblemRun('2027-01-01');
     assert.equal(run.status, 'ok');
     assert.equal(run.model, 'modelo-prueba');
-    assert.equal(run.promptVersion, 'v1');
+    assert.equal(run.promptVersion, 'v2');
     assert.equal(run.totalMessages, 4);
     assert.equal(run.classifiedMessages, 4);
     assert.equal(run.findings, 2);
@@ -125,7 +125,7 @@ test('S3 worker: repaso diario clasifica solo los mensajes elegibles y guarda ha
     assert.equal(f8.messageText, 'eres un tonto');
     assert.equal(f8.senderName, 'Persona Ocho');
     assert.equal(f8.model, 'modelo-prueba');
-    assert.equal(f8.promptVersion, 'v1');
+    assert.equal(f8.promptVersion, 'v2');
     assert.equal(f8.telegramMessageId, '1008');
     assert.equal(env.postCalls.filter(c => c.url.includes('/api/v1/messages/')).length, 0, 'aviso apagado por defecto');
   });

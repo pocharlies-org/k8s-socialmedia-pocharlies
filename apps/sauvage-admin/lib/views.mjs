@@ -126,45 +126,52 @@ function problemsHtml(problems) {
   if (run.status === 'error') {
     return `<section class="pila">${titulo}<div class="nota ambar">${icon('warning')}<div>El repaso de problemas de ayer falló. No hay resultados.</div></div></section>`;
   }
-  if (!findings.length) {
-    const parcial = run.status === 'partial' ? '<p class="apoyo">El repaso no terminó entero; puede faltar algún mensaje.</p>' : '';
+  const claros = findings.filter(f => f.verdict !== 'dudoso');
+  const dudosos = findings.filter(f => f.verdict === 'dudoso');
+  const parcial = run.status === 'partial' ? '<p class="apoyo">El repaso no terminó entero; puede faltar algún mensaje.</p>' : '';
+  if (!claros.length && !dudosos.length) {
     return `<section class="pila">${titulo}${parcial}<div class="nota">${icon('check-circle')}<div>Ayer no se detectaron problemas en ninguno de los dos grupos.</div></div></section>`;
   }
   const grupos = [
     { id: OPEN_CHAT_ID, nombre: 'Sauvage Club' },
     { id: VERIFIED_CHAT_ID, nombre: 'Verificados' },
   ];
-  const bloque = grupos
-    .map(g => {
-      const lista = findings.filter(f => String(f.conversationId || '').includes(g.id));
-      if (!lista.length) return '';
-      const filas = lista
-        .map(f => {
-          const dudoso = f.verdict === 'dudoso';
-          const autor = f.senderName || 'alguien';
-          const texto = String(f.messageText || '').replace(/\s+/g, ' ').trim();
-          const recorte = texto.length > 280 ? `${texto.slice(0, 277)}…` : texto;
-          const link = tgLink(f.conversationId, f.telegramMessageId, f.topicId);
-          const cuando = f.messageAt ? formatTimeMadrid(f.messageAt) : null;
-          const tipo = kindLabel(f.kind);
-          const etiquetaDudoso = tipo.toLowerCase() === 'otro' ? 'otro problema' : tipo.toLowerCase();
-          const cabecera = dudoso
-            ? `<b>Para revisar</b> <span class="apoyo">· Puede ser ${esc(etiquetaDudoso)}</span>`
-            : `<b>${esc(tipo)}</b>`;
-          return `<article class="tarjeta problema"><div class="pila">
+  const tarjeta = f => {
+    const dudoso = f.verdict === 'dudoso';
+    const autor = f.senderName || 'alguien';
+    const texto = String(f.messageText || '').replace(/\s+/g, ' ').trim();
+    const recorte = texto.length > 280 ? `${texto.slice(0, 277)}…` : texto;
+    const link = tgLink(f.conversationId, f.telegramMessageId, f.topicId);
+    const cuando = f.messageAt ? formatTimeMadrid(f.messageAt) : null;
+    const tipo = kindLabel(f.kind);
+    const etiquetaDudoso = tipo.toLowerCase() === 'otro' ? 'otro problema' : tipo.toLowerCase();
+    const cabecera = dudoso
+      ? `<b>Para revisar</b> <span class="apoyo">· Puede ser ${esc(etiquetaDudoso)}</span>`
+      : `<b>${esc(tipo)}</b>`;
+    return `<article class="tarjeta problema"><div class="pila">
   <p>${cabecera}</p>
   <p class="apoyo problema-autor">${esc(autor)}${cuando ? ` · ${esc(cuando)}` : ''}</p>
   <blockquote class="problema-cita">«${esc(recorte)}»</blockquote>
   <p class="problema-motivo">${esc(f.reason || '')}</p>
   ${link ? `<a class="enlace" href="${esc(link)}" target="_blank" rel="noopener">Ver el mensaje</a>` : '<p class="apoyo">Este mensaje no tiene enlace.</p>'}
 </div></article>`;
-        })
-        .join('');
-      return `<div class="pila"><h3>${esc(g.nombre)}</h3>${filas}</div>`;
+  };
+  const porGrupo = lista => grupos
+    .map(g => {
+      const l = lista.filter(f => String(f.conversationId || '').includes(g.id));
+      if (!l.length) return '';
+      return `<div class="pila"><h3>${esc(g.nombre)}</h3>${l.map(tarjeta).join('')}</div>`;
     })
     .join('');
-  const parcial = run.status === 'partial' ? '<p class="apoyo">El repaso no terminó entero; puede faltar algún mensaje.</p>' : '';
-  return `<section class="pila">${titulo}${bloque}${parcial}</section>`;
+  const bloqueClaros = porGrupo(claros);
+  const sinClaros = claros.length
+    ? ''
+    : `<div class="nota">${icon('check-circle')}<div>Ayer no hubo problemas claros.</div></div>`;
+  const nDudosos = dudosos.length;
+  const plegados = nDudosos
+    ? `<details class="problema-dudosos"><summary>${nDudosos === 1 ? '1 mensaje dudoso' : `${nDudosos} mensajes dudosos`}. Ver</summary><div class="pila">${porGrupo(dudosos)}</div></details>`
+    : '';
+  return `<section class="pila">${titulo}${parcial}${sinClaros}${bloqueClaros}${plegados}</section>`;
 }
 
 export function hoyPage(d) {
@@ -190,7 +197,7 @@ export function hoyPage(d) {
 
   let tit;
   let cuerpo = '';
-  const nProblemas = Array.isArray(problems?.findings) ? problems.findings.length : 0;
+  const nProblemas = Array.isArray(problems?.findings) ? problems.findings.filter(f => f.verdict !== 'dudoso').length : 0;
   const conProblemas = nProblemas > 0 && !problems?.unavailable;
   const repasoFalta = Boolean(problems) && (problems.unavailable || !problems.run || problems.run.status === 'error' || problems.run.status === 'running');
   if (!lastPasada && !conProblemas) {
