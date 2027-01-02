@@ -177,7 +177,7 @@ spec:
             - { name: SAUVAGE_PROBLEMS_ENABLED, value: "true" }
             - { name: SAUVAGE_PROBLEMS_MODEL, value: "local-flash-uncensored" }
             - { name: SAUVAGE_PROBLEMS_MAX_MESSAGES, value: "600" }
-            - { name: SAUVAGE_PROBLEMS_BATCH_SIZE, value: "30" }
+            - { name: SAUVAGE_PROBLEMS_BATCH_SIZE, value: "10" }
             - { name: SAUVAGE_PROBLEMS_RUN_HOUR, value: "0" }
             - { name: SAUVAGE_PROBLEMS_NOTIFY_LUCA, value: "false" }
             - { name: SAUVAGE_PROBLEMS_LUCA_CHAT_ID, value: "670221471" }
