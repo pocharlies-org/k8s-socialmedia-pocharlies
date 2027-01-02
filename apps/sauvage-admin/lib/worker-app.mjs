@@ -6,7 +6,8 @@ import { createHmac } from 'node:crypto';
 import { HttpError, readJson, send } from './http.mjs';
 import { safeEqual } from './security.mjs';
 import { isEntitled, parseAllowedIds, verifyInitData, LUCA_TELEGRAM_ID, DANI_TELEGRAM_ID } from './verify-telegram.mjs';
-import { decisionLockedBy, photoDecision, decisionCoversKinds, kindsOverlap, isDeletedMember, ECHAR_MOTIVES, CASE_KINDS, BAN_KIND, latestRelevantDecision, okChatsOf, pendingBanChats } from './decisions.mjs';
+import { decisionLockedBy, photoDecision, decisionCoversKinds, kindsOverlap, isDeletedMember, ECHAR_MOTIVES, CASE_KINDS, BAN_KIND, latestRelevantDecision, okChatsOf, pendingBanChats, decisionsAfterLastReturn } from './decisions.mjs';
+import { PROBLEMS_PROMPT_VERSION, buildSystemPrompt, buildUserPrompt, chunkBatches, parseFindings, filterEligible, chatKindOfConversation, lucaNoticeText, dayWindow, yesterdayStr, isProblemsDue } from './problems.mjs';
 
 const JSON_HEADERS = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
 
@@ -661,7 +662,7 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
           // salió de Verificados (el primer grupo se echó bien): se busca en
           // la decisión parcial anterior y no en la lista actual.
           if (action === 'echar') {
-            const prevPartial = decisions
+            const prevPartial = decisionsAfterLastReturn(decisions)
               .filter(d => kindsOverlap(d, kinds) && d.action === 'echar' && d.outcome === 'partial')
               .at(-1);
             if (prevPartial) {
@@ -725,9 +726,10 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
       let echarKeptResults = [];
       let cambiarPrior = null;
 
+      const caseDecisions = kinds.some(k => CASE_KINDS.includes(k)) ? decisionsAfterLastReturn(decisions) : decisions;
       if (action === 'avisar') {
         const nowMs = Number(now());
-        const prior = decisions
+        const prior = caseDecisions
           .filter(d => kindsOverlap(d, kinds) && d.action === 'avisar' && d.outcome === 'ok')
           .filter(d => Number.isFinite(Date.parse(d.at)) && nowMs - Date.parse(d.at) < 7 * 86400000)
           .at(-1);
@@ -745,7 +747,7 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
           .at(-1);
         if (!cambiarPrior) throw new HttpError(409, 'no_se_queda');
       } else if (action === 'echar') {
-        const prior = decisions
+        const prior = caseDecisions
           .filter(d => kindsOverlap(d, kinds) && d.action === 'echar' && (d.outcome === 'ok' || d.outcome === 'partial'))
           .at(-1);
         if (prior) {
@@ -951,6 +953,194 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
     });
   }
 
+  async function fetchGroupAdmins(chatId) {
+    const u = `https://api.telegram.org/bot${cfg.telegramBotToken}/getChatAdministrators?chat_id=${encodeURIComponent(chatId)}`;
+    const r = await doFetch(u, { method: 'GET' }, 8000);
+    const data = await r.json().catch(() => null);
+    if (!r.ok || !data?.ok || !Array.isArray(data.result)) throw new Error(data?.description || `http ${r.status}`);
+    const admins = new Set();
+    const bots = new Set();
+    for (const m of data.result) {
+      const uid = m?.user?.id;
+      if (!Number.isSafeInteger(uid) || uid <= 0) continue;
+      if (m.user.is_bot) bots.add(String(uid));
+      else admins.add(String(uid));
+    }
+    return { admins, bots };
+  }
+
+  async function callProblemsModel(batch, chatKind) {
+    const body = {
+      model: cfg.problemsModel,
+      temperature: 0,
+      messages: [
+        { role: 'system', content: buildSystemPrompt() },
+        { role: 'user', content: buildUserPrompt(batch, { chatKind }) },
+      ],
+    };
+    const r = await doFetch(
+      `${cfg.llmBaseUrl}/chat/completions`,
+      { method: 'POST', headers: { Authorization: `Bearer ${cfg.llmApiKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+      45000
+    );
+    const data = await r.json().catch(() => null);
+    const text = data?.choices?.[0]?.message?.content;
+    if (!r.ok || typeof text !== 'string' || !text.trim()) throw new Error(`problems_model_http_${r.status}`);
+    return parseFindings(text, batch.map(m => m.messageId));
+  }
+
+  async function runProblems({ day = null, auto = false } = {}) {
+    if (!cfg.problemsEnabled) return { ok: true, skipped: 'disabled' };
+    const nowDate = new Date(now());
+    const targetDay = day || yesterdayStr(nowDate, cfg.timezone);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(targetDay))) throw new HttpError(400, 'bad_day');
+    if (auto) {
+      if (!isProblemsDue(nowDate, { hour: cfg.problemsRunHour, tz: cfg.timezone })) return { ok: true, skipped: 'not_yet', day: targetDay };
+      try {
+        const prev = await store.getProblemRun(targetDay);
+        if (prev) {
+          if (prev.status === 'ok' || prev.status === 'partial') return { ok: true, skipped: 'already', day: targetDay };
+          if (prev.status === 'running' && prev.startedAt && now() - Date.parse(prev.startedAt) < 15 * 60 * 1000) return { ok: true, skipped: 'running', day: targetDay };
+          if (prev.status === 'error' && prev.finishedAt && now() - Date.parse(prev.finishedAt) < 60 * 60 * 1000) return { ok: true, skipped: 'retry_later', day: targetDay };
+        }
+      } catch (e) {
+        if (e?.code === '42P01') return { ok: true, skipped: 'table_missing', day: targetDay };
+        throw e;
+      }
+    }
+    const { start, end } = dayWindow(targetDay, cfg.timezone);
+    let rows;
+    try {
+      rows = await store.getProblemMessages({ start, end });
+    } catch (e) {
+      if (e?.code === '42P01') {
+        log.error('problemas: falta la tabla de la migración 066');
+        return { ok: true, skipped: 'table_missing', day: targetDay };
+      }
+      throw e;
+    }
+    const adminsByChat = new Map();
+    const botIds = new Set();
+    for (const chatId of [cfg.verifiedChatId, cfg.openChatId]) {
+      try {
+        const got = await fetchGroupAdmins(chatId);
+        adminsByChat.set(String(chatId), got.admins);
+        for (const b of got.bots) botIds.add(b);
+      } catch (e) {
+        log.error(`problemas: admins de ${chatId} falló: ${e.message}`);
+        adminsByChat.set(String(chatId), new Set());
+      }
+    }
+    for (const id of [String(LUCA_TELEGRAM_ID), String(DANI_TELEGRAM_ID)]) {
+      for (const set of adminsByChat.values()) set.add(id);
+    }
+    try {
+      for (const [id, m] of await store.getMembers()) {
+        if (m?.is_bot) botIds.add(String(id));
+        if (m?.is_admin) adminsByChat.get(String(cfg.verifiedChatId))?.add(String(id));
+      }
+    } catch {}
+    const eligible = filterEligible(rows, { adminsByChat, botIds });
+    const maxPerGroup = Math.max(0, Number(cfg.problemsMaxMessages ?? 600));
+    const groups = new Map();
+    let truncated = false;
+    for (const m of eligible) {
+      if (!groups.has(m.chatId)) groups.set(m.chatId, []);
+      groups.get(m.chatId).push(m);
+    }
+    for (const [chatId, list] of groups) {
+      if (maxPerGroup > 0 && list.length > maxPerGroup) {
+        groups.set(chatId, list.slice(list.length - maxPerGroup));
+        truncated = true;
+      }
+    }
+    const kept = [...groups.values()].flat();
+    const total = kept.length;
+    try {
+      await store.beginProblemRun({ day: targetDay, model: cfg.problemsModel, promptVersion: PROBLEMS_PROMPT_VERSION, totalMessages: total });
+      await store.replaceProblemFindings({ day: targetDay, findings: [] });
+    } catch (e) {
+      if (e?.code === '42P01') return { ok: true, skipped: 'table_missing', day: targetDay };
+      throw e;
+    }
+    if (!cfg.llmApiKey) {
+      await store.finishProblemRun({ day: targetDay, status: 'error', classifiedMessages: 0, findings: 0, error: 'sin_modelo' }).catch(() => {});
+      return { ok: false, day: targetDay, status: 'error', error: 'sin_modelo', total, classified: 0, findings: 0 };
+    }
+    let classified = 0;
+    let failedBatches = 0;
+    const findings = [];
+    const seen = new Set();
+    const batchSize = Math.max(1, Number(cfg.problemsBatchSize ?? 30));
+    for (const [chatId, list] of groups) {
+      const chatKind = chatKindOfConversation(list[0]?.conversationId || '') || (String(chatId) === String(cfg.openChatId) ? 'open' : 'verified');
+      for (const batch of chunkBatches(list, batchSize)) {
+        let parsed = null;
+        let lastErr = null;
+        for (let attempt = 0; attempt < 2 && parsed === null; attempt++) {
+          try {
+            parsed = await callProblemsModel(batch, chatKind);
+          } catch (e) {
+            lastErr = e;
+          }
+        }
+        if (parsed === null) {
+          failedBatches++;
+          log.error(`problemas: lote de ${chatKind} falló: ${lastErr?.message || 'error'}`);
+          continue;
+        }
+        classified += batch.length;
+        const byId = new Map(batch.map(m => [String(m.messageId), m]));
+        for (const f of parsed) {
+          const m = byId.get(String(f.messageId));
+          if (!m) continue;
+          const key = `${m.conversationId}:${m.messageId}:${f.kind}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          findings.push({
+            conversationId: m.conversationId,
+            messageId: m.messageId,
+            waMessageId: m.waMessageId,
+            telegramMessageId: m.telegramMessageId,
+            topicId: m.topicId,
+            senderWaId: m.senderWaId,
+            senderName: m.senderName,
+            messageText: m.content,
+            messageAt: m.at || new Date().toISOString(),
+            kind: f.kind,
+            verdict: f.verdict,
+            reason: f.reason,
+            model: cfg.problemsModel,
+            promptVersion: PROBLEMS_PROMPT_VERSION,
+          });
+        }
+      }
+    }
+    const status = failedBatches === 0 ? (truncated ? 'partial' : 'ok') : classified > 0 ? 'partial' : 'error';
+    const error = failedBatches > 0 ? (classified > 0 ? 'problems_model_partial' : 'problems_model_failed') : truncated ? 'max_messages' : null;
+    try {
+      await store.replaceProblemFindings({ day: targetDay, findings });
+      await store.finishProblemRun({ day: targetDay, status, classifiedMessages: classified, findings: findings.length, error });
+    } catch (e) {
+      if (e?.code === '42P01') return { ok: true, skipped: 'table_missing', day: targetDay };
+      throw e;
+    }
+    if (cfg.problemsNotifyLuca && status !== 'error') {
+      try {
+        const prevRun = await store.getProblemRun(targetDay);
+        if (!prevRun?.notifiedAt) {
+          const text = lucaNoticeText({ day: targetDay, findings });
+          const r = await connectorPost(cfg.connectorProUrl, `/api/v1/messages/${encodeURIComponent(String(cfg.problemsLucaChatId))}`, { text });
+          if (r.status === 200 && r.json?.success !== false) await store.markProblemRunNotified(targetDay);
+          else log.error(`problemas: aviso a Luca falló (${r.status})`);
+        }
+      } catch (e) {
+        log.error(`problemas: aviso a Luca falló: ${e.message}`);
+      }
+    }
+    return { ok: status !== 'error', day: targetDay, status, total, classified, findings: findings.length, failedBatches, truncated };
+  }
+
   return async function handle(req, res) {
     const url = new URL(req.url, 'http://localhost');
     const path = url.pathname;
@@ -1028,6 +1218,20 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
         if (photo.kind === 'none') return json(res, 404, { ok: false, error: 'no_photo' });
         if (photo.kind !== 'photo') return json(res, photo.status === 403 ? 403 : 502, { ok: false, error: photo.reason || 'photo_unavailable', retry: true });
         return send(res, 200, { 'Content-Type': photo.contentType, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }, photo.body);
+      }
+
+      if (path === '/internal/problems/run' && method === 'POST') {
+        const body = await readJson(req).catch(() => ({}));
+        if (body?.day != null && !/^\d{4}-\d{2}-\d{2}$/.test(String(body.day))) {
+          return json(res, 400, { ok: false, error: 'invalid_day' });
+        }
+        try {
+          const r = await runProblems({ day: body?.day ? String(body.day) : null, auto: body?.auto === true });
+          return json(res, 200, r);
+        } catch (e) {
+          log.error(`problems run falló: ${e.message}`);
+          return json(res, 502, { ok: false, error: e.message });
+        }
       }
 
       if (path === '/internal/decisions/decide' && method === 'POST') {

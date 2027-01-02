@@ -8,6 +8,8 @@ import {
   missingPresentation,
   sameDayMadrid,
   photoStatus,
+  decisionsAfterLastReturn,
+  decisionLockedBy,
 } from '../lib/decisions.mjs';
 
 const a = (action, at, extra = {}) => ({ action, at: `2027-01-0${at}T08:00:00.000Z`, confirmed: false, motivo: null, ...extra });
@@ -91,4 +93,20 @@ test('photoStatus: sin_cara en el grupo sin decisión; se queda y expulsado fuer
   const { cases, stays } = photoStatus({ members, latestVerdicts, actionsByUser });
   assert.deepEqual(cases.map(c => c.userId), ['10']);
   assert.equal(stays.get('11').actor, 'Dani');
+});
+
+test('S3: decisionsAfterLastReturn corta tras el último dejar_volver ok', () => {
+  const ds = [
+    { id: 1, at: '2027-01-01T09:00:00Z', action: 'echar', outcome: 'ok', kinds: ['foto'] },
+    { id: 2, at: '2027-01-01T10:00:00Z', action: 'dejar_volver', outcome: 'ok', kinds: ['baneo'] },
+    { id: 3, at: '2027-01-01T11:00:00Z', action: 'avisar', outcome: 'ok', kinds: ['foto'] },
+  ];
+  assert.deepEqual(decisionsAfterLastReturn(ds).map(d => d.id), [3]);
+  assert.equal(decisionsAfterLastReturn([ds[0]]).map(d => d.id).join(), '1');
+});
+
+test('S3: un «se queda» heredado de savage_actions no bloquea tras un dejar_volver', () => {
+  const ds = [{ id: 1, at: '2027-01-01T10:00:00Z', action: 'dejar_volver', outcome: 'ok', kinds: ['baneo'] }];
+  assert.equal(decisionLockedBy({ decisions: ds, kinds: ['foto'], legacyActor: 'Dani', actorId: 123 }), null);
+  assert.equal(decisionLockedBy({ decisions: [], kinds: ['foto'], legacyActor: 'Dani', actorId: 123 }), 'Dani');
 });

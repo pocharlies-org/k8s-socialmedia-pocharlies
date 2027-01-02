@@ -13,6 +13,7 @@ const adminDsn = process.env.MIGRATION_TEST_ADMIN_DSN;
 const migration = readFileSync(join(here, '..', '..', '..', 'mcp-server', 'src', 'infrastructure', 'database', 'migrations', '062_sauvage_admin.sql'), 'utf8');
 const migration063 = readFileSync(join(here, '..', '..', '..', 'mcp-server', 'src', 'infrastructure', 'database', 'migrations', '063_sauvage_baneados.sql'), 'utf8');
 const migration065 = readFileSync(join(here, '..', '..', '..', 'mcp-server', 'src', 'infrastructure', 'database', 'migrations', '065_sauvage_decisiones.sql'), 'utf8');
+const migration066 = readFileSync(join(here, '..', '..', '..', 'mcp-server', 'src', 'infrastructure', 'database', 'migrations', '066_sauvage_problemas.sql'), 'utf8');
 
 test('rol sauvage_admin: lee solo los dos grupos y no toca messages', { skip: !adminDsn && 'sin MIGRATION_TEST_ADMIN_DSN' }, async () => {
   const admin = new pg.Client({ connectionString: adminDsn });
@@ -61,12 +62,14 @@ test('rol sauvage_admin: lee solo los dos grupos y no toca messages', { skip: !a
     await admin.query(migration);
     await admin.query(migration063);
     await admin.query(migration065);
+    await admin.query(migration066);
     await admin.query('REVOKE ALL ON ALL TABLES IN SCHEMA public FROM sauvage_admin');
     await admin.query('GRANT USAGE ON SCHEMA public TO sauvage_admin');
     await admin.query('GRANT SELECT ON sauvage_messages, sauvage_verdicts, sauvage_latest_verdicts, sauvage_actions, sauvage_pasadas, sauvage_moderation_audit TO sauvage_admin');
     await admin.query('GRANT SELECT, INSERT, UPDATE, DELETE ON sauvage_admin_sessions, sauvage_admin_access_log, sauvage_admin_audit, sauvage_admin_settings, sauvage_members_cache, sauvage_admin_exemptions TO sauvage_admin');
     await admin.query('GRANT SELECT, INSERT, DELETE ON sauvage_banned_snapshot TO sauvage_admin');
     await admin.query('GRANT SELECT, INSERT, UPDATE ON sauvage_admin_decisions TO sauvage_admin');
+    await admin.query('GRANT SELECT, INSERT, UPDATE, DELETE ON sauvage_problem_runs, sauvage_problem_findings TO sauvage_admin');
     await admin.query('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO sauvage_admin');
     await admin.query('GRANT EXECUTE ON FUNCTION sauvage_admin_add_savage_action(text, text, boolean, text), sauvage_admin_moderation_open(text, text, text, text, text), sauvage_admin_moderation_close(bigint, text, text) TO sauvage_admin');
 
@@ -117,6 +120,20 @@ test('rol sauvage_admin: lee solo los dos grupos y no toca messages', { skip: !a
       await app.query(`SELECT sauvage_admin_moderation_close($1, 'ok', NULL)`, [mid.rows[0].id]);
       assert.equal((await app.query(`SELECT outcome FROM sauvage_moderation_audit WHERE id = $1`, [mid.rows[0].id])).rows[0].outcome, 'ok');
       await assert.rejects(() => app.query(`SELECT sauvage_admin_moderation_open('900', '-1009999999999', '501', 'ban', 'x')`), /fuera de Sauvage/);
+      // 066: repaso de problemas y hallazgos, propios del rol.
+      await app.query(
+        `INSERT INTO sauvage_problem_runs (day, status, prompt_version, total_messages, classified_messages, findings)
+         VALUES ('2027-01-01', 'ok', 'v1', 1, 1, 1)`
+      );
+      await app.query(
+        `INSERT INTO sauvage_problem_findings
+           (day, conversation_id, message_id, sender_name, message_text, message_at, kind, verdict, reason, prompt_version)
+         VALUES ('2027-01-01', 'professional:tg_-1003365295248', 8, 'Sintetica', 'texto sintetico', now(), 'spam', 'dudoso', 'motivo sintetico', 'v1')`
+      );
+      assert.equal((await app.query('SELECT count(*)::int AS n FROM sauvage_problem_findings')).rows[0].n, 1);
+      await app.query(`DELETE FROM sauvage_problem_findings WHERE day = '2027-01-01'`);
+      await app.query(`UPDATE sauvage_problem_runs SET notified_at = now() WHERE day = '2027-01-01'`);
+      assert.equal((await app.query('SELECT count(*)::int AS n FROM sauvage_problem_findings')).rows[0].n, 0);
     } finally {
       await app.end();
     }

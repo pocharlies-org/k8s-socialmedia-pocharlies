@@ -3,7 +3,8 @@
 // Todo lo que viene de Telegram o de los grupos se escapa siempre.
 import { escapeHtml as esc } from './security.mjs';
 import { icon } from './icons.mjs';
-import { formatDateTimeMadrid, formatDateTimeYearMadrid, formatTimeMadrid, formatDayMonthMadrid, exemptionActorLabel, isDeletedMember, ECHAR_MOTIVES } from './decisions.mjs';
+import { formatDateTimeMadrid, formatDateTimeYearMadrid, formatTimeMadrid, formatDayMonthMadrid, exemptionActorLabel, isDeletedMember, ECHAR_MOTIVES, VERIFIED_CHAT_ID, OPEN_CHAT_ID } from './decisions.mjs';
+import { kindLabel } from './problems.mjs';
 
 const TABS = [
   { key: 'hoy', label: 'Hoy', icon: 'sun' },
@@ -110,8 +111,71 @@ function cardPhotoAndName(userId, member) {
   return `<div class="quien">${photoDiv(userId, member)}<div><h2 class="nombre">${esc(name)}</h2><p class="apoyo">Verificados</p></div></div>`;
 }
 
+function problemsHtml(problems) {
+  if (!problems) return '';
+  const { day, dayLabel = 'Ayer', run = null, findings = [], unavailable = false } = problems;
+  const etiquetaDia = dayLabel ? dayLabel[0].toUpperCase() + dayLabel.slice(1) : 'Ayer';
+  const hecho = run && run.status !== 'error' && run.status !== 'running' && run.finishedAt;
+  const titulo = `<div><h2>Problemas de ayer</h2><p class="apoyo">${esc(etiquetaDia)}${hecho ? ` · revisado a las ${esc(formatTimeMadrid(run.finishedAt))}` : ''}</p></div>`;
+  if (unavailable) {
+    return `<section class="pila">${titulo}<div class="nota ambar">${icon('warning')}<div>No se han podido cargar los problemas de ayer.</div></div></section>`;
+  }
+  if (!run || run.status === 'running') {
+    return `<section class="pila">${titulo}<div class="nota ambar">${icon('clock')}<div>El repaso de problemas de ayer todavía no se ha hecho.</div></div></section>`;
+  }
+  if (run.status === 'error') {
+    return `<section class="pila">${titulo}<div class="nota ambar">${icon('warning')}<div>El repaso de problemas de ayer falló. No hay resultados.</div></div></section>`;
+  }
+  const claros = findings.filter(f => f.verdict !== 'dudoso');
+  const dudosos = findings.filter(f => f.verdict === 'dudoso');
+  const parcial = run.status === 'partial' ? '<p class="apoyo">El repaso no terminó entero; puede faltar algún mensaje.</p>' : '';
+  if (!claros.length && !dudosos.length) {
+    return `<section class="pila">${titulo}${parcial}<div class="nota">${icon('check-circle')}<div>Ayer no se detectaron problemas en ninguno de los dos grupos.</div></div></section>`;
+  }
+  const grupos = [
+    { id: OPEN_CHAT_ID, nombre: 'Sauvage Club' },
+    { id: VERIFIED_CHAT_ID, nombre: 'Verificados' },
+  ];
+  const tarjeta = f => {
+    const dudoso = f.verdict === 'dudoso';
+    const autor = f.senderName || 'alguien';
+    const texto = String(f.messageText || '').replace(/\s+/g, ' ').trim();
+    const recorte = texto.length > 280 ? `${texto.slice(0, 277)}…` : texto;
+    const link = tgLink(f.conversationId, f.telegramMessageId, f.topicId);
+    const cuando = f.messageAt ? formatTimeMadrid(f.messageAt) : null;
+    const tipo = kindLabel(f.kind);
+    const etiquetaDudoso = tipo.toLowerCase() === 'otro' ? 'otro problema' : tipo.toLowerCase();
+    const cabecera = dudoso
+      ? `<b>Para revisar</b> <span class="apoyo">· Puede ser ${esc(etiquetaDudoso)}</span>`
+      : `<b>${esc(tipo)}</b>`;
+    return `<article class="tarjeta problema"><div class="pila">
+  <p>${cabecera}</p>
+  <p class="apoyo problema-autor">${esc(autor)}${cuando ? ` · ${esc(cuando)}` : ''}</p>
+  <blockquote class="problema-cita">«${esc(recorte)}»</blockquote>
+  <p class="problema-motivo">${esc(f.reason || '')}</p>
+  ${link ? `<a class="enlace" href="${esc(link)}" target="_blank" rel="noopener">Ver el mensaje</a>` : '<p class="apoyo">Este mensaje no tiene enlace.</p>'}
+</div></article>`;
+  };
+  const porGrupo = lista => grupos
+    .map(g => {
+      const l = lista.filter(f => String(f.conversationId || '').includes(g.id));
+      if (!l.length) return '';
+      return `<div class="pila"><h3>${esc(g.nombre)}</h3>${l.map(tarjeta).join('')}</div>`;
+    })
+    .join('');
+  const bloqueClaros = porGrupo(claros);
+  const sinClaros = claros.length
+    ? ''
+    : `<div class="nota">${icon('check-circle')}<div>Ayer no hubo problemas claros.</div></div>`;
+  const nDudosos = dudosos.length;
+  const plegados = nDudosos
+    ? `<details class="problema-dudosos"><summary><span>${nDudosos === 1 ? '1 mensaje dudoso.' : `${nDudosos} mensajes dudosos.`}</span> <span class="enlace problema-ver"><span class="ver-cerrado">Ver</span><span class="ver-abierto">Ocultar</span></span></summary><div class="pila">${porGrupo(dudosos)}</div></details>`
+    : '';
+  return `<section class="pila">${titulo}${parcial}${sinClaros}${bloqueClaros}${plegados}</section>`;
+}
+
 export function hoyPage(d) {
-  const { user, csrf, lastPasada, lastPasadaToday, stays, missingCount, baseline, yesterday, yesterdayDay, flash = null } = d;
+  const { user, csrf, lastPasada, lastPasadaToday, stays, missingCount, baseline, yesterday, yesterdayDay, flash = null, problems = null } = d;
   let cards = d.cards;
   if (!Array.isArray(cards)) {
     const byId = new Map();
@@ -133,13 +197,22 @@ export function hoyPage(d) {
 
   let tit;
   let cuerpo = '';
-  if (!lastPasada) {
+  const nProblemas = Array.isArray(problems?.findings) ? problems.findings.filter(f => f.verdict !== 'dudoso').length : 0;
+  const conProblemas = nProblemas > 0 && !problems?.unavailable;
+  const repasoFalta = Boolean(problems) && (problems.unavailable || !problems.run || problems.run.status === 'error' || problems.run.status === 'running');
+  if (!lastPasada && !conProblemas) {
     tit = 'Todavía no hay nada';
     cuerpo = `<div class="nota">${icon('clock')}<div>El primer repaso se hace por la mañana. Aquí saldrá quién necesita una revisión.</div></div>`;
+  } else if (!lastPasada) {
+    tit = 'Hay problemas de ayer que revisar';
   } else {
     const personas = cards;
     const n = personas.length;
-    tit = n === 0 ? 'Hoy no hay nada que revisar' : n === 1 ? 'Hay una persona que revisar' : `Hay ${n} personas que revisar`;
+    tit = n === 0
+      ? conProblemas ? 'Hay problemas de ayer que revisar' : repasoFalta ? 'Falta el repaso de problemas de ayer' : 'Hoy no hay nada que revisar'
+      : n === 1
+        ? conProblemas ? 'Hay una persona y problemas que revisar' : 'Hay una persona que revisar'
+        : conProblemas ? `Hay ${n} personas y problemas que revisar` : `Hay ${n} personas que revisar`;
     const viejo = lastPasadaToday
       ? ''
       : `<div class="nota ambar">${icon('clock')}<div><b>La revisión de fotos de hoy ha fallado o no se ha hecho.</b><p>Ves los datos del ${esc(formatDayMonthMadrid(lastPasada))}.</p></div></div>`;
@@ -187,7 +260,7 @@ export function hoyPage(d) {
     : '';
   const flashHtml = flash ? `<div class="nota ${flash.kind === 'error' ? 'roja' : ''}" role="${flash.kind === 'error' ? 'alert' : 'status'}">${icon(flash.kind === 'error' ? 'warning' : 'check-circle')}<div>${esc(flash.text)}${cambio}</div></div>` : '';
 
-  const body = `<div class="ancho pila gr"><header><h1 tabindex="-1">${esc(tit)}</h1><p class="apoyo">${sub}</p></header>${flashHtml}<div class="pila">${cuerpo}</div>${resumen}${privado}</div>`;
+  const body = `<div class="ancho pila gr"><header><h1 tabindex="-1">${esc(tit)}</h1><p class="apoyo">${sub}</p></header>${flashHtml}<div class="pila">${cuerpo}</div>${problemsHtml(problems)}${resumen}${privado}</div>`;
   return layout({ title: tit, body, user, current: 'hoy', csrf });
 }
 function verdictTag(verdict) {

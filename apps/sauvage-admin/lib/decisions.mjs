@@ -282,9 +282,31 @@ export function decisionsForKinds(decisions, kinds) {
     });
 }
 
+/**
+ * Decisiones de casos (foto/presentación) posteriores al último «Dejar
+ * volver» completo: quien volvió y se le echa o avisa otra vez por lo mismo
+ * no arrastra la decisión anterior (ni candado, ni tarjeta oculta, ni
+ * dedupe de 7 días). El histórico queda intacto en la auditoría.
+ */
+export function decisionsAfterLastReturn(decisions) {
+  const list = (decisions || [])
+    .slice()
+    .sort((a, b) => (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0) || Number(a.id || 0) - Number(b.id || 0));
+  let idx = -1;
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].action === 'dejar_volver' && list[i].outcome === 'ok' && (Array.isArray(list[i].kinds) ? list[i].kinds : []).includes(BAN_KIND)) idx = i;
+  }
+  return idx === -1 ? list : list.slice(idx + 1);
+}
+
+function caseDecisionsFor(decisions, kinds) {
+  const ks = Array.isArray(kinds) ? kinds : [];
+  return ks.some(k => CASE_KINDS.includes(k)) ? decisionsAfterLastReturn(decisions) : decisions;
+}
+
 /** Última decisión (de cualquier acción) que toca estos motivos. */
 export function latestRelevantDecision(decisions, kinds) {
-  const list = decisionsForKinds(decisions, kinds).filter(d => d.outcome === 'ok' || d.outcome === 'partial');
+  const list = decisionsForKinds(caseDecisionsFor(decisions, kinds), kinds).filter(d => d.outcome === 'ok' || d.outcome === 'partial');
   return list.length ? list[list.length - 1] : null;
 }
 
@@ -304,12 +326,14 @@ export function decisionLockedBy({ decisions = [], kinds = [], legacyActor = nul
     }
     return null;
   }
+  // Tras un «Dejar volver» confirmado, la última palabra heredada de savage_actions ya no bloquea.
+  if (decisions.some(d => d.action === 'dejar_volver' && d.outcome === 'ok')) return null;
   if (kinds.includes('foto') && (legacyActor === 'Dani' || legacyActor === 'Luca')) return legacyActor;
   return null;
 }
 
 export function latestOkWarning(decisions, kinds) {
-  const list = decisionsForKinds(decisions, kinds).filter(d => d.action === 'avisar' && d.outcome === 'ok');
+  const list = decisionsForKinds(caseDecisionsFor(decisions, kinds), kinds).filter(d => d.action === 'avisar' && d.outcome === 'ok');
   return list.length ? list[list.length - 1] : null;
 }
 

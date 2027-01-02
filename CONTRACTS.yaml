@@ -3611,14 +3611,20 @@ contracts:
       Dani), GET /baneados?q&ver (lista de expulsados con quién lo echó y el día; ficha con motivo
       guardado o suposición de la IA, mensajes y enlace t.me/c), POST /decision/se-queda,
       GET/POST /decision/avisar, GET/POST /decision/echar, GET/POST /decision/dejar-volver,
-      POST /decision/que-siga-fuera (INFRA-2502, S4: decisiones por persona confirmadas por un admin;
-      la web solo llama al worker tras el POST confirmado; el candado de última palabra de Luca/Dani
-      lo comprueba el worker), POST /logout, GET /foto/:userId (solo
+      POST /decision/que-siga-fuera, POST /decision/cambiar-se-queda (INFRA-2502, S4: decisiones por
+      persona confirmadas por un admin; la web solo llama al worker tras el POST confirmado; el candado
+      de última palabra de Luca/Dani lo comprueba el worker; «cambiar» deshace un «se queda»), POST
+      /logout, GET /foto/:userId (solo
       miembros o baneados de la última instantánea, jpeg/png/webp por bytes, CSP sandbox; petición solo
       al entrar la foto en pantalla por IntersectionObserver; 404 solo si no hay foto, 502/403 si no se
       pudo cargar; la web reintenta una vez y no enseña el icono roto: un 404 confirmado muestra las
       iniciales en el hueco; cualquier otro fallo (502/503/403 o red caída) muestra un icono neutro y
-      dice «No se ha podido cargar la foto» a 16 px en la fila/tarjeta y en la ficha).
+      dice «No se ha podido cargar la foto» a 16 px en la fila/tarjeta y en la ficha). Hoy muestra
+      además el bloque «Problemas de ayer» (INFRA-2501, S3): hallazgos del repaso diario de los temas
+      generales de los dos grupos con tipo, motivo, autor, mensaje y enlace t.me/c; el título de Hoy y
+      el bloque cuentan solo los problemas claros; los dudosos van plegados al final en una línea
+      («N mensajes dudosos. Ver») como «Para revisar», y si solo hay dudosos dice «Ayer no hubo
+      problemas claros»; si no hay problemas, si el repaso falló o si aún no se hizo, lo dice.
       Cabeceras: noindex/nofollow, no-store, CSP sin frame-src (script-src self + telegram.org,
       frame-ancestors self + Telegram web). Límite en memoria por IP solo lo anónimo (60/min /entrada,
       30/min /auth/miniapp, 120/min resto sin cookie). Registro de accesos en sauvage_admin_access_log.
@@ -3650,6 +3656,13 @@ contracts:
       idempotente aunque la instantánea siga vieja y un parcial reintenta solo el grupo que falta; en
       dejar_volver crea tras el unban un enlace de un solo uso y 24 h por grupo
       (chats-invite-create.v1) y lo guarda en la decisión para que la ficha lo enseñe;
+      POST /internal/problems/run {day?, auto?} → repaso diario de problemas de los temas generales
+      de los dos grupos (INFRA-2501, S3): clasifica con LiteLLM local (SAUVAGE_PROBLEMS_MODEL,
+      default local-flash-uncensored; prompt versionado v1) los mensajes TEXT no borrados del tema
+      general, excluye admins, bots, comandos y enlaces internos del grupo o de Sauvage, guarda
+      sauvage_problem_runs/sauvage_problem_findings y, si SAUVAGE_PROBLEMS_NOTIFY_LUCA está encendido
+      (apagado por defecto), manda un único aviso diario a Luca (670221471) por el conector; fallo del
+      modelo deja el día en error/partial sin tumbar la web; sin la 066 falla en blando.
       GET /internal/photo/:userId → imagen del perfil por el
       mismo camino que la pasada (professional por id; si no, personal primero por @usuario y luego por
       id tras calentar participantes, peticiones espaciadas en cola, reintento ante corte de red/5xx,
@@ -3658,8 +3671,10 @@ contracts:
       si no se pudo cargar). La lista de Baneados pide solo las fotos visibles (IntersectionObserver);
       un 404 confirmado muestra iniciales, un fallo real icono neutro y «No se ha podido cargar la foto»
       (nunca el icono roto). GET /health libre. Env del worker: SAUVAGE_BANNED_REFRESH_HOURS,
-      LITELLM_BASE_URL, SAUVAGE_BANNED_MODEL, OPENAI_API_KEY, SAUVAGE_PHOTO_MIN_INTERVAL_MS y
-      SAUVAGE_PHOTO_CACHE_TTL_MINUTES. Sin esto, la web no arranca (503/error). Cambiar rutas o formas
+      LITELLM_BASE_URL, SAUVAGE_BANNED_MODEL, SAUVAGE_PROBLEMS_ENABLED, SAUVAGE_PROBLEMS_MODEL,
+      SAUVAGE_PROBLEMS_MAX_MESSAGES, SAUVAGE_PROBLEMS_BATCH_SIZE, SAUVAGE_PROBLEMS_RUN_HOUR,
+      SAUVAGE_PROBLEMS_NOTIFY_LUCA, SAUVAGE_PROBLEMS_LUCA_CHAT_ID, OPENAI_API_KEY,
+      SAUVAGE_PHOTO_MIN_INTERVAL_MS y SAUVAGE_PHOTO_CACHE_TTL_MINUTES. Sin esto, la web no arranca (503/error). Cambiar rutas o formas
       es breaking: nueva .vN+1.'
   - id: db.sauvage-admin.v1
     kind: schema
@@ -3669,6 +3684,7 @@ contracts:
       - mcp-server/src/infrastructure/database/migrations/062_sauvage_admin.sql
       - mcp-server/src/infrastructure/database/migrations/063_sauvage_baneados.sql
       - mcp-server/src/infrastructure/database/migrations/065_sauvage_decisiones.sql
+      - mcp-server/src/infrastructure/database/migrations/066_sauvage_problemas.sql
       - apps/sauvage-admin/lib/store.mjs
     status: active
     note:
@@ -3683,7 +3699,10 @@ contracts:
       (INFRA-2502, S4) añade sauvage_members_cache.is_deleted, sauvage_admin_decisions y las funciones SECURITY DEFINER
       sauvage_admin_add_savage_action, sauvage_admin_moderation_open y sauvage_admin_moderation_close
       (acotadas a los dos grupos de Sauvage) con GRANT al mismo rol; lectores: sauvage_actions y
-      sauvage_moderation_audit. Lectura y escritura de la web y su worker; nunca accede a mensajes personales.'
+      sauvage_moderation_audit. La 066 (INFRA-2501, S3) añade sauvage_problem_runs y
+      sauvage_problem_findings (hallazgos del repaso diario de problemas: mensaje, autor, tipo,
+      motivo, modelo y versión del prompt), con GRANT SELECT/INSERT/UPDATE/DELETE y secuencia al mismo
+      rol. Lectura y escritura de la web y su worker; nunca accede a mensajes personales.'
   - id: db.ficha-opciones.v1
     kind: schema
     value: dispositivos_restringidos

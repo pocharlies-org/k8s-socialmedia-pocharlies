@@ -38,6 +38,7 @@ import {
   kindsOverlap,
 } from './decisions.mjs';
 import * as views from './views.mjs';
+import { yesterdayStr } from './problems.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const publicDir = join(here, '..', 'public');
@@ -185,6 +186,18 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
       actorName: user.displayName || user.username || String(user.id),
       actorUsername: user.username || null,
     };
+  }
+
+  async function loadProblemsData() {
+    const day = yesterdayStr(now(), cfg.timezone);
+    const dayLabel = formatDayMadrid(new Date(`${day}T12:00:00Z`), cfg.timezone);
+    try {
+      const d = await store.getProblemDay(day);
+      return { day, dayLabel, run: d.run, findings: d.findings || [] };
+    } catch (e) {
+      log.error(`problemas de ${day} fallaron: ${e.message}`);
+      return { day, dayLabel, run: null, findings: [], unavailable: true };
+    }
   }
 
   async function loadPeopleData(actorId = null) {
@@ -564,9 +577,10 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
 
       if (path === '/hoy' && method === 'GET') {
         const d = await loadPeopleData(user.id);
+        const problems = await loadProblemsData();
         status = 200;
         const flash = await hoyFlash(url, d, user);
-        return send(res, 200, securityHeaders('text/html; charset=utf-8'), views.hoyPage({ ...d, user, csrf, flash }));
+        return send(res, 200, securityHeaders('text/html; charset=utf-8'), views.hoyPage({ ...d, problems, user, csrf, flash }));
       }
 
       if (path === '/personas' && method === 'GET') {

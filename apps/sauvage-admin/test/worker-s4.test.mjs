@@ -396,3 +396,37 @@ test('worker S4: dos fallos seguidos de Echar y luego uno bueno conservan el gru
     assert.equal(bans.length, 4, '2 del primer intento y 1 de cada reintento');
   });
 });
+
+test('S4 punto 4: un Echar posterior a Dejar volver se ejecuta y no se da por duplicado', async () => {
+  const store = makeStore();
+  store.decisions.push(
+    { id: 1, at: '2027-01-01T08:00:00.000Z', actor_id: LUCA, actor_name: 'Luca', actor_username: null, target_user_id: '10', action: 'echar', kinds: ['foto'], reason: 'Sin foto o no se le ve la cara', chat_ids: [VERIFIED], outcome: 'ok', detail: { chats: [{ chatId: VERIFIED, ok: true }] } },
+    { id: 2, at: '2027-01-01T09:00:00.000Z', actor_id: DANI, actor_name: 'Dani', actor_username: null, target_user_id: '10', action: 'dejar_volver', kinds: ['baneo'], reason: 'dejar volver', chat_ids: [VERIFIED], outcome: 'ok', detail: { chats: [{ chatId: VERIFIED, ok: true }], links: [] } }
+  );
+  const conn = fakeConnector({ admins: [DANI, OTHER] });
+  await withWorker({ store, conn, cfg: makeCfg({ allowedIdsRaw: `${DANI},${OTHER}` }) }, async ({ post }) => {
+    const r = await post('/internal/decisions/decide', { ...actor(OTHER, 'Admin Otro'), targetUserId: '10', action: 'echar', kinds: ['foto'], reason: 'Sin foto o no se le ve la cara', chatId: VERIFIED });
+    const j = await r.json();
+    assert.equal(r.status, 200);
+    assert.equal(j.outcome, 'ok');
+    assert.notEqual(j.duplicate, true);
+    assert.equal(conn.postCalls.filter(c => c.url.includes('/ban')).length, 1);
+  });
+});
+
+test('S4 punto 4: un Avisar posterior a Dejar volver se envía y no se da por duplicado', async () => {
+  const store = makeStore();
+  store.decisions.push(
+    { id: 1, at: '2027-01-01T08:00:00.000Z', actor_id: DANI, actor_name: 'Dani', actor_username: null, target_user_id: '10', action: 'avisar', kinds: ['foto'], reason: 'Aviso', text: 'Hola', chat_ids: [], outcome: 'ok', detail: {} },
+    { id: 2, at: '2027-01-01T09:00:00.000Z', actor_id: DANI, actor_name: 'Dani', actor_username: null, target_user_id: '10', action: 'dejar_volver', kinds: ['baneo'], reason: 'dejar volver', chat_ids: [VERIFIED], outcome: 'ok', detail: { chats: [{ chatId: VERIFIED, ok: true }], links: [] } }
+  );
+  const conn = fakeConnector({ admins: [DANI] });
+  await withWorker({ store, conn }, async ({ post }) => {
+    const r = await post('/internal/decisions/decide', { ...actor(), targetUserId: '10', action: 'avisar', kinds: ['foto'], text: 'Hola, Persona Prueba. Falta una foto en la que se te vea la cara.' });
+    const j = await r.json();
+    assert.equal(r.status, 200);
+    assert.equal(j.outcome, 'ok');
+    assert.notEqual(j.duplicate, true);
+    assert.equal(conn.postCalls.filter(c => c.url.includes('/api/v1/messages/')).length, 1);
+  });
+});

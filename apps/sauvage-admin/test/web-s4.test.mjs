@@ -42,6 +42,7 @@ function seedStore(store) {
   ]);
   store.presenters = new Set();
   store.exemptions = [];
+  store.problemRuns = new Map([['2026-12-31', { day: '2026-12-31', status: 'ok', finishedAt: '2027-01-01T00:30:00Z', findings: 0 }]]);
   store.bannedSnapshots = [{
     snapshot_at: new Date('2027-01-01T07:00:00Z'),
     chatId: VERIFIED,
@@ -569,5 +570,20 @@ test('S4 Echar parcial: tras un Dejar volver completo la tarjeta de Hoy ya no pi
     const { cookie } = await login(base);
     const hoy = await (await fetch(`${base}/hoy`, { headers: { cookie } })).text();
     assert.doesNotMatch(hoy, /Ya no está en Verificados\. Sigue en Sauvage Club\./);
+  });
+});
+
+test('S4 punto 4: tras dejar volver, una persona que vuelve a salir sin cara vuelve a estar en Hoy', async () => {
+  const store = new FakeStore();
+  seedStore(store);
+  store.decisions.push(
+    { id: 1, at: '2027-01-01T08:00:00.000Z', actor_id: DANI_TELEGRAM_ID, actor_name: 'Dani', target_user_id: '10', action: 'echar', kinds: ['foto'], outcome: 'ok', chat_ids: [VERIFIED, '-1003672565710'], detail: { chats: [{ chatId: VERIFIED, ok: true }, { chatId: '-1003672565710', ok: true }] } },
+    { id: 2, at: '2027-01-01T09:00:00.000Z', actor_id: DANI_TELEGRAM_ID, actor_name: 'Dani', target_user_id: '10', action: 'dejar_volver', kinds: ['baneo'], outcome: 'ok', chat_ids: [VERIFIED, '-1003672565710'], detail: { chats: [{ chatId: VERIFIED, ok: true }, { chatId: '-1003672565710', ok: true }], links: [] } }
+  );
+  await withWeb({ store, worker: fakeWorker() }, async ({ base }) => {
+    const { cookie } = await login(base);
+    const hoy = await (await fetch(`${base}/hoy`, { headers: { cookie } })).text();
+    assert.match(hoy, /id="c-10"/);
+    assert.match(hoy, /Persona Sin Foto/);
   });
 });
