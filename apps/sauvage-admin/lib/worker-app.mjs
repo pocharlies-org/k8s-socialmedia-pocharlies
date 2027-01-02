@@ -7,7 +7,7 @@ import { HttpError, readJson, send } from './http.mjs';
 import { safeEqual } from './security.mjs';
 import { isEntitled, parseAllowedIds, verifyInitData, LUCA_TELEGRAM_ID, DANI_TELEGRAM_ID } from './verify-telegram.mjs';
 import { decisionLockedBy, photoDecision, decisionCoversKinds, kindsOverlap, isDeletedMember, ECHAR_MOTIVES, CASE_KINDS, BAN_KIND, latestRelevantDecision, okChatsOf, pendingBanChats, decisionsAfterLastReturn } from './decisions.mjs';
-import { PROBLEMS_PROMPT_VERSION, buildSystemPrompt, buildUserPrompt, chunkBatches, parseFindings, filterEligible, chatKindOfConversation, kindLabel, lucaNoticeText, dayWindow, yesterdayStr, isProblemsDue } from './problems.mjs';
+import { PROBLEMS_PROMPT_VERSION, buildSystemPrompt, buildUserPrompt, chunkBatches, parseFindings, filterEligible, chatKindOfConversation, lucaNoticeText, dayWindow, yesterdayStr, isProblemsDue } from './problems.mjs';
 
 const JSON_HEADERS = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
 

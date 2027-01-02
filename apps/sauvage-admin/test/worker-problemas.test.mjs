@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { createWorkerHandler } from '../lib/worker-app.mjs';
 import { FakeStore } from './fake-store.mjs';
-import { BOT_TOKEN, SECRET, INTERNAL, DANI, LUCA, makeWorkerCfg as makeCfg } from './worker-helpers.mjs';
+import { INTERNAL, DANI, LUCA, makeWorkerCfg as makeCfg } from './worker-helpers.mjs';
 
 const VERIFIED = '-1003365295248';
 const OPEN = '-1003672565710';

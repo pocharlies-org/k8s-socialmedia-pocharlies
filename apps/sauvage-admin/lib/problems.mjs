@@ -5,7 +5,7 @@ import { VERIFIED_CHAT_ID, OPEN_CHAT_ID } from './decisions.mjs';
 
 export const PROBLEMS_PROMPT_VERSION = 'v1';
 export const PROBLEM_KINDS = ['insulto_acoso', 'publicidad', 'spam', 'competencia', 'privado_sin_permiso', 'otro'];
-export const PROBLEM_KIND_LABELS = {
+const PROBLEM_KIND_LABELS = {
   insulto_acoso: 'Insulto o molestia',
   publicidad: 'Publicidad',
   spam: 'Spam',
@@ -13,7 +13,7 @@ export const PROBLEM_KIND_LABELS = {
   privado_sin_permiso: 'Privado sin permiso',
   otro: 'Otro',
 };
-export const PROBLEM_VERDICTS = ['problema', 'dudoso'];
+const PROBLEM_VERDICTS = ['problema', 'dudoso'];
 export const MAX_PROMPT_TEXT = 800;
 
 export function kindLabel(kind) {
@@ -37,7 +37,7 @@ function tzOffsetMs(date, tz) {
 }
 
 /** Medianoche local (00:00) del día AAAA-MM-DD en la zona dada, como Date UTC. */
-export function localDayStart(dayStr, tz = 'Europe/Madrid') {
+function localDayStart(dayStr, tz = 'Europe/Madrid') {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dayStr || ''))) return null;
   const wall = Date.parse(`${dayStr}T00:00:00Z`);
   let t = wall - tzOffsetMs(new Date(wall), tz);
@@ -45,7 +45,7 @@ export function localDayStart(dayStr, tz = 'Europe/Madrid') {
   return new Date(t);
 }
 
-export function addDays(dayStr, n) {
+function addDays(dayStr, n) {
   const d = Date.parse(`${dayStr}T00:00:00Z`) + n * 86400000;
   return new Date(d).toISOString().slice(0, 10);
 }
@@ -71,7 +71,7 @@ export function yesterdayStr(now = new Date(), tz = 'Europe/Madrid') {
   return addDays(localDateStr(now, tz), -1);
 }
 
-export function localHourMinute(date, tz = 'Europe/Madrid') {
+function localHourMinute(date, tz = 'Europe/Madrid') {
   const p = Object.fromEntries(
     new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
       .formatToParts(date)
@@ -88,7 +88,7 @@ export function isProblemsDue(now, { hour = 0, minute = 20, tz = 'Europe/Madrid'
   return hm.hour > h || (hm.hour === h && hm.minute >= minute);
 }
 
-export function telegramIdOfSender(sender) {
+function telegramIdOfSender(sender) {
   const m = String(sender || '').match(/(?:^|:)tg_(\d+)$/);
   return m ? m[1] : null;
 }
