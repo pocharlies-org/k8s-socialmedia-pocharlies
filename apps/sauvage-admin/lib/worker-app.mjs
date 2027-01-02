@@ -1,4 +1,10 @@
 // CONTRACT: http.sauvage-admin.internal-worker.v1
+// CONTRACT: http.sauvage-admin.internal-ai-resumen.v1 — /internal/ai/resumen
+// CONTRACT: http.sauvage-admin.internal-ai-baneados.v1 — /internal/ai/baneados
+// CONTRACT: http.sauvage-admin.internal-ai-persona.v1 — /internal/ai/persona
+// CONTRACT: http.sauvage-admin.internal-ai-mensajes.v1 — /internal/ai/mensajes
+// CONTRACT: http.sauvage-admin.internal-ai-grupos.v1 — /internal/ai/grupos
+// CONTRACT: http.sauvage-admin.internal-ai-propuestas.v1 — /internal/ai/propuestas
 // Proceso interno de Sauvage (INFRA-2497). No tiene entrada desde internet:
 // solo lo alcanza la web por la red del namespace con SAUVAGE_INTERNAL_TOKEN.
 // Es el único que lleva TELEGRAM_BOT_TOKEN y CONNECTOR_SHARED_SECRET.

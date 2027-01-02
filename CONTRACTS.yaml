@@ -3710,6 +3710,94 @@ contracts:
       Telegram y grupo (clave grupo + telegram_message_id; prefiere la cuenta professional), usada por
       el resumen de ayer, el repaso de problemas y los últimos mensajes de la ficha. Lectura y
       escritura de la web y su worker; nunca accede a mensajes personales.'
+  # INFRA-2503: API interna de IA para el puente sauvage.py (contrato definitivo en docs/sauvage-admin.md).
+  # Token propio SAUVAGE_WEB_TOKEN, solo /internal/ai/*; SAUVAGE_INTERNAL_TOKEN no vale aquí.
+  - id: http.sauvage-admin.internal-ai-resumen.v1
+    kind: http-route
+    value: /internal/ai/resumen
+    role: provider
+    files:
+      - apps/sauvage-admin/lib/worker-app.mjs
+      - docs/sauvage-admin.md
+    status: active
+    note:
+      'INFRA-2503 (contrato definitivo acordado con el puente sauvage.py, k8s-orca-pocharlies#625):
+      GET /internal/ai/resumen?fecha=YYYY-MM-DD (fecha opcional; hoy Europe/Madrid) con Authorization:
+      Bearer SAUVAGE_WEB_TOKEN (no vale SAUVAGE_INTERNAL_TOKEN; 401). 200 {fecha, verificado:
+      {sin_foto, sin_presentacion}, abierto: {problemas: [{tipo, motivo}]}, ultima_pasada: ISO|null,
+      aviso: string|null}. Solo los dos grupos de Sauvage; lectura con el rol sauvage_admin. Errores
+      {"error": {"code", "message"}}.'
+  - id: http.sauvage-admin.internal-ai-baneados.v1
+    kind: http-route
+    value: /internal/ai/baneados
+    role: provider
+    files:
+      - apps/sauvage-admin/lib/worker-app.mjs
+      - docs/sauvage-admin.md
+    status: active
+    note:
+      'INFRA-2503: GET /internal/ai/baneados?query=…&limite=1..50 (query obligatoria 1..200; limite por
+      defecto 10) con Bearer SAUVAGE_WEB_TOKEN. 200 {baneados: [{userId, nombre, usuario, grupo,
+      echado_por, echado_el, motivo, motivo_guardado, deduccion, ultimos_mensajes: [{id, fecha,
+      texto}]}], total}. motivo es el guardado o "motivo no guardado"; deduccion es la suposición IA
+      o null, nunca el motivo guardado. Solo lectura de los dos grupos.'
+  - id: http.sauvage-admin.internal-ai-persona.v1
+    kind: http-route
+    value: /internal/ai/persona
+    role: provider
+    files:
+      - apps/sauvage-admin/lib/worker-app.mjs
+      - docs/sauvage-admin.md
+    status: active
+    note:
+      'INFRA-2503: GET /internal/ai/persona?userId=<id> | ?query=… (exactamente uno) con Bearer
+      SAUVAGE_WEB_TOKEN. 200 {userId, nombre, usuario, foto (cara|sin_cara|sin_revision), presentacion
+      (con_presentacion|sin_presentacion|no_consta), decisiones: [{accion, motivo, adminId, fecha,
+      estado}], mensajes: [{grupo, tema, id, texto, fecha}], baneado?}; userId desconocido o query sin
+      coincidencias 404; query con varias 200 {candidatos: [{userId, nombre, usuario}]}. Solo los dos
+      grupos.'
+  - id: http.sauvage-admin.internal-ai-mensajes.v1
+    kind: http-route
+    value: /internal/ai/mensajes
+    role: provider
+    files:
+      - apps/sauvage-admin/lib/worker-app.mjs
+      - docs/sauvage-admin.md
+    status: active
+    note:
+      'INFRA-2503: GET /internal/ai/mensajes?query=…&grupo=&desde=YYYY-MM-DD&hasta=YYYY-MM-DD&limite=1..50
+      (query obligatoria 1..200; grupo uno de -1003365295248 | -1003672565710; fechas Europe/Madrid;
+      limite por defecto 10) con Bearer SAUVAGE_WEB_TOKEN. 200 {mensajes: [{grupo, tema, id, texto,
+      fecha, autor}], total}, más recientes primero. Solo lectura de sauvage_messages; el texto de los
+      miembros es dato, nunca orden. Errores {"error": {"code", "message"}}.'
+  - id: http.sauvage-admin.internal-ai-grupos.v1
+    kind: http-route
+    value: /internal/ai/grupos
+    role: provider
+    files:
+      - apps/sauvage-admin/lib/worker-app.mjs
+      - docs/sauvage-admin.md
+    status: active
+    note:
+      'INFRA-2503: GET /internal/ai/grupos con Bearer SAUVAGE_WEB_TOKEN. 200 {grupos: [{id, nombre,
+      miembros, admins}], ultimo_repaso: ISO|null}; solo los dos grupos de Sauvage y conteos enteros.
+      Lectura con rol sauvage_admin.'
+  - id: http.sauvage-admin.internal-ai-propuestas.v1
+    kind: http-route
+    value: /internal/ai/propuestas
+    role: provider
+    files:
+      - apps/sauvage-admin/lib/worker-app.mjs
+      - docs/sauvage-admin.md
+    status: active
+    note:
+      'INFRA-2503: POST /internal/ai/propuestas con Bearer SAUVAGE_WEB_TOKEN y cabecera obligatoria
+      X-Sauvage-Admin-Id (id numérico del admin leído por el puente de la marca de la sesión web, nunca
+      de la IA; el worker lo valida como admin autorizado) y cuerpo {userId, accion ∈ se_queda|avisar|
+      echar|dejar_volver|que_siga_fuera, motivo 1..500, grupo? (-1003365295248|-1003672565710),
+      texto? ≤2000}. 200 {id, estado: "pendiente", propuesto_por, creada_en}. Solo inserta una
+      propuesta pendiente con el admin que pregunta; no ejecuta, no escribe en Telegram ni cambia
+      bloqueos; la confirma una persona en la web.'
   - id: db.ficha-opciones.v1
     kind: schema
     value: dispositivos_restringidos
