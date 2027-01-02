@@ -14,6 +14,7 @@ const migration = readFileSync(join(here, '..', '..', '..', 'mcp-server', 'src',
 const migration063 = readFileSync(join(here, '..', '..', '..', 'mcp-server', 'src', 'infrastructure', 'database', 'migrations', '063_sauvage_baneados.sql'), 'utf8');
 const migration065 = readFileSync(join(here, '..', '..', '..', 'mcp-server', 'src', 'infrastructure', 'database', 'migrations', '065_sauvage_decisiones.sql'), 'utf8');
 const migration066 = readFileSync(join(here, '..', '..', '..', 'mcp-server', 'src', 'infrastructure', 'database', 'migrations', '066_sauvage_problemas.sql'), 'utf8');
+const migration067 = readFileSync(join(here, '..', '..', '..', 'mcp-server', 'src', 'infrastructure', 'database', 'migrations', '067_sauvage_messages_once.sql'), 'utf8');
 
 test('rol sauvage_admin: lee solo los dos grupos y no toca messages', { skip: !adminDsn && 'sin MIGRATION_TEST_ADMIN_DSN' }, async () => {
   const admin = new pg.Client({ connectionString: adminDsn });
@@ -45,6 +46,8 @@ test('rol sauvage_admin: lee solo los dos grupos y no toca messages', { skip: !a
        VALUES
         ('tg_-1003365295248', 'tg_1', now(), 'sintetico verificado', false, false, '{"topic_id":"906"}'),
         ('professional:tg_-1003672565710', 'professional:tg_2', now(), 'sintetico abierto', false, false, '{"topic_id":"3"}'),
+        ('tg_-1003672565710', 'tg_2', now(), 'sintetico abierto copia', false, false, '{"topic_id":"3","telegram_message_id":"77"}'),
+        ('professional:tg_-1003672565710', 'professional:tg_2', now(), 'sintetico abierto', false, false, '{"topic_id":"3","telegram_message_id":"77"}'),
         ('personal:tg_999', 'tg_3', now(), 'sintetico otro chat', false, false, '{}'),
         ('34600000000@s.whatsapp.net', 'x', now(), 'sintetico privado', false, false, '{}')`
     );
@@ -58,14 +61,15 @@ test('rol sauvage_admin: lee solo los dos grupos y no toca messages', { skip: !a
       END IF;
       GRANT CONNECT ON DATABASE "${dbName}" TO sauvage_admin;
     END $$;`);
-    await admin.query('DROP VIEW IF EXISTS sauvage_messages, sauvage_verdicts, sauvage_latest_verdicts, sauvage_actions, sauvage_pasadas, sauvage_moderation_audit');
+    await admin.query('DROP VIEW IF EXISTS sauvage_messages_once, sauvage_messages, sauvage_verdicts, sauvage_latest_verdicts, sauvage_actions, sauvage_pasadas, sauvage_moderation_audit');
     await admin.query(migration);
     await admin.query(migration063);
     await admin.query(migration065);
     await admin.query(migration066);
+    await admin.query(migration067);
     await admin.query('REVOKE ALL ON ALL TABLES IN SCHEMA public FROM sauvage_admin');
     await admin.query('GRANT USAGE ON SCHEMA public TO sauvage_admin');
-    await admin.query('GRANT SELECT ON sauvage_messages, sauvage_verdicts, sauvage_latest_verdicts, sauvage_actions, sauvage_pasadas, sauvage_moderation_audit TO sauvage_admin');
+    await admin.query('GRANT SELECT ON sauvage_messages, sauvage_messages_once, sauvage_verdicts, sauvage_latest_verdicts, sauvage_actions, sauvage_pasadas, sauvage_moderation_audit TO sauvage_admin');
     await admin.query('GRANT SELECT, INSERT, UPDATE, DELETE ON sauvage_admin_sessions, sauvage_admin_access_log, sauvage_admin_audit, sauvage_admin_settings, sauvage_members_cache, sauvage_admin_exemptions TO sauvage_admin');
     await admin.query('GRANT SELECT, INSERT, DELETE ON sauvage_banned_snapshot TO sauvage_admin');
     await admin.query('GRANT SELECT, INSERT, UPDATE ON sauvage_admin_decisions TO sauvage_admin');
@@ -80,8 +84,12 @@ test('rol sauvage_admin: lee solo los dos grupos y no toca messages', { skip: !a
     await app.connect();
     try {
       const v = await app.query('SELECT conversation_id, content FROM sauvage_messages ORDER BY id');
-      assert.equal(v.rows.length, 2);
+      assert.equal(v.rows.length, 4);
       assert.ok(v.rows.every(r => r.content.startsWith('sintetico ') && !r.content.includes('otro chat') && !r.content.includes('privado')));
+      // 067: una fila por mensaje de Telegram y grupo (prefiere la cuenta professional).
+      const once = await app.query('SELECT conversation_id, content FROM sauvage_messages_once ORDER BY conversation_id, content');
+      assert.equal(once.rows.length, 3);
+      assert.deepEqual(once.rows.filter(r => r.content.includes('sintetico abierto')).map(r => r.conversation_id).filter((v, i, a) => a.indexOf(v) === i), ['professional:tg_-1003672565710']);
       // Leer otro chat o tablas crudas da error de permisos.
       for (const t of ['messages', 'savage_verdicts', 'savage_actions', 'moderation_audit', 'user_channel_credentials', 'whatsapp_message_payloads', 'whatsapp_message_keys']) {
         await assert.rejects(() => app.query(`SELECT count(*) FROM ${t}`), /permission denied/, `SELECT sobre ${t} debe estar denegado`);

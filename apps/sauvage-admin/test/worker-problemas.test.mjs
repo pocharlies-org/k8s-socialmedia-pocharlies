@@ -56,9 +56,10 @@ function makeStore() {
   return store;
 }
 
-function fakeEnv({ llmFails = false, failOn = null } = {}) {
+function fakeEnv({ llmFails = false, failOn = null, failOnce = null } = {}) {
   const calls = [];
   const postCalls = [];
+  let failOnceLeft = 1;
   const fn = async (url, opts = {}) => {
     const u = String(url);
     calls.push(`${opts.method || 'GET'} ${u}`);
@@ -71,6 +72,7 @@ function fakeEnv({ llmFails = false, failOn = null } = {}) {
       const body = JSON.parse(opts.body || '{}');
       const user = body.messages?.find(m => m.role === 'user')?.content || '';
       if (llmFails || (failOn && user.includes(failOn))) return new Response(JSON.stringify({ error: 'modelo caído' }), { status: 500 });
+      if (failOnce && failOnceLeft > 0 && user.includes(failOnce)) { failOnceLeft--; return new Response(JSON.stringify({ error: 'timeout' }), { status: 500 }); }
       const findings = [];
       for (const line of user.split('\n')) {
         const m = line.match(/^\[id=(\d+)\]\s*(.*)$/);
@@ -115,7 +117,7 @@ test('S3 worker: repaso diario clasifica solo los mensajes elegibles y guarda ha
     const run = await store.getProblemRun('2027-01-01');
     assert.equal(run.status, 'ok');
     assert.equal(run.model, 'modelo-prueba');
-    assert.equal(run.promptVersion, 'v2');
+    assert.equal(run.promptVersion, 'v4');
     assert.equal(run.totalMessages, 4);
     assert.equal(run.classifiedMessages, 4);
     assert.equal(run.findings, 2);
@@ -125,7 +127,7 @@ test('S3 worker: repaso diario clasifica solo los mensajes elegibles y guarda ha
     assert.equal(f8.messageText, 'eres un tonto');
     assert.equal(f8.senderName, 'Persona Ocho');
     assert.equal(f8.model, 'modelo-prueba');
-    assert.equal(f8.promptVersion, 'v2');
+    assert.equal(f8.promptVersion, 'v4');
     assert.equal(f8.telegramMessageId, '1008');
     assert.equal(env.postCalls.filter(c => c.url.includes('/api/v1/messages/')).length, 0, 'aviso apagado por defecto');
   });
@@ -236,5 +238,70 @@ test('S3 worker: /internal/problems/run con día inválido responde 400', async 
     const r = await post('/internal/problems/run', { day: 'ayer' });
     assert.equal(r.status, 400);
     assert.equal((await r.json()).error, 'invalid_day');
+  });
+});
+
+test('S3 worker: reintenta solo los lotes que fallan y termina ok', async () => {
+  const store = makeStore();
+  const env = fakeEnv({ failOnce: 'compra mi curso' });
+  await withWorker({ store, env }, async ({ post }) => {
+    const r = await post('/internal/problems/run', { day: '2027-01-01' });
+    const j = await r.json();
+    assert.equal(r.status, 200);
+    assert.equal(j.status, 'ok');
+    assert.equal(j.classified, 4);
+    assert.equal(j.failedBatches, 0);
+    const llm = env.calls.filter(c => c.includes('/chat/completions')).length;
+    assert.equal(llm, 3, 'dos lotes + un reintento del que falló');
+  });
+});
+
+test('S3 worker: el mismo mensaje en las dos cuentas cuenta una vez y el hallazgo es de la cuenta professional', async () => {
+  const store = makeStore();
+  const at = '2027-01-01T10:00:00Z';
+  const row = (id, conversation_id, content, telegram_message_id) => ({
+    id, conversation_id, message_type: 'TEXT', is_deleted: false, topic_id: null,
+    content, sender_wa_id: conversation_id.startsWith('professional:') ? 'professional:tg_20' : 'tg_20', sender_name: 'Persona Veinte',
+    wa_message_id: `wa-${id}`, telegram_message_id, wa_timestamp: at,
+  });
+  store.problemMessages = [
+    row(10, OCONV, 'compra mi curso', '1010'),
+    row(16, `tg_${OPEN}`, 'compra mi curso', '1010'),
+  ];
+  store.members = new Map();
+  const env = fakeEnv();
+  await withWorker({ store, env }, async ({ post }) => {
+    const j = await (await post('/internal/problems/run', { day: '2027-01-01' })).json();
+    assert.equal(j.total, 1);
+    assert.equal(j.classified, 1);
+    assert.equal(j.findings, 1);
+    const f = store.problemFindings.get('2027-01-01')[0];
+    assert.equal(f.conversationId, OCONV);
+    assert.equal(f.telegramMessageId, '1010');
+  });
+});
+
+test('S3 worker: dos repasos a la vez; el segundo se salta mientras el primero sigue', async () => {
+  const store = makeStore();
+  const base = fakeEnv();
+  let release;
+  const gate = new Promise(r => { release = r; });
+  let first = true;
+  const fn = async (url, opts) => {
+    if (String(url).includes('/chat/completions') && first) { first = false; await gate; }
+    return base.fn(url, opts);
+  };
+  const env = { fn, calls: base.calls, postCalls: base.postCalls };
+  await withWorker({ store, env }, async ({ post }) => {
+    const p1 = post('/internal/problems/run', { day: '2027-01-01' });
+    await new Promise(r => setTimeout(r, 50));
+    const r2 = await post('/internal/problems/run', { day: '2027-01-01' });
+    const j2 = await r2.json();
+    assert.equal(r2.status, 200);
+    assert.equal(j2.skipped, 'running');
+    release();
+    const j1 = await (await p1).json();
+    assert.equal(j1.status, 'ok');
+    assert.equal(j1.classified, 4);
   });
 });

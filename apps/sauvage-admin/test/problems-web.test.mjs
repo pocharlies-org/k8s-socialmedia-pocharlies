@@ -67,6 +67,7 @@ test('S3 web: Hoy enseña problemas de ayer con prueba, tipo y enlace; los dudos
   await withWeb({ store }, async ({ base, cookie }) => {
     const html = await (await fetch(`${base}/hoy`, { headers: { cookie } })).text();
     assert.match(html, /Problemas de ayer/);
+    assert.match(html, /Lo revisa una IA y se le puede escapar alguno\./);
     assert.match(html, /revisado a las/);
     assert.match(html, /Insulto o molestia/);
     assert.match(html, /Puede ser publicidad/);

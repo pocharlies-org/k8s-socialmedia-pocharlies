@@ -62,7 +62,8 @@ Los clientes de producto (Hermes, Claude, Synapse) consumen el MCP vía AgentGat
   el rol propio `sauvage_admin` sobre las vistas filtradas y tablas propias de las migraciones 062, 063 y
   065 (`db.sauvage-admin.v1`; la 063, de INFRA-2500 S2, añade `sauvage_banned_snapshot`; la 064 es de
   MSG-65, `db.ficha-opciones.v1`; la 065, de INFRA-2502 S4, añade `sauvage_admin_decisions` y las funciones acotadas para `savage_actions` y
-  `moderation_audit`; la 066, de INFRA-2501 S3, añade `sauvage_problem_runs` y
+  `moderation_audit`; la 067, de INFRA-2501 S3, añade la vista `sauvage_messages_once` (un mensaje de
+  Telegram por grupo entre las dos cuentas); la 066, de INFRA-2501 S3, añade `sauvage_problem_runs` y
   `sauvage_problem_findings`: el worker clasifica cada día los temas generales de los dos grupos con
   LiteLLM local y Hoy enseña los problemas con enlaces). Secretos por `secretKeyRef`: `sauvage-admin` (`DB_PASSWORD`,
   `SAUVAGE_INTERNAL_TOKEN`), `sauvage-bot/TELEGRAM_TOKEN` y `whatsapp-mcp-secrets/CONNECTOR_SHARED_SECRET`.

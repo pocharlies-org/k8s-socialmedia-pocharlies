@@ -305,3 +305,24 @@ test('web: Baneados busca por nombre y @usuario y enseña ficha con motivo o sup
     assert.match(all, /Datos del 1 de enero/);
   });
 });
+
+test('web: logo oficial y colores negros y rojos de la web de Sauvage', async () => {
+  await withWeb({}, async ({ base }) => {
+    const logo = await fetch(`${base}/estatico/logo-sauvage.png`);
+    assert.equal(logo.status, 200);
+    assert.equal(logo.headers.get('content-type'), 'image/png');
+    const lb = Buffer.from(await logo.arrayBuffer());
+    assert.equal(lb.subarray(1, 4).toString(), 'PNG');
+    const fav = await fetch(`${base}/estatico/favicon.png`);
+    assert.equal(fav.status, 200);
+    assert.equal(fav.headers.get('content-type'), 'image/png');
+    const entrada = await (await fetch(`${base}/entrada`)).text();
+    assert.match(entrada, /<img class="grande logo" src="\/estatico\/logo-sauvage\.png" alt="Sauvage">/);
+    assert.match(entrada, /<link rel="icon" type="image\/png" href="\/estatico\/favicon\.png">/);
+    const tokens = await (await fetch(`${base}/estatico/tokens.css`)).text();
+    assert.match(tokens, /--color-fondo: #09090A/);
+    assert.match(tokens, /--color-papel: #171517/);
+    assert.match(tokens, /--color-verde: #C0152F/);
+    assert.match(tokens, /--color-acento: #F26B70/);
+  });
+});

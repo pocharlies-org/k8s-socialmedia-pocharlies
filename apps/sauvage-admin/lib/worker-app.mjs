@@ -981,7 +981,7 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
     const r = await doFetch(
       `${cfg.llmBaseUrl}/chat/completions`,
       { method: 'POST', headers: { Authorization: `Bearer ${cfg.llmApiKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
-      45000
+      180000
     );
     const data = await r.json().catch(() => null);
     const text = data?.choices?.[0]?.message?.content;
@@ -989,7 +989,18 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
     return parseFindings(text, batch.map(m => m.messageId));
   }
 
-  async function runProblems({ day = null, auto = false } = {}) {
+  let problemsInFlight = false;
+  async function runProblems(opts = {}) {
+    if (problemsInFlight) return { ok: true, skipped: 'running', day: opts.day || null };
+    problemsInFlight = true;
+    try {
+      return await runProblemsOnce(opts);
+    } finally {
+      problemsInFlight = false;
+    }
+  }
+
+  async function runProblemsOnce({ day = null, auto = false } = {}) {
     if (!cfg.problemsEnabled) return { ok: true, skipped: 'disabled' };
     const nowDate = new Date(now());
     const targetDay = day || yesterdayStr(nowDate, cfg.timezone);
@@ -1071,51 +1082,58 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
     let failedBatches = 0;
     const findings = [];
     const seen = new Set();
-    const batchSize = Math.max(1, Number(cfg.problemsBatchSize ?? 30));
+    const batchSize = Math.max(1, Number(cfg.problemsBatchSize ?? 10));
+    const batches = [];
     for (const [chatId, list] of groups) {
       const chatKind = chatKindOfConversation(list[0]?.conversationId || '') || (String(chatId) === String(cfg.openChatId) ? 'open' : 'verified');
-      for (const batch of chunkBatches(list, batchSize)) {
-        let parsed = null;
-        let lastErr = null;
-        for (let attempt = 0; attempt < 2 && parsed === null; attempt++) {
-          try {
-            parsed = await callProblemsModel(batch, chatKind);
-          } catch (e) {
-            lastErr = e;
-          }
-        }
-        if (parsed === null) {
-          failedBatches++;
-          log.error(`problemas: lote de ${chatKind} falló: ${lastErr?.message || 'error'}`);
-          continue;
-        }
-        classified += batch.length;
-        const byId = new Map(batch.map(m => [String(m.messageId), m]));
-        for (const f of parsed) {
-          const m = byId.get(String(f.messageId));
-          if (!m) continue;
-          const key = `${m.conversationId}:${m.messageId}:${f.kind}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          findings.push({
-            conversationId: m.conversationId,
-            messageId: m.messageId,
-            waMessageId: m.waMessageId,
-            telegramMessageId: m.telegramMessageId,
-            topicId: m.topicId,
-            senderWaId: m.senderWaId,
-            senderName: m.senderName,
-            messageText: m.content,
-            messageAt: m.at || new Date().toISOString(),
-            kind: f.kind,
-            verdict: f.verdict,
-            reason: f.reason,
-            model: cfg.problemsModel,
-            promptVersion: PROBLEMS_PROMPT_VERSION,
-          });
+      for (const batch of chunkBatches(list, batchSize)) batches.push({ batch, chatKind });
+    }
+    // Hasta 3 pasadas: la primera intenta todos los lotes y las siguientes solo
+    // reintentan los que fallaron (timeout o error del modelo local).
+    const parsedByIdx = new Map();
+    const pending = new Set(batches.map((_, i) => i));
+    let lastErr = null;
+    for (let pass = 0; pass < 3 && pending.size; pass++) {
+      for (const i of [...pending]) {
+        try {
+          parsedByIdx.set(i, await callProblemsModel(batches[i].batch, batches[i].chatKind));
+          pending.delete(i);
+        } catch (e) {
+          lastErr = e;
+          if (pass === 2) log.error(`problemas: lote de ${batches[i].chatKind} falló: ${e?.message || 'error'}`);
         }
       }
     }
+    failedBatches = pending.size;
+    for (const [i, parsed] of parsedByIdx) {
+      const { batch } = batches[i];
+      classified += batch.length;
+      const byId = new Map(batch.map(m => [String(m.messageId), m]));
+      for (const f of parsed) {
+        const m = byId.get(String(f.messageId));
+        if (!m) continue;
+        const key = `${m.chatId}:${m.telegramMessageId ?? m.waMessageId ?? m.messageId}:${f.kind}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        findings.push({
+          conversationId: m.conversationId,
+          messageId: m.messageId,
+          waMessageId: m.waMessageId,
+          telegramMessageId: m.telegramMessageId,
+          topicId: m.topicId,
+          senderWaId: m.senderWaId,
+          senderName: m.senderName,
+          messageText: m.content,
+          messageAt: m.at || new Date().toISOString(),
+          kind: f.kind,
+          verdict: f.verdict,
+          reason: f.reason,
+          model: cfg.problemsModel,
+          promptVersion: PROBLEMS_PROMPT_VERSION,
+        });
+      }
+    }
+    if (failedBatches) log.error(`problemas: ${failedBatches} lote(s) fallidos de ${batches.length} tras 3 pasadas: ${lastErr?.message || 'error'}`);
     const status = failedBatches === 0 ? (truncated ? 'partial' : 'ok') : classified > 0 ? 'partial' : 'error';
     const error = failedBatches > 0 ? (classified > 0 ? 'problems_model_partial' : 'problems_model_failed') : truncated ? 'max_messages' : null;
     try {

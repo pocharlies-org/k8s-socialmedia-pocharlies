@@ -145,7 +145,7 @@ export class Store {
   async getPresenters() {
     const { rows } = await this.q(
       `SELECT DISTINCT sender_wa_id
-         FROM sauvage_messages
+         FROM sauvage_messages_once
         WHERE ((conversation_id LIKE '%' || $1 AND topic_id = '906')
             OR (conversation_id LIKE '%' || $2 AND topic_id = '3'))
           AND is_deleted = false
@@ -176,7 +176,7 @@ export class Store {
          SELECT date_trunc('day', now() AT TIME ZONE 'Europe/Madrid') AT TIME ZONE 'Europe/Madrid' AS hoy_inicio
        )
        SELECT conversation_id, count(*)::int AS n
-         FROM sauvage_messages, bounds
+         FROM sauvage_messages_once, bounds
         WHERE wa_timestamp >= bounds.hoy_inicio - interval '1 day'
           AND wa_timestamp < bounds.hoy_inicio
           AND is_deleted = false
@@ -336,7 +336,7 @@ export class Store {
   async getLastMessagesForUser(userId, limit = 10) {
     const { rows } = await this.q(
       `SELECT conversation_id, sender_wa_id, sender_name, content, wa_timestamp, topic_id, telegram_message_id
-         FROM sauvage_messages
+         FROM sauvage_messages_once
         WHERE (sender_wa_id = 'tg_' || $1 OR sender_wa_id = 'professional:tg_' || $1 OR sender_wa_id LIKE '%:tg_' || $1)
           AND is_deleted = false
           AND coalesce(trim(content), '') <> ''
@@ -471,7 +471,7 @@ export class Store {
     const { rows } = await this.q(
       `SELECT id, conversation_id, wa_message_id, telegram_message_id, topic_id, sender_wa_id, sender_name,
               content, wa_timestamp, message_type, is_deleted
-         FROM sauvage_messages
+         FROM sauvage_messages_once
         WHERE wa_timestamp >= $1 AND wa_timestamp < $2
           AND message_type = 'TEXT'
           AND is_deleted = false
