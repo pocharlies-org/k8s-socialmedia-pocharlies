@@ -405,9 +405,13 @@ images:
   # el PreSync whatsapp-mcp-migrate; y avisos/digest sin nombre ni texto para chats restringidos
   # (chat-restricted.ts, notification-dispatch.ts, digest-notificaciones.ts). Mueve también mcp-sse,
   # social-api, brain-windows, voice-*, notification-digest y migrate. Digest por crane.
+  # INFRA-2502 (S4): v1.3.323 -> v1.3.324 (Release Production run 53229565283, deploy/prod@9ccfdfc2, GREEN):
+  # migración 065_sauvage_decisiones.sql (sauvage_admin_decisions y funciones acotadas de la web S4), la
+  # aplica el PreSync whatsapp-mcp-migrate. Mueve también mcp-sse, social-api, brain-windows, voice-*,
+  # notification-digest y migrate. Digest por crane.
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.323
-    digest: sha256:28752e16c40bcf1092793384db2b1f71d31a7808ef4b24fce067779220046df1
+    newTag: v1.3.324
+    digest: sha256:52d279fb79655a652f29d2e73a414d6030e14a3643559eac15c3c86db9d6e9a2
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).
