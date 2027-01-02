@@ -443,7 +443,7 @@ Criterio 11 de la épica: sin acceso público, sin indexar, con registro de acce
 | `sauvage_banned_snapshot` (por `snapshot_at`) | 90 días | `SAUVAGE_RETENTION_BANNED_DAYS` |
 
 - **No se borran nunca solos**: `sauvage_admin_decisions` (los «se queda», los motivos, quién echó y quién decidió) ni `sauvage_admin_audit`.
-- **Instantáneas de baneados**: se conserva siempre la última de cada grupo y todas las filas de quien siga baneado (quién le echó y cuándo). Si la instantánea del día no está fresca (falló o llegó vacía para alguno de los dos grupos), no se borra ninguna instantánea ese día.
+- **Instantáneas de baneados**: se conserva siempre la última de cada grupo y todas las filas de quien siga baneado (quién le echó y cuándo). Si la instantánea del día no está fresca (falló o llegó vacía para alguno de los dos grupos), no se borra ninguna instantánea ese día; un grupo sin baneados tampoco trae filas, así que ese día la purga de baneados se salta y se reanuda cuando haya instantánea con filas en los dos grupos. Si falta la instantánea o alguna tabla falla, el día no se da por hecho y se reintenta (timer de 6 h o al refrescar baneados).
 - **Solo tablas propias de la web**: nunca `messages`, `savage_verdicts`, `savage_actions` ni `moderation_audit`. El rol `sauvage_admin` no tiene `SELECT`, `INSERT`, `UPDATE` ni `DELETE` en ellas (lo prueba `test/migration-role.test.mjs`).
 - Borrado por lotes (5000 filas por `ctid`) con tope de lotes; un fallo en una tabla no impide las demás y queda en el log (`retención …`).
 
@@ -458,6 +458,3 @@ Criterio 11 de la épica: sin acceso público, sin indexar, con registro de acce
 ## Pendiente en historias siguientes
 
 - S5 (`INFRA-2503`): preguntar a la IA (bot «Sauvage web»).
-- S6 (`INFRA-2504`): retención y borrado de lo antiguo (accesos, etc.),
-  revisión de permisos de punta a punta, usabilidad en móvil real y aviso diario
-  apagado.
