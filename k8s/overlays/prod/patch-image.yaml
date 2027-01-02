@@ -142,7 +142,8 @@ spec:
           # MSG-64: v1.3.309 -> v1.3.311 (Release Production run 53039611429, deploy/prod@7d5fe069, GREEN): POST /api/v1/chats/clear (vaciar chat) y migración 061 (favoritos y listas). Solo las dos casas (personal y professional); pairing intacto. Digest por crane.
           # INFRA-2508: v1.3.311 -> v1.3.318 (Release Production run 53135495939, deploy/prod@febcc3c, GREEN): la petición de app-state keys lleva keyIds {keyId} reales en lote con push_priority/meta de WA Web y el patch de Baileys 7.1.0 ya no envuelve category=peer en deviceSentMessage (upstream #3177). Solo las dos casas; pairing intacto. Digest por crane.
           # INFRA-2508: v1.3.318 -> v1.3.321 (Release Production run 53148428190, deploy/prod@2647316, GREEN): una entrada de key share sin keyData cuenta como ausente, se elige la clave más nueva y creds.update reactiva las colecciones aparcadas (#840); se registran las claves pedidas y las que entrega el móvil, y el arranque ya no pide la puesta al día completa (#843). Solo las dos casas; pairing intacto. Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.321@sha256:46bddad0c719f31567461ab236c7d1b7a8201233085c731661c91c356e0e6682
+          # INFRA-2508: v1.3.321 -> v1.3.322 (Release Production run 53153947547, deploy/prod@da30c74, GREEN): el parche de Baileys pide snapshot con version=0, tolera snapshot de recuperación más viejo y reintenta el upload ante un 409 (#845). Solo las dos casas; pairing intacto. Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.322@sha256:c32dc6c86a11241dda00b3586481cf40c4325def378e8d288f4d9ca8cb88b9b0
 ---
 # SKIRM-103 10-10: whatsapp-connector-professional advances v1.3.103 -> v1.3.109 (run 38008072969,
 # deploy/prod@3cdf251: F4a-F4d and the signed /api/public/* and /api/v1/history/* doors).
@@ -188,7 +189,8 @@ spec:
           # MSG-64: avanza a v1.3.311 con la casa personal (mismo run 53039611429 y digest): POST /api/v1/chats/clear (vaciar chat) y migración 061 (favoritos y listas).
           # INFRA-2508: avanza a v1.3.318 con la casa personal (mismo run 53135495939 y digest): app-state keys con keyIds reales y petición peer sin deviceSentMessage.
           # INFRA-2508: avanza a v1.3.321 con la casa personal (mismo run 53148428190 y digest): tolera key share sin keyData, elige clave nueva y reactiva el sync (#840); logs de keys y arranque sin puesta al día completa (#843).
-          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.321@sha256:46bddad0c719f31567461ab236c7d1b7a8201233085c731661c91c356e0e6682
+          # INFRA-2508: avanza a v1.3.322 con la casa personal (mismo run 53153947547 y digest): snapshot v0, paginación y reintento ante 409 (#845).
+          image: harbor.e-dani.com/homelab/whatsappmcp-whatsapp-connector:v1.3.322@sha256:c32dc6c86a11241dda00b3586481cf40c4325def378e8d288f4d9ca8cb88b9b0
 ---
 # SC-4613 04-11: instagram-connector advances v1.3.106 -> instagram-33e39d5
 # (release-instagram run 41927395010, deploy/prod@33e39d5: #436 strips the Graph
@@ -308,7 +310,8 @@ spec:
           # MSG-64: v1.3.310 -> v1.3.311 (Release Production run 53039611429, deploy/prod@7d5fe069, GREEN): POST /api/v1/chats/:id/clear (vaciar chat) y migración 061 (favoritos y listas). Solo las dos casas (personal y professional); telegram-pairing sigue en v1.3.57. Digest por crane.
           # MSG-64: v1.3.312 -> v1.3.313 (Release Production run 53069394151, deploy/prod@734e6029, GREEN): clearChat calienta la caché de inputs con getPeer antes de deleteHistory; arregla PEER_ID_INVALID al vaciar grupos (#825). Digest por crane.
           # MSG-64: v1.3.313 -> v1.3.314 (Release Production run 53089318074, deploy/prod@d5db59af; build e image-guard de telegram-connector GREEN): en supergrupos y canales usa channels.deleteHistory sin forEveryone; privados siguen con deleteHistory(mode:'clear') (#830). Digest por crane.
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.314@sha256:e3a59bcc15a3af05f858e2d0a25632144c0a7e62c3125badb30786908fb91946
+          # INFRA-2502 (S4): v1.3.314 -> v1.3.324 (Release Production run 53229565283, deploy/prod@9ccfdfc2, GREEN): /invite-create con usageLimit 1 y 24 h para «Dejar volver»; responde 400 invalid_request si el peer no es canal (#850). Digest por crane.
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.324@sha256:d0411c20c29d6d93d29fed7192ab0e7b0b8029e0d335fe28ad254f3cd078a9e6
 ---
 # telegram-connector-professional was pinned ONLY by the `images:` block
 # (generated/connectors.yaml ships it `:latest`); explicit pin, same digest
@@ -361,7 +364,8 @@ spec:
           # MSG-64: avanza a v1.3.311 con la casa personal (mismo run 53039611429 y digest): POST /api/v1/chats/:id/clear (vaciar chat) y migración 061 (favoritos y listas).
           # MSG-64: avanza a v1.3.313 con la casa personal (mismo run 53069394151 y digest): clearChat calienta la caché de inputs (getPeer) antes de deleteHistory; arregla PEER_ID_INVALID al vaciar grupos (#825).
           # MSG-64: avanza a v1.3.314 con la casa personal (mismo run 53089318074 y digest): en supergrupos y canales usa channels.deleteHistory sin forEveryone (#830).
-          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.314@sha256:e3a59bcc15a3af05f858e2d0a25632144c0a7e62c3125badb30786908fb91946
+          # INFRA-2502 (S4): avanza a v1.3.324 con la casa personal (mismo run 53229565283 y digest): /invite-create de un solo uso y 400 si no es canal (#850).
+          image: harbor.e-dani.com/homelab/whatsappmcp-telegram-connector:v1.3.324@sha256:d0411c20c29d6d93d29fed7192ab0e7b0b8029e0d335fe28ad254f3cd078a9e6
 ---
 # SC-1197 encendido — the pairing pools ran v1.3.57 (run 36135670213,
 # deploy/prod@115c066, the tip carrying #70..#85: the pairing entrypoints

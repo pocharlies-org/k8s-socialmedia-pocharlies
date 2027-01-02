@@ -5,8 +5,9 @@ Aplicación `apps/sauvage-admin` (Node 22 ESM + `pg`, sin framework). Sirve en
 las pantallas **Hoy**, **Personas** (el repaso de verificados y las personas
 sin foto / sin presentación) y **Baneados** (INFRA-2500: quién fue expulsado de
 los dos grupos, quién lo echó y cuándo, motivo guardado o suposición de la IA).
-Las historias siguientes añaden detección de problemas (INFRA-2501), decisiones
-(INFRA-2502), Preguntar (INFRA-2503) y privacidad/acabado (INFRA-2504).
+Decisiones (INFRA-2502) y problemas de los dos grupos (INFRA-2501) ya están;
+las historias siguientes añaden Preguntar (INFRA-2503) y privacidad/acabado
+(INFRA-2504).
 
 ## Dos procesos, una imagen
 
@@ -44,11 +45,19 @@ guarda en `sauvage_banned_snapshot`. La deducción de motivo usa LiteLLM local:
 egress de su NetworkPolicy limitado a `ns litellm:4000`). Si falla el modelo,
 la web enseña igualmente la ficha sin suposición.
 
-**Orden de despliegue**: la migración `063_sauvage_baneados.sql` viaja dentro
-de la imagen `whatsappmcp-mcp-server` (la aplica el Job PreSync
-`whatsapp-mcp-migrate`). Hay que fijar antes (o a la vez) el pin de
-`whatsappmcp-mcp-server` con la 063 y después el de `whatsappmcp-sauvage-admin`;
-si la web llega antes de la 063, `/baneados` da 500.
+**Orden de despliegue**: las migraciones `063_sauvage_baneados.sql`,
+`065_sauvage_decisiones.sql`, `066_sauvage_problemas.sql` y
+`067_sauvage_messages_once.sql` viajan dentro de la
+imagen `whatsappmcp-mcp-server` (las aplica el Job PreSync
+`whatsapp-mcp-migrate`; la 064 es de MSG-65). Hay que fijar antes (o a la vez)
+el pin de `whatsappmcp-mcp-server` con las migraciones nuevas y después el de
+`whatsappmcp-sauvage-admin`; si la web llega antes de la 063, `/baneados` da
+500, antes de la 065 fallan las decisiones, antes de la 066 el repaso de
+problemas falla en blando (Hoy dice que no se hizo) y antes de la 067 fallan
+el resumen de ayer, el repaso y los últimos mensajes de la ficha (vista
+`sauvage_messages_once`). Para el `/invite-create`
+de S4, el pin de `whatsappmcp-telegram-connector` (y professional) va antes que
+la web.
 
 **Fotos**: el worker baja la foto con el mismo camino que la pasada
 (`professional` por id; si no, `personal` por @usuario y luego por id tras
@@ -65,6 +74,58 @@ o red caída) enseña un icono neutro y «No se ha podido cargar la foto» a 16 
 en la fila o tarjeta, y en la ficha. La foto de un baneado de la última
 instantánea también se sirve aunque ya no esté en el grupo.
 
+## Problemas de los dos grupos (historia 3, INFRA-2501)
+
+El worker hace un repaso diario de los mensajes de texto del tema general
+(`topic_id` nulo) de ayer (00:00–24:00 Europe/Madrid, por `wa_timestamp`) de
+los dos grupos y los clasifica con el modelo local por LiteLLM
+(`SAUVAGE_PROBLEMS_MODEL`, por defecto `local-flash-uncensored`;
+`LITELLM_BASE_URL` y `OPENAI_API_KEY` del worker) con el prompt versionado
+`v4` (`apps/sauvage-admin/lib/problems.mjs`). Normas de Dani: hablar de sexo
+no es problema; sí lo son insultar o molestar (`insulto_acoso`), publicidad
+(`publicidad`), spam (`spam`), otros locales o competencia (`competencia`) y,
+en verificados, pedir privado sin permiso cuando alguien se queja
+(`privado_sin_permiso`); el resto, `otro`. Los dudosos se guardan como
+`dudoso` (señal concreta pero insegura) y la web los pliega como «Para revisar». Excluye admins (lista viva
+de `getChatAdministrators` de cada grupo más Luca/Dani), bots, comandos (`/…`)
+y mensajes que solo son un enlace interno del propio grupo o de Sauvage.
+El repaso corre sobre `sauvage_messages_once` (067): una fila por mensaje de
+Telegram y grupo (la clave es grupo + `telegram_message_id`, no `wa_message_id`,
+que cambia con la cuenta). Los dos grupos están en las cuentas personal y
+professional; se prefiere la fila de professional. Así cada mensaje cuenta una
+vez también en el «Resumen de ayer» y en los últimos mensajes de la ficha.
+
+El repaso arranca solo cuando en Madrid pasan de las `SAUVAGE_PROBLEMS_RUN_HOUR`
+(0) y 20 minutos, y no repite un día ya hecho; también se puede lanzar a mano
+con `POST /internal/problems/run {day?, auto?}` (protegido por
+`SAUVAGE_INTERNAL_TOKEN`). Cada ejecución queda en `sauvage_problem_runs`
+(estado `ok`/`partial`/`error`, modelo, versión, contadores, error) y los
+hallazgos en `sauvage_problem_findings` (día, grupo, mensaje y autor, tipo,
+motivo, modelo y versión; únicos por día+grupo+mensaje+tipo). Si el modelo
+falla, el día queda `error` o `partial` y Hoy lo dice; sin la 066, falla en
+blando. Cada lote espera hasta 180 s (`callProblemsModel`) y hay hasta 3
+pasadas: la primera intenta todos los lotes y las siguientes solo reintentan
+los que fallan. Topes: `SAUVAGE_PROBLEMS_MAX_MESSAGES` (600 por grupo; si se
+corta, el repaso queda `partial`), `SAUVAGE_PROBLEMS_BATCH_SIZE` (10 en
+`k8s/base/sauvage-admin.yaml`), `SAUVAGE_PROBLEMS_ENABLED` (por defecto sí).
+
+**Aviso diario a Luca**: preparado y apagado. Con
+`SAUVAGE_PROBLEMS_NOTIFY_LUCA=true` (ausente o false = no envía) el worker
+manda un único mensaje al chat `SAUVAGE_PROBLEMS_LUCA_CHAT_ID` (por defecto
+670221471) por el conector de Telegram con el resumen de problemas de ayer; si
+el envío falla, se registra y no bloquea el repaso. En producción no se envía
+nada hasta que el operador lo pida.
+
+En **Hoy** aparece el bloque «Problemas de ayer» con la hora del repaso y la
+línea «Lo revisa una IA y se le puede escapar alguno.»: el
+título de Hoy y el bloque cuentan solo los **problemas claros** (`problema`),
+por grupo (Sauvage Club / Verificados), cada uno con su tipo en palabras
+llanas, motivo, autor, mensaje y enlace al original (`https://t.me/c/…`). Los
+**dudosos** van plegados al final en una sola línea («N mensajes dudosos.
+Ver»), sin cambiar el título, y dentro como «Para revisar». Si solo hay
+dudosos, dice «Ayer no hubo problemas claros»; si no hay nada, lo dice; si
+el repaso falló o si aún no se hizo, lo dice.
+
 ## Base de datos: rol propio `sauvage_admin`
 
 `messages` tiene también los mensajes personales de Dani: la web **no** usa el
@@ -80,6 +141,13 @@ rol `whatsappmcp`. La migración `062_sauvage_admin.sql` crea:
 - la migración `063_sauvage_baneados.sql` (S2) añade `sauvage_banned_snapshot`
   (instantánea diaria de baneados de los dos grupos), con `SELECT`, `INSERT` y
   `DELETE` para el mismo rol si ya existe.
+- la `066_sauvage_problemas.sql` (S3) añade `sauvage_problem_runs` y
+  `sauvage_problem_findings`, con `SELECT`, `INSERT`, `UPDATE` y `DELETE` y su
+  secuencia para el mismo rol si ya existe.
+- la `067_sauvage_messages_once.sql` (S3) añade la vista `sauvage_messages_once`
+  (una fila por mensaje de Telegram y grupo; `DISTINCT ON` por
+  `split_part(conversation_id, 'tg_', 2)` y `telegram_message_id`, prefiriendo
+  la cuenta professional), con `SELECT` para el mismo rol si ya existe.
 
 El rol `sauvage_admin` **no lo crea la migración** (el rol de migraciones no
 tiene CREATEROLE). Lo crea el operador/security-local una vez, con una
@@ -102,7 +170,7 @@ Si la 062 ya estaba aplicada (o para repetir los permisos), como postgres:
 
 ```sql
 GRANT SELECT ON
-  sauvage_messages, sauvage_verdicts, sauvage_latest_verdicts,
+  sauvage_messages, sauvage_messages_once, sauvage_verdicts, sauvage_latest_verdicts,
   sauvage_actions, sauvage_pasadas, sauvage_moderation_audit
 TO sauvage_admin;
 GRANT SELECT, INSERT, UPDATE, DELETE ON
@@ -112,6 +180,17 @@ TO sauvage_admin;
 GRANT SELECT, INSERT, DELETE ON sauvage_banned_snapshot TO sauvage_admin;
 GRANT USAGE, SELECT ON SEQUENCE
   sauvage_admin_access_log_id_seq, sauvage_admin_audit_id_seq
+TO sauvage_admin;
+-- Si la 065 ya estaba aplicada (o para repetir sus permisos):
+GRANT SELECT, INSERT, UPDATE ON sauvage_admin_decisions TO sauvage_admin;
+GRANT USAGE, SELECT ON SEQUENCE sauvage_admin_decisions_id_seq TO sauvage_admin;
+-- Si la 066 ya estaba aplicada (o para repetir sus permisos):
+GRANT SELECT, INSERT, UPDATE, DELETE ON sauvage_problem_runs, sauvage_problem_findings TO sauvage_admin;
+GRANT USAGE, SELECT ON SEQUENCE sauvage_problem_findings_id_seq TO sauvage_admin;
+GRANT EXECUTE ON FUNCTION
+  sauvage_admin_add_savage_action(text, text, boolean, text),
+  sauvage_admin_moderation_open(text, text, text, text, text),
+  sauvage_admin_moderation_close(bigint, text, text)
 TO sauvage_admin;
 ```
 
@@ -204,9 +283,13 @@ Con sesión: `GET /hoy`, `GET /personas?filtro=todos|foto|presentacion|queda`,
 `POST /personas/baseline` (confirmación «Se quedan todos los de ahora»; exime en
 `sauvage_admin_exemptions` a los miembros actuales sin presentación y apunta
 quién lo decidió en `sauvage_admin_audit` y `sauvage_admin_settings`),
-`POST /logout`, `GET /foto/:userId` (proxy al worker, solo para miembros de la lista del
+`POST /decision/se-queda`, `GET|POST /decision/avisar`, `GET|POST /decision/echar`,
+`GET|POST /decision/dejar-volver`, `POST /decision/que-siga-fuera` (historia 4; todas
+piden CSRF, salvo el GET de confirmación), `POST /logout`, `GET /foto/:userId` (proxy al worker, solo para miembros de la lista del
 grupo verificado, con lista blanca jpeg/png/webp detectada por bytes y CSP
 `sandbox`; la foto no sale del cluster).
+
+Identidad visual: el logo oficial de Sauvage (PNG blanco, de la web del club) sale en la cabecera y en `/entrada`, con el favicon del club; se sirven como estáticos (`/estatico/logo-sauvage.png`, `/estatico/favicon.png`). La paleta es la de la web en negro y rojo (`public/tokens.css`, generado de `tokens.json`): fondo `#09090A`, tarjetas `#171517`, texto crema `#F3EEE6`, apoyo `#C5BEB5`, botón principal y sitio donde estás rojo `#C0152F`, rojo suave `#3A1218` y un rojo claro `#F26B70` para enlaces y foco que se leen sobre negro. El nombre de los tokens (`--color-verde`, `--color-rojo`) se conserva para no tocar las piezas.
 
 Límite en memoria por IP solo para lo anónimo: 60/min en `/entrada`, 30/min
 en `/auth/miniapp` y 120/min en el resto sin cookie (antes de tocar la BD);
@@ -217,8 +300,8 @@ del registro sale de `X-Real-IP` (la fija Traefik en el edge), no de
 Worker (`Authorization: Bearer $SAUVAGE_INTERNAL_TOKEN`): `POST
 /internal/verify-login` (solo `method: "miniapp"`), `POST
 /internal/check-admin`, `POST /internal/members/refresh` (incluye el
-`menuButtons` del botón de menú), `GET /internal/photo/:userId`. `GET /health`
-libre.
+`menuButtons` del botón de menú), `POST /internal/decisions/decide`, `POST /internal/problems/run` (repaso diario de problemas; `{day?, auto?}`),
+`GET /internal/photo/:userId`. `GET /health` libre.
 
 ## Qué enseña la historia 1
 
@@ -235,6 +318,66 @@ libre.
   <quien>» (de `savage_actions`, única verdad de las decisiones de foto, y de la
   línea base de presentación). Filtros con contador. Botón «Se quedan todos los
   de ahora» solo para Luca o Dani, con página de confirmación.
+
+## Decisiones (historia 4, INFRA-2502)
+
+Nada sale ni se ejecuta sin que un admin toque el botón y lo confirme para esa
+persona. La única acción que solo guarda es «Se quedan todos los de ahora».
+La migración `065_sauvage_decisiones.sql` crea `sauvage_admin_decisions`
+(quién, cuándo, a quién, acción, motivos, texto, grupos, resultado y error) y
+tres funciones `SECURITY DEFINER` acotadas a los dos grupos de Sauvage para
+que el rol `sauvage_admin` pueda escribir en `savage_actions` y en
+`moderation_audit` (nunca acceso directo a las tablas crudas). Cada decisión
+se registra también en `sauvage_admin_audit`.
+
+- **Hoy** (`POST /decision/se-queda`, `GET/POST /decision/avisar`,
+  `GET/POST /decision/echar`): tarjetas con «Se queda», «Avisar» y «Echar».
+  «Se queda» guarda la excepción de foto en `savage_actions` (la única verdad
+  de las decisiones de foto) y la de presentación en
+  `sauvage_admin_exemptions`; no llama a Telegram y quita la tarjeta entera
+  (con todos sus motivos) y baja el número del título. Se puede cambiar con
+  «Cambiar» (aviso de resultado y Personas; acción `cambiar_se_queda`): quita
+  la excepción/exención y devuelve la persona a Hoy, con permiso. «Avisar» enseña el
+  texto exacto y editable antes de confirmar y lo manda por privado desde
+  @sauvageadminbot; si no se entrega, dice «No se le ha podido avisar.» y no
+  se marca como hecho. Una cuenta eliminada de Telegram no enseña «Avisar».
+  «Echar» enseña qué va a pasar, pide un motivo de la lista
+  («Sin foto o no se le ve la cara», …) y ofrece «Echar de los dos grupos» sin
+  marcar. Tras «Avisar» la tarjeta se esconde 7 días y vuelve con «Se le
+  avisó hace 7 días y sigue igual.»; no se avisa sola. Un «Echar» parcial deja
+  la tarjeta en Hoy, dice en qué grupo sigue y la confirmación apunta al grupo
+  que falta. Una «Se queda» de un admin que no sea Luca/Dani también se puede
+  cambiar; el candado va en Personas y la atribución de la exención usa el
+  actor real.
+- **Baneados** (`GET/POST /decision/dejar-volver`,
+  `POST /decision/que-siga-fuera`): la ficha ofrece «Dejar volver» y «Que
+  siga fuera». «Dejar volver» explica antes de confirmar que quita el bloqueo
+  pero no mete en el grupo ni avisa. El enlace no se crea ni se enseña antes
+  de confirmar: tras quitar el bloqueo, el worker pide al conector professional
+  `POST /api/v1/chats/:id/invite-create` (enlace secundario, de un solo uso y
+  24 h; nunca el fijo del grupo) por cada grupo donde lo quitó y lo guarda en
+  la decisión para que la ficha lo muestre copiable; la web no lo envía. Solo
+  quita el bloqueo donde consta el baneo, con `moderation_audit` abierto antes
+  y cerrado al aceptar el conector. Un resultado parcial dice en qué grupo
+  puede volver y en cuál sigue fuera, conserva el enlace bueno y deja «Dejar
+  volver» para el que falta; si la persona vuelve a ser expulsada después, la
+  ficha muestra los botones otra vez (no «Ya puede volver»). «Que siga fuera»
+  solo guarda el no. La ficha muestra el resultado.
+- **Última palabra**: si la última decisión relevante es de Luca o Dani, otro
+  admin no ve la tarjeta en Hoy y en Personas ve el candado («Lo decidió Luca.
+  Solo Luca o Dani pueden cambiarlo.»); el worker rechaza la acción
+  (`locked_last_word`). Luca y Dani sí pueden cambiarla. El candado también se
+  aplica a las excepciones heredadas de `savage_actions`.
+- **Sin dobles**: el worker toma un advisory lock de Postgres por persona y
+  acción; dos clics, una recarga o dos admins a la vez se serializan y el
+  segundo recibe la decisión del primero (`duplicate: true`) sin volver a
+  llamar a Telegram. Un aviso no se repite dentro de los 7 días; un «dejar
+  volver» ya hecho no repite unbans ni crea otro enlace aunque la instantánea
+  siga vieja; un «echar» parcial reintenta solo el grupo pendiente.
+- **Rutas internas del worker** (`POST /internal/problems/run` y `POST /internal/decisions/decide`, con
+  `SAUVAGE_INTERNAL_TOKEN`): la web solo manda la petición después del POST
+  confirmado; el worker valida permiso, candado, destinatario y campos antes
+  de tocar Telegram.
 
 ## Pruebas
 
@@ -288,11 +431,6 @@ y no tocan nada existente.
 
 ## Pendiente en historias siguientes
 
-- S2 (`INFRA-2500`): Baneados; instantánea diaria `sauvage_banned_snapshot`
-  (migración 063) y deducción de motivo con LiteLLM cuando no hay motivo guardado.
-- S3 (`INFRA-2501`): detección diaria de problemas con modelo local.
-- S4 (`INFRA-2502`): botones de decisión, acciones ejecutadas por el worker
-  (solo con decisiones guardadas de admin con permiso) y auditoría.
 - S5 (`INFRA-2503`): preguntar a la IA (bot «Sauvage web»).
 - S6 (`INFRA-2504`): retención y borrado de lo antiguo (accesos, etc.),
   revisión de permisos de punta a punta, usabilidad en móvil real y aviso diario

@@ -4,28 +4,7 @@ import { createServer } from 'node:http';
 import { createHmac } from 'node:crypto';
 import { createWorkerHandler } from '../lib/worker-app.mjs';
 import { FakeStore } from './fake-store.mjs';
-
-const BOT_TOKEN = '123456:TEST';
-const SECRET = 'secreto-conector-prueba';
-const INTERNAL = 'interno-prueba';
-const DANI = 33285833;
-const LUCA = 670221471;
-
-function makeCfg(extra = {}) {
-  return {
-    internalToken: INTERNAL,
-    telegramBotToken: BOT_TOKEN,
-    connectorSecret: SECRET,
-    connectorProUrl: 'http://pro.test',
-    connectorPersonalUrl: 'http://per.test',
-    verifiedChatId: '-1003365295248',
-    allowedIdsRaw: String(DANI),
-    adminCacheSeconds: 45,
-    publicUrl: 'https://sauvage-admin.e-dani.com',
-    photoMinIntervalMs: 0,
-    ...extra,
-  };
-}
+import { BOT_TOKEN, SECRET, INTERNAL, DANI, LUCA, makeWorkerCfg as makeCfg } from './worker-helpers.mjs';
 
 function signInitData(user, token = BOT_TOKEN, authDate = Math.floor(Date.now() / 1000)) {
   const params = new URLSearchParams({ auth_date: String(authDate), user: JSON.stringify(user) });

@@ -1,35 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { createHmac } from 'node:crypto';
 import { createWebHandler } from '../lib/app.mjs';
-import { parseEnv } from '../lib/config.mjs';
 import { FakeStore } from './fake-store.mjs';
 import { LUCA_TELEGRAM_ID, DANI_TELEGRAM_ID, verifyInitData } from '../lib/verify-telegram.mjs';
-
-const BOT_TOKEN = '123456:TEST';
-const DANI = String(DANI_TELEGRAM_ID);
-
-function signInitData(user) {
-  const params = new URLSearchParams({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify(user) });
-  const lines = [...params.entries()].filter(([, v]) => v !== '').sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => `${k}=${v}`).join('\n');
-  const secret = createHmac('sha256', 'WebAppData').update(BOT_TOKEN).digest();
-  params.set('hash', createHmac('sha256', secret).update(lines).digest('hex'));
-  return params.toString();
-}
-
-function makeCfg(extra = {}) {
-  return {
-    ...parseEnv({
-      DATABASE_URL: 'postgres://x',
-      SAUVAGE_INTERNAL_TOKEN: 'interno',
-      SAUVAGE_ADMIN_COOKIE_NAME: 'sauvage_session',
-      SAUVAGE_ADMIN_COOKIE_SECURE: 'false',
-      SAUVAGE_ADMIN_ALLOWED_IDS: DANI,
-    }),
-    ...extra,
-  };
-}
+import { BOT_TOKEN, DANI, signInitData, makeWebCfg as makeCfg } from './web-helpers.mjs';
 
 function fakeWorker({ allow = true, initOk = true, photo = Buffer.from([0xff, 0xd8, 0xff]) } = {}) {
   const calls = [];
@@ -328,5 +303,26 @@ test('web: Baneados busca por nombre y @usuario y enseña ficha con motivo o sup
     assert.equal(fotoBaneado.status, 200);
     // Datos del usa la hora de la instantánea de baneados, no la de miembros.
     assert.match(all, /Datos del 1 de enero/);
+  });
+});
+
+test('web: logo oficial y colores negros y rojos de la web de Sauvage', async () => {
+  await withWeb({}, async ({ base }) => {
+    const logo = await fetch(`${base}/estatico/logo-sauvage.png`);
+    assert.equal(logo.status, 200);
+    assert.equal(logo.headers.get('content-type'), 'image/png');
+    const lb = Buffer.from(await logo.arrayBuffer());
+    assert.equal(lb.subarray(1, 4).toString(), 'PNG');
+    const fav = await fetch(`${base}/estatico/favicon.png`);
+    assert.equal(fav.status, 200);
+    assert.equal(fav.headers.get('content-type'), 'image/png');
+    const entrada = await (await fetch(`${base}/entrada`)).text();
+    assert.match(entrada, /<img class="grande logo" src="\/estatico\/logo-sauvage\.png" alt="Sauvage">/);
+    assert.match(entrada, /<link rel="icon" type="image\/png" href="\/estatico\/favicon\.png">/);
+    const tokens = await (await fetch(`${base}/estatico/tokens.css`)).text();
+    assert.match(tokens, /--color-fondo: #09090A/);
+    assert.match(tokens, /--color-papel: #171517/);
+    assert.match(tokens, /--color-verde: #C0152F/);
+    assert.match(tokens, /--color-acento: #F26B70/);
   });
 });

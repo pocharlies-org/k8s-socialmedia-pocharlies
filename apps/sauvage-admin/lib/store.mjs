@@ -22,6 +22,21 @@ export class Store {
     return this.pool.query(sql, params);
   }
 
+  /** Serializa decisiones de la misma persona y acción entre peticiones y réplicas. */
+  async withAdvisoryLock(key, fn) {
+    const client = await this.pool.connect();
+    const k = String(key);
+    let locked = false;
+    try {
+      await client.query('SELECT pg_advisory_lock(hashtext($1))', [k]);
+      locked = true;
+      return await fn();
+    } finally {
+      if (locked) await client.query('SELECT pg_advisory_unlock(hashtext($1))', [k]).catch(() => {});
+      client.release();
+    }
+  }
+
   // ---- Sesiones ----
   async createSession({ idHash, userId, username, displayName, method, ip, userAgent, ttlHours }) {
     await this.q(
@@ -93,7 +108,7 @@ export class Store {
 
   async getMembers() {
     const { rows } = await this.q(
-      `SELECT user_id, username, display_name, is_bot, is_admin, fetched_at
+      `SELECT user_id, username, display_name, is_bot, is_admin, is_deleted, fetched_at
          FROM sauvage_members_cache ORDER BY display_name NULLS LAST, user_id`
     );
     const map = new Map();
@@ -130,7 +145,7 @@ export class Store {
   async getPresenters() {
     const { rows } = await this.q(
       `SELECT DISTINCT sender_wa_id
-         FROM sauvage_messages
+         FROM sauvage_messages_once
         WHERE ((conversation_id LIKE '%' || $1 AND topic_id = '906')
             OR (conversation_id LIKE '%' || $2 AND topic_id = '3'))
           AND is_deleted = false
@@ -161,7 +176,7 @@ export class Store {
          SELECT date_trunc('day', now() AT TIME ZONE 'Europe/Madrid') AT TIME ZONE 'Europe/Madrid' AS hoy_inicio
        )
        SELECT conversation_id, count(*)::int AS n
-         FROM sauvage_messages, bounds
+         FROM sauvage_messages_once, bounds
         WHERE wa_timestamp >= bounds.hoy_inicio - interval '1 day'
           AND wa_timestamp < bounds.hoy_inicio
           AND is_deleted = false
@@ -221,9 +236,9 @@ export class Store {
       await client.query('DELETE FROM sauvage_members_cache');
       for (const m of members) {
         await client.query(
-          `INSERT INTO sauvage_members_cache (user_id, username, display_name, is_bot, is_admin, fetched_at)
-           VALUES ($1, $2, $3, $4, $5, now())`,
-          [m.id, m.username || null, m.displayName || null, Boolean(m.isBot), Boolean(m.isAdmin)]
+          `INSERT INTO sauvage_members_cache (user_id, username, display_name, is_bot, is_admin, is_deleted, fetched_at)
+           VALUES ($1, $2, $3, $4, $5, $6, now())`,
+          [m.id, m.username || null, m.displayName || null, Boolean(m.isBot), Boolean(m.isAdmin), Boolean(m.isDeleted)]
         );
       }
       await client.query('COMMIT');
@@ -321,7 +336,7 @@ export class Store {
   async getLastMessagesForUser(userId, limit = 10) {
     const { rows } = await this.q(
       `SELECT conversation_id, sender_wa_id, sender_name, content, wa_timestamp, topic_id, telegram_message_id
-         FROM sauvage_messages
+         FROM sauvage_messages_once
         WHERE (sender_wa_id = 'tg_' || $1 OR sender_wa_id = 'professional:tg_' || $1 OR sender_wa_id LIKE '%:tg_' || $1)
           AND is_deleted = false
           AND coalesce(trim(content), '') <> ''
@@ -335,5 +350,254 @@ export class Store {
   async getMembersFetchedAt() {
     const { rows } = await this.q(`SELECT max(fetched_at) AS at FROM sauvage_members_cache`);
     return rows[0]?.at || null;
+  }
+
+  // ---- Decisiones de admin (S4, migración 065) ----
+  async getDecisionsFor(userIds) {
+    const map = new Map();
+    const ids = (userIds || []).map(String).filter(id => /^\d{1,20}$/.test(id));
+    if (!ids.length) return map;
+    const { rows } = await this.q(
+      `SELECT id, at, actor_id, actor_name, actor_username, target_user_id, action, kinds, reason, text,
+              chat_ids, outcome, error, detail
+         FROM sauvage_admin_decisions
+        WHERE target_user_id = ANY($1::bigint[])
+        ORDER BY at, id`,
+      [ids]
+    );
+    for (const r of rows) {
+      const id = String(r.target_user_id);
+      if (!map.has(id)) map.set(id, []);
+      map.get(id).push({
+        id: Number(r.id),
+        at: new Date(r.at).toISOString(),
+        actor_id: Number(r.actor_id),
+        actor_name: r.actor_name,
+        actor_username: r.actor_username,
+        target_user_id: id,
+        action: r.action,
+        kinds: Array.isArray(r.kinds) ? r.kinds : [],
+        reason: r.reason,
+        text: r.text,
+        chat_ids: Array.isArray(r.chat_ids) ? r.chat_ids : [],
+        outcome: r.outcome,
+        error: r.error,
+        detail: r.detail || {},
+      });
+    }
+    return map;
+  }
+
+  async getDecisionsByAction(actions = []) {
+    if (!actions.length) return [];
+    const { rows } = await this.q(
+      `SELECT id, at, actor_id, actor_name, actor_username, target_user_id, action, kinds, reason, text,
+              chat_ids, outcome, error, detail
+         FROM sauvage_admin_decisions
+        WHERE action = ANY($1::text[])
+        ORDER BY at, id`,
+      [actions]
+    );
+    return rows.map(r => ({
+      id: Number(r.id),
+      at: new Date(r.at).toISOString(),
+      actor_id: Number(r.actor_id),
+      actor_name: r.actor_name,
+      actor_username: r.actor_username,
+      target_user_id: String(r.target_user_id),
+      action: r.action,
+      kinds: Array.isArray(r.kinds) ? r.kinds : [],
+      reason: r.reason,
+      text: r.text,
+      chat_ids: Array.isArray(r.chat_ids) ? r.chat_ids : [],
+      outcome: r.outcome,
+      error: r.error,
+      detail: r.detail || {},
+    }));
+  }
+
+  async createDecision({ actorId, actorName = null, actorUsername = null, targetUserId, action, kinds = [], reason = null, text = null, chatIds = [] }) {
+    const { rows } = await this.q(
+      `INSERT INTO sauvage_admin_decisions
+         (actor_id, actor_name, actor_username, target_user_id, action, kinds, reason, text, chat_ids, outcome)
+       VALUES ($1, $2, $3, $4, $5, $6::text[], $7, $8, $9::text[], 'pending')
+       RETURNING id, at`,
+      [actorId, actorName, actorUsername, targetUserId, action, kinds, reason, text, chatIds]
+    );
+    return { id: Number(rows[0].id), at: new Date(rows[0].at).toISOString() };
+  }
+
+  async updateDecision(id, { outcome, error = null, detail = {}, chatIds = null }) {
+    await this.q(
+      `UPDATE sauvage_admin_decisions
+          SET outcome = $2, error = $3, detail = $4::jsonb, chat_ids = coalesce($5::text[], chat_ids), updated_at = now()
+        WHERE id = $1`,
+      [id, outcome, error, JSON.stringify(detail || {}), chatIds]
+    );
+  }
+
+  /** Fila en savage_actions mediante la función acotada de la 065. */
+  async addSavageAction({ userId, action, confirmed = false, motivo = null }) {
+    await this.q(`SELECT sauvage_admin_add_savage_action($1, $2, $3, $4)`, [String(userId), action, Boolean(confirmed), motivo]);
+  }
+
+  /** Quita la exención individual de presentación (cambiar un «se queda»). */
+  async deletePresentationExemption(userId) {
+    await this.q(`DELETE FROM sauvage_admin_exemptions WHERE user_id = $1 AND kind = 'presentacion'`, [String(userId)]);
+  }
+
+  /** Exención individual de presentación («se queda»). */
+  async addPresentationExemption({ userId, reason, actorId }) {
+    await this.q(
+      `INSERT INTO sauvage_admin_exemptions (user_id, kind, reason, created_by)
+       VALUES ($1, 'presentacion', $2, $3)
+       ON CONFLICT (user_id, kind) DO UPDATE
+         SET reason = EXCLUDED.reason, created_by = EXCLUDED.created_by, created_at = now()`,
+      [String(userId), reason, actorId]
+    );
+  }
+
+  async moderationOpen({ actor, chatId, targetUserId, action, reason = null }) {
+    const { rows } = await this.q(`SELECT sauvage_admin_moderation_open($1, $2, $3, $4, $5) AS id`, [actor, String(chatId), String(targetUserId), action, reason]);
+    return Number(rows[0].id);
+  }
+
+  async moderationClose({ id, outcome, telegramError = null }) {
+    await this.q(`SELECT sauvage_admin_moderation_close($1, $2, $3)`, [id, outcome, telegramError]);
+  }
+
+  // ---- Problemas de los dos grupos (S3, migración 066) ----
+  async getProblemMessages({ start, end }) {
+    const { rows } = await this.q(
+      `SELECT id, conversation_id, wa_message_id, telegram_message_id, topic_id, sender_wa_id, sender_name,
+              content, wa_timestamp, message_type, is_deleted
+         FROM sauvage_messages_once
+        WHERE wa_timestamp >= $1 AND wa_timestamp < $2
+          AND message_type = 'TEXT'
+          AND is_deleted = false
+          AND (topic_id IS NULL OR topic_id = '')
+          AND coalesce(trim(content), '') <> ''
+        ORDER BY conversation_id, wa_timestamp, id`,
+      [start, end]
+    );
+    return rows;
+  }
+
+  async getProblemRun(day) {
+    const { rows } = await this.q(
+      `SELECT to_char(day, 'YYYY-MM-DD') AS day, status, started_at, finished_at, model, prompt_version,
+              total_messages, classified_messages, findings, error, notified_at
+         FROM sauvage_problem_runs WHERE day = $1::date`,
+      [String(day)]
+    );
+    const r = rows[0];
+    if (!r) return null;
+    return {
+      day: r.day,
+      status: r.status,
+      startedAt: r.started_at ? new Date(r.started_at).toISOString() : null,
+      finishedAt: r.finished_at ? new Date(r.finished_at).toISOString() : null,
+      model: r.model,
+      promptVersion: r.prompt_version,
+      totalMessages: Number(r.total_messages || 0),
+      classifiedMessages: Number(r.classified_messages || 0),
+      findings: Number(r.findings || 0),
+      error: r.error,
+      notifiedAt: r.notified_at ? new Date(r.notified_at).toISOString() : null,
+    };
+  }
+
+  async beginProblemRun({ day, model, promptVersion, totalMessages = 0 }) {
+    await this.q(
+      `INSERT INTO sauvage_problem_runs (day, status, started_at, finished_at, model, prompt_version, total_messages, classified_messages, findings, error, notified_at)
+       VALUES ($1::date, 'running', now(), NULL, $2, $3, $4, 0, 0, NULL, NULL)
+       ON CONFLICT (day) DO UPDATE
+         SET status = 'running', started_at = now(), finished_at = NULL, model = EXCLUDED.model,
+             prompt_version = EXCLUDED.prompt_version, total_messages = EXCLUDED.total_messages,
+             classified_messages = 0, findings = 0, error = NULL`,
+      [String(day), model, promptVersion, Number(totalMessages) || 0]
+    );
+  }
+
+  async finishProblemRun({ day, status, classifiedMessages = 0, findings = 0, error = null }) {
+    await this.q(
+      `UPDATE sauvage_problem_runs
+          SET status = $2, finished_at = now(), classified_messages = $3, findings = $4, error = $5
+        WHERE day = $1::date`,
+      [String(day), status, Number(classifiedMessages) || 0, Number(findings) || 0, error ? String(error).slice(0, 500) : null]
+    );
+  }
+
+  async _tx(fn) {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await fn(client);
+      await client.query('COMMIT');
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+
+  async replaceProblemFindings({ day, findings = [] }) {
+    await this._tx(async (client) => {
+      await client.query(`DELETE FROM sauvage_problem_findings WHERE day = $1::date`, [String(day)]);
+      for (const f of findings) {
+        await client.query(
+          `INSERT INTO sauvage_problem_findings
+             (day, conversation_id, message_id, wa_message_id, telegram_message_id, topic_id, sender_wa_id, sender_name,
+              message_text, message_at, kind, verdict, reason, model, prompt_version)
+           VALUES ($1::date, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+           ON CONFLICT (day, conversation_id, message_id, kind) DO UPDATE
+             SET verdict = EXCLUDED.verdict, reason = EXCLUDED.reason, model = EXCLUDED.model,
+                 prompt_version = EXCLUDED.prompt_version, message_text = EXCLUDED.message_text, created_at = now()`,
+          [
+            String(day), f.conversationId, String(f.messageId), f.waMessageId, f.telegramMessageId, f.topicId,
+            f.senderWaId, f.senderName, f.messageText, f.messageAt, f.kind, f.verdict, f.reason, f.model, f.promptVersion,
+          ]
+        );
+      }
+    });
+  }
+
+  async getProblemDay(day) {
+    const run = await this.getProblemRun(day);
+    if (!run) return { run: null, findings: [] };
+    const { rows } = await this.q(
+      `SELECT id, to_char(day, 'YYYY-MM-DD') AS day, conversation_id, message_id, wa_message_id, telegram_message_id,
+              topic_id, sender_wa_id, sender_name, message_text, message_at, kind, verdict, reason, model, prompt_version
+         FROM sauvage_problem_findings
+        WHERE day = $1::date
+        ORDER BY conversation_id, message_at, id`,
+      [String(day)]
+    );
+    return {
+      run,
+      findings: rows.map(r => ({
+        id: Number(r.id),
+        day: r.day,
+        conversationId: r.conversation_id,
+        messageId: String(r.message_id),
+        waMessageId: r.wa_message_id,
+        telegramMessageId: r.telegram_message_id,
+        topicId: r.topic_id,
+        senderWaId: r.sender_wa_id,
+        senderName: r.sender_name,
+        messageText: r.message_text,
+        messageAt: r.message_at ? new Date(r.message_at).toISOString() : null,
+        kind: r.kind,
+        verdict: r.verdict,
+        reason: r.reason,
+        model: r.model,
+        promptVersion: r.prompt_version,
+      })),
+    };
+  }
+
+  async markProblemRunNotified(day) {
+    await this.q(`UPDATE sauvage_problem_runs SET notified_at = now() WHERE day = $1::date`, [String(day)]);
   }
 }
