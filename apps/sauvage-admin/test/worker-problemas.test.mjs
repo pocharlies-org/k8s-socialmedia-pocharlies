@@ -228,3 +228,13 @@ test('S3 worker: /internal/problems/run sin Bearer es 401 y no ejecuta nada', as
     assert.equal(env.calls.filter(c => String(c.url || '').includes('/chat/completions')).length, 0);
   });
 });
+
+test('S3 worker: /internal/problems/run con día inválido responde 400', async () => {
+  const store = makeStore();
+  const env = fakeEnv();
+  await withWorker({ store, env }, async ({ post }) => {
+    const r = await post('/internal/problems/run', { day: 'ayer' });
+    assert.equal(r.status, 400);
+    assert.equal((await r.json()).error, 'invalid_day');
+  });
+});

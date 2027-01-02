@@ -326,6 +326,8 @@ export function decisionLockedBy({ decisions = [], kinds = [], legacyActor = nul
     }
     return null;
   }
+  // Tras un «Dejar volver» confirmado, la última palabra heredada de savage_actions ya no bloquea.
+  if (decisions.some(d => d.action === 'dejar_volver' && d.outcome === 'ok')) return null;
   if (kinds.includes('foto') && (legacyActor === 'Dani' || legacyActor === 'Luca')) return legacyActor;
   return null;
 }

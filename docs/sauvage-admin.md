@@ -279,7 +279,7 @@ del registro sale de `X-Real-IP` (la fija Traefik en el edge), no de
 Worker (`Authorization: Bearer $SAUVAGE_INTERNAL_TOKEN`): `POST
 /internal/verify-login` (solo `method: "miniapp"`), `POST
 /internal/check-admin`, `POST /internal/members/refresh` (incluye el
-`menuButtons` del botón de menú), `POST /internal/decisions/decide`,
+`menuButtons` del botón de menú), `POST /internal/decisions/decide`, `POST /internal/problems/run` (repaso diario de problemas; `{day?, auto?}`),
 `GET /internal/photo/:userId`. `GET /health` libre.
 
 ## Qué enseña la historia 1
@@ -353,7 +353,7 @@ se registra también en `sauvage_admin_audit`.
   llamar a Telegram. Un aviso no se repite dentro de los 7 días; un «dejar
   volver» ya hecho no repite unbans ni crea otro enlace aunque la instantánea
   siga vieja; un «echar» parcial reintenta solo el grupo pendiente.
-- **Rutas internas del worker** (`POST /internal/decisions/decide`, con
+- **Rutas internas del worker** (`POST /internal/problems/run` y `POST /internal/decisions/decide`, con
   `SAUVAGE_INTERNAL_TOKEN`): la web solo manda la petición después del POST
   confirmado; el worker valida permiso, candado, destinatario y campos antes
   de tocar Telegram.

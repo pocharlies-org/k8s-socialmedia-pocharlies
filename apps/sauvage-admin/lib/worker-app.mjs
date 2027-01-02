@@ -1222,6 +1222,9 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
 
       if (path === '/internal/problems/run' && method === 'POST') {
         const body = await readJson(req).catch(() => ({}));
+        if (body?.day != null && !/^\d{4}-\d{2}-\d{2}$/.test(String(body.day))) {
+          return json(res, 400, { ok: false, error: 'invalid_day' });
+        }
         try {
           const r = await runProblems({ day: body?.day ? String(body.day) : null, auto: body?.auto === true });
           return json(res, 200, r);
