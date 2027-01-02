@@ -451,7 +451,7 @@ Criterio 11 de la épica: sin acceso público, sin indexar, con registro de acce
 
 **Sin indexar**: `X-Robots-Tag: noindex, nofollow, noarchive, nosnippet` en todas las respuestas de la web y `<meta name="robots" content="noindex…">` en todas las páginas que se sirven completas (las de «no encontrado» llevan solo la cabecera), `robots.txt` con `Disallow: /`. Sin caché (`Cache-Control: no-store`).
 
-**Prueba de usabilidad en móvil real (criterio 10)**: la hace `bot:qa-movil` sobre una copia estática de la web con datos inventados (sin Telegram y sin tocar producción). Guion: `docs/sauvage-admin-movil.md` (cinco tareas contadas como situaciones, sin las palabras de los botones: avisar a alguien, decir que alguien se queda, averiguar quién echó a una persona y por qué, dejar volver a alguien y ver qué problemas hubo ayer).
+**Prueba de usabilidad en móvil real (criterio 10)**: la hace `bot:qa-movil` sobre una copia estática de la web con datos inventados (sin Telegram y sin tocar producción). Guion: `docs/sauvage-admin-movil.md` (cinco tareas contadas como situaciones, sin las palabras de los botones: avisar a alguien, decir que alguien se queda, averiguar quién echó a una persona y por qué, dejar volver a alguien y ver qué problemas hubo ayer); la hoja de corrección va aparte, en `docs/sauvage-admin-movil-evaluacion.md`.
 
 **Aviso diario a Luca**: preparado y apagado en producción (`SAUVAGE_PROBLEMS_NOTIFY_LUCA=false`; enviar exige encenderlo por GitOps). Con el aviso encendido manda un único mensaje al día por el conector con el resumen de los problemas claros y dudosos; un fallo se registra y no bloquea; relanzarlo el mismo día no lo repite (`notified_at`).
 
