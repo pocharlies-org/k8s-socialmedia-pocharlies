@@ -56,7 +56,7 @@ export function layout({ title, body, user, current, csrf, extraHead = '', nav: 
 <link rel="stylesheet" href="/estatico/tokens.css">
 <link rel="stylesheet" href="/estatico/componentes.css">
 <link rel="stylesheet" href="/estatico/app.css">
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://telegram.org/js/telegram-web-app.js" defer></script>
 <script src="/estatico/app.js" defer></script>
 ${extraHead}
 </head>
@@ -79,7 +79,7 @@ export function entradaPage({ denied = false, botUsername }) {
 <link rel="stylesheet" href="/estatico/tokens.css">
 <link rel="stylesheet" href="/estatico/componentes.css">
 <link rel="stylesheet" href="/estatico/app.css">
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://telegram.org/js/telegram-web-app.js" defer></script>
 <script src="/estatico/app.js" defer></script>`;
   return `<!doctype html>
 <html lang="es">

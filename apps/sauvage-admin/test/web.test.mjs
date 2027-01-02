@@ -357,6 +357,8 @@ test('S6: todas las páginas con sesión llevan noindex (cabecera y meta) y sin 
     // Dentro de la Mini App, los enlaces a Telegram se abren con la función de Telegram.
     const js = await (await fetch(`${base}/estatico/app.js`)).text();
     assert.match(js, /openTelegramLink/);
+    // El inicio de sesión de la Mini App solo ocurre en la Entrada (si no, en Hoy/Personas recargaría en bucle).
+    assert.match(js, /tg\.initData && document\.getElementById\('entrada-error'\)/);
     assert.match(js, /href\^="https:\/\/t\.me\//);
   });
 });

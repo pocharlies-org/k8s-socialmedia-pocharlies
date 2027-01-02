@@ -120,8 +120,9 @@
     box.appendChild(d);
     slot.appendChild(box);
   }
+  // Solo en la Entrada: en el resto de pantallas la sesión ya está abierta y no se vuelve a entrar.
   var tg = window.Telegram && window.Telegram.WebApp;
-  if (tg && tg.initData) {
+  if (tg && tg.initData && document.getElementById('entrada-error')) {
     var fuera = document.getElementById('entrada-fuera');
     if (fuera) fuera.style.display = 'none';
     var slot = document.getElementById('entrada-error');
