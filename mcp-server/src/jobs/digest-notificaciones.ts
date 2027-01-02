@@ -12,6 +12,7 @@ import { Pool } from 'pg';
 import OpenAI from 'openai';
 import { enviarAlertaNormal, alertasConfigurado } from '../infrastructure/alertas-client';
 import { chatSilenciadoEnLaRed } from '../infrastructure/chat-mute';
+import { chatRestringidoParaAvisos } from '../infrastructure/chat-restricted';
 
 const DATABASE_URL = process.env.DATABASE_URL;
 if (!DATABASE_URL) throw new Error('DATABASE_URL is unset');
@@ -94,6 +95,8 @@ async function main(): Promise<void> {
       console.log(`digest ${chat_id}: silenciado en la red, sin resumen`);
       continue;
     }
+    // MSG-65: chat restringido en algún dispositivo = resumen sin nombre ni texto (tampoco al LLM).
+    const restringido = await chatRestringidoParaAvisos(chat_id, pool, console);
     const conv = await pool.query('SELECT id, name FROM conversations WHERE external_id = $1', [
       chat_id,
     ]);
@@ -111,15 +114,23 @@ async function main(): Promise<void> {
       : { rows: [] as Fila[] };
     if (filas.length === 0) continue;
     let mensaje: string;
-    try {
-      const resumen = await resumenConLlm(openai, nombre, filas);
-      mensaje = resumen || `${filas.length} mensajes nuevos (sin resumen del LLM)`;
-    } catch (err) {
-      console.error(`digest ${chat_id}: LLM falló (${err}); aviso con el conteo`);
-      mensaje = `${filas.length} mensajes nuevos (el resumen no pudo generarse)`;
+    let titulo: string;
+    if (restringido) {
+      titulo = 'Resumen de mensajes';
+      mensaje = `${filas.length} mensajes nuevos`;
+      console.log(`digest ${chat_id}: chat restringido, resumen sin nombre ni texto`);
+    } else {
+      try {
+        const resumen = await resumenConLlm(openai, nombre, filas);
+        mensaje = resumen || `${filas.length} mensajes nuevos (sin resumen del LLM)`;
+      } catch (err) {
+        console.error(`digest ${chat_id}: LLM falló (${err}); aviso con el conteo`);
+        mensaje = `${filas.length} mensajes nuevos (el resumen no pudo generarse)`;
+      }
+      titulo = `Resumen · ${nombre}`;
     }
     const res = await enviarAlertaNormal({
-      titulo: `Resumen · ${nombre}`,
+      titulo,
       mensaje,
       origen: 'socialmedia-digest',
     });

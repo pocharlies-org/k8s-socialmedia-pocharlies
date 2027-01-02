@@ -12,7 +12,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const adminDsn = process.env.MIGRATION_TEST_ADMIN_DSN;
 const migration = readFileSync(join(here, '..', '..', '..', 'mcp-server', 'src', 'infrastructure', 'database', 'migrations', '062_sauvage_admin.sql'), 'utf8');
 const migration063 = readFileSync(join(here, '..', '..', '..', 'mcp-server', 'src', 'infrastructure', 'database', 'migrations', '063_sauvage_baneados.sql'), 'utf8');
-const migration064 = readFileSync(join(here, '..', '..', '..', 'mcp-server', 'src', 'infrastructure', 'database', 'migrations', '064_sauvage_decisiones.sql'), 'utf8');
+const migration065 = readFileSync(join(here, '..', '..', '..', 'mcp-server', 'src', 'infrastructure', 'database', 'migrations', '065_sauvage_decisiones.sql'), 'utf8');
 
 test('rol sauvage_admin: lee solo los dos grupos y no toca messages', { skip: !adminDsn && 'sin MIGRATION_TEST_ADMIN_DSN' }, async () => {
   const admin = new pg.Client({ connectionString: adminDsn });
@@ -60,7 +60,7 @@ test('rol sauvage_admin: lee solo los dos grupos y no toca messages', { skip: !a
     await admin.query('DROP VIEW IF EXISTS sauvage_messages, sauvage_verdicts, sauvage_latest_verdicts, sauvage_actions, sauvage_pasadas, sauvage_moderation_audit');
     await admin.query(migration);
     await admin.query(migration063);
-    await admin.query(migration064);
+    await admin.query(migration065);
     await admin.query('REVOKE ALL ON ALL TABLES IN SCHEMA public FROM sauvage_admin');
     await admin.query('GRANT USAGE ON SCHEMA public TO sauvage_admin');
     await admin.query('GRANT SELECT ON sauvage_messages, sauvage_verdicts, sauvage_latest_verdicts, sauvage_actions, sauvage_pasadas, sauvage_moderation_audit TO sauvage_admin');
@@ -104,7 +104,7 @@ test('rol sauvage_admin: lee solo los dos grupos y no toca messages', { skip: !a
       assert.equal((await app.query('SELECT count(*)::int AS n FROM sauvage_banned_snapshot')).rows[0].n, 1);
       await app.query('DELETE FROM sauvage_banned_snapshot');
       assert.equal((await app.query('SELECT count(*)::int AS n FROM sauvage_banned_snapshot')).rows[0].n, 0);
-      // 064: decisiones propias, savage_actions y moderation_audit por funciones acotadas.
+      // 065: decisiones propias, savage_actions y moderation_audit por funciones acotadas.
       const dec = await app.query(
         `INSERT INTO sauvage_admin_decisions (actor_id, actor_name, target_user_id, action, kinds, reason, outcome)
          VALUES (900, 'Admin Sintetico', 501, 'se_queda', ARRAY['foto'], 'sin cara', 'ok') RETURNING id`

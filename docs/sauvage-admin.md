@@ -44,11 +44,14 @@ guarda en `sauvage_banned_snapshot`. La deducción de motivo usa LiteLLM local:
 egress de su NetworkPolicy limitado a `ns litellm:4000`). Si falla el modelo,
 la web enseña igualmente la ficha sin suposición.
 
-**Orden de despliegue**: la migración `063_sauvage_baneados.sql` viaja dentro
-de la imagen `whatsappmcp-mcp-server` (la aplica el Job PreSync
-`whatsapp-mcp-migrate`). Hay que fijar antes (o a la vez) el pin de
-`whatsappmcp-mcp-server` con la 063 y después el de `whatsappmcp-sauvage-admin`;
-si la web llega antes de la 063, `/baneados` da 500.
+**Orden de despliegue**: las migraciones `063_sauvage_baneados.sql` y
+`065_sauvage_decisiones.sql` viajan dentro de la imagen
+`whatsappmcp-mcp-server` (las aplica el Job PreSync `whatsapp-mcp-migrate`; la
+064 es de MSG-65). Hay que fijar antes (o a la vez) el pin de
+`whatsappmcp-mcp-server` con la 063 y la 065, después el de
+`whatsappmcp-telegram-connector` con `/invite-create` (y su professional) y por
+último el de `whatsappmcp-sauvage-admin`; si la web llega antes de la 063,
+`/baneados` da 500, y antes de la 065, las decisiones fallan.
 
 **Fotos**: el worker baja la foto con el mismo camino que la pasada
 (`professional` por id; si no, `personal` por @usuario y luego por id tras
@@ -113,7 +116,7 @@ GRANT SELECT, INSERT, DELETE ON sauvage_banned_snapshot TO sauvage_admin;
 GRANT USAGE, SELECT ON SEQUENCE
   sauvage_admin_access_log_id_seq, sauvage_admin_audit_id_seq
 TO sauvage_admin;
--- Si la 064 ya estaba aplicada (o para repetir sus permisos):
+-- Si la 065 ya estaba aplicada (o para repetir sus permisos):
 GRANT SELECT, INSERT, UPDATE ON sauvage_admin_decisions TO sauvage_admin;
 GRANT USAGE, SELECT ON SEQUENCE sauvage_admin_decisions_id_seq TO sauvage_admin;
 GRANT EXECUTE ON FUNCTION
@@ -250,7 +253,7 @@ Worker (`Authorization: Bearer $SAUVAGE_INTERNAL_TOKEN`): `POST
 
 Nada sale ni se ejecuta sin que un admin toque el botón y lo confirme para esa
 persona. La única acción que solo guarda es «Se quedan todos los de ahora».
-La migración `064_sauvage_decisiones.sql` crea `sauvage_admin_decisions`
+La migración `065_sauvage_decisiones.sql` crea `sauvage_admin_decisions`
 (quién, cuándo, a quién, acción, motivos, texto, grupos, resultado y error) y
 tres funciones `SECURITY DEFINER` acotadas a los dos grupos de Sauvage para
 que el rol `sauvage_admin` pueda escribir en `savage_actions` y en

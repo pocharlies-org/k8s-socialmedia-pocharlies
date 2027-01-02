@@ -399,9 +399,15 @@ images:
   # Digest comprobado en Harbor (crane digest).
   # INFRA-2500 (S2): v1.3.320 trae la migración 063_sauvage_baneados.sql; va antes o a la vez
   # que el pin de whatsappmcp-sauvage-admin (el Job PreSync aplica la 063 antes del rollout web).
+  # MSG-65: v1.3.320 -> v1.3.323 (Release Production run 53219162900, deploy/prod@4078f1a4, GREEN):
+  # migración 064_ficha_opciones.sql (chat_styles, conversation_save_to_photos, conversation_chat_limited,
+  # message_highlights, dispositivos_restringidos, dispositivo_credenciales, dispositivo_sesiones), la aplica
+  # el PreSync whatsapp-mcp-migrate; y avisos/digest sin nombre ni texto para chats restringidos
+  # (chat-restricted.ts, notification-dispatch.ts, digest-notificaciones.ts). Mueve también mcp-sse,
+  # social-api, brain-windows, voice-*, notification-digest y migrate. Digest por crane.
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.320
-    digest: sha256:68e0cfe7cb9db9fda93901ef336f14264c0d48888e7ff256cb8c9da6034d435c
+    newTag: v1.3.323
+    digest: sha256:28752e16c40bcf1092793384db2b1f71d31a7808ef4b24fce067779220046df1
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).

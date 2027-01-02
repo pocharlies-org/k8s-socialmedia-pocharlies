@@ -3646,7 +3646,7 @@ contracts:
       de admin ya confirmada (se_queda, avisar, echar, dejar_volver, que_siga_fuera,
       cambiar_se_queda), con lock por persona+acción para que dos clics o dos admins no repitan en
       Telegram, comprueba permiso, candado de última palabra de Luca/Dani y destinatario, escribe
-      sauvage_admin_decisions, savage_actions (vía función 064) y moderation_audit; «dejar volver» es
+      sauvage_admin_decisions, savage_actions (vía función 065) y moderation_audit; «dejar volver» es
       idempotente aunque la instantánea siga vieja y un parcial reintenta solo el grupo que falta; en
       dejar_volver crea tras el unban un enlace de un solo uso y 24 h por grupo
       (chats-invite-create.v1) y lo guarda en la decisión para que la ficha lo enseñe;
@@ -3668,7 +3668,7 @@ contracts:
     files:
       - mcp-server/src/infrastructure/database/migrations/062_sauvage_admin.sql
       - mcp-server/src/infrastructure/database/migrations/063_sauvage_baneados.sql
-      - mcp-server/src/infrastructure/database/migrations/064_sauvage_decisiones.sql
+      - mcp-server/src/infrastructure/database/migrations/065_sauvage_decisiones.sql
       - apps/sauvage-admin/lib/store.mjs
     status: active
     note:
@@ -3679,8 +3679,24 @@ contracts:
       sauvage_moderation_audit (solo los dos grupos), y las tablas propias sauvage_admin_sessions,
       sauvage_admin_access_log, sauvage_admin_audit, sauvage_admin_settings, sauvage_members_cache y
       sauvage_admin_exemptions; el bloque DO concede GRANT a sauvage_admin si el rol ya existe. La 063
-      (INFRA-2500, S2) añade sauvage_banned_snapshot con GRANT SELECT, INSERT, DELETE al mismo rol. La 064
+      (INFRA-2500, S2) añade sauvage_banned_snapshot con GRANT SELECT, INSERT, DELETE al mismo rol. La 065
       (INFRA-2502, S4) añade sauvage_members_cache.is_deleted, sauvage_admin_decisions y las funciones SECURITY DEFINER
       sauvage_admin_add_savage_action, sauvage_admin_moderation_open y sauvage_admin_moderation_close
       (acotadas a los dos grupos de Sauvage) con GRANT al mismo rol; lectores: sauvage_actions y
       sauvage_moderation_audit. Lectura y escritura de la web y su worker; nunca accede a mensajes personales.'
+  - id: db.ficha-opciones.v1
+    kind: schema
+    value: dispositivos_restringidos
+    role: provider
+    files:
+      - mcp-server/src/infrastructure/database/migrations/064_ficha_opciones.sql
+      - mcp-server/src/infrastructure/chat-restricted.ts
+    status: active
+    note:
+      'MSG-65. Migración 064 (expand only): tablas de las opciones de la Ficha de Messages+
+      que lee y escribe dgx-messages: chat_styles, conversation_save_to_photos,
+      conversation_chat_limited, message_highlights, dispositivos_restringidos,
+      dispositivo_credenciales y dispositivo_sesiones. El emisor de avisos
+      (notification-dispatch y digest-notificaciones) consulta dispositivos_restringidos por
+      conversations.external_id y, si el chat está restringido en algún dispositivo, manda el
+      aviso sin nombre ni texto; sin la tabla falla abierto (aviso normal).'

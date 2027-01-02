@@ -1,5 +1,5 @@
 -- CONTRACT: db.sauvage-admin.v1
--- 064: decisiones de la web de Sauvage y auditoría (INFRA-2502, S4).
+-- 065: decisiones de la web de Sauvage y auditoría (INFRA-2502, S4).
 --
 -- `sauvage_admin_decisions` guarda cada decisión de un admin (quién, cuándo,
 -- qué, por qué, en qué grupos y con qué resultado). Es la tabla propia de

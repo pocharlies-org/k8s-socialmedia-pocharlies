@@ -352,7 +352,7 @@ export class Store {
     return rows[0]?.at || null;
   }
 
-  // ---- Decisiones de admin (S4, migración 064) ----
+  // ---- Decisiones de admin (S4, migración 065) ----
   async getDecisionsFor(userIds) {
     const map = new Map();
     const ids = (userIds || []).map(String).filter(id => /^\d{1,20}$/.test(id));
@@ -436,7 +436,7 @@ export class Store {
     );
   }
 
-  /** Fila en savage_actions mediante la función acotada de la 064. */
+  /** Fila en savage_actions mediante la función acotada de la 065. */
   async addSavageAction({ userId, action, confirmed = false, motivo = null }) {
     await this.q(`SELECT sauvage_admin_add_savage_action($1, $2, $3, $4)`, [String(userId), action, Boolean(confirmed), motivo]);
   }

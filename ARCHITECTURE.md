@@ -60,8 +60,8 @@ Los clientes de producto (Hermes, Claude, Synapse) consumen el MCP vía AgentGat
   (migración 063) y deduce el motivo con LiteLLM local (`LITELLM_BASE_URL`, `OPENAI_API_KEY` en el worker,
   egress solo a `ns litellm:4000`) cuando no hay motivo guardado; y lee/escribe Postgres `whatsappmcp` con
   el rol propio `sauvage_admin` sobre las vistas filtradas y tablas propias de las migraciones 062, 063 y
-  064 (`db.sauvage-admin.v1`; la 063, de INFRA-2500 S2, añade `sauvage_banned_snapshot`; la 064, de
-  INFRA-2502 S4, añade `sauvage_admin_decisions` y las funciones acotadas para `savage_actions` y
+  065 (`db.sauvage-admin.v1`; la 063, de INFRA-2500 S2, añade `sauvage_banned_snapshot`; la 064 es de
+  MSG-65, `db.ficha-opciones.v1`; la 065, de INFRA-2502 S4, añade `sauvage_admin_decisions` y las funciones acotadas para `savage_actions` y
   `moderation_audit`). Secretos por `secretKeyRef`: `sauvage-admin` (`DB_PASSWORD`,
   `SAUVAGE_INTERNAL_TOKEN`), `sauvage-bot/TELEGRAM_TOKEN` y `whatsapp-mcp-secrets/CONNECTOR_SHARED_SECRET`.
   La web no llega a los conectores ni a internet (NetworkPolicy). Contratos: `http.sauvage-admin.web.v1`,
