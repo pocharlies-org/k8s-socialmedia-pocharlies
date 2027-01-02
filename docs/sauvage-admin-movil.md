@@ -4,7 +4,7 @@ La prueba la hace `bot:qa-movil` como una persona con un móvil. No la hacen Dan
 
 ## Qué se abre
 
-- Se abre la copia que pasa el coordinador: el fichero `sauvage-admin-copia.html` (en este host) o, si se comparte desde el panel, la dirección <https://artifacts.e-dani.com/sauvage-admin-copia-80e3eef3> (privada, caduca el 16 de enero de 2027). Como fichero se abre en el navegador del móvil sin instalar nada, sin Telegram y sin contraseña.
+- Se abre la copia que pasa el coordinador: el fichero `sauvage-admin-copia.html` (en este host) o, si se comparte desde el panel, la dirección <https://artifacts.e-dani.com/sauvage-admin-copia-1ad3d464> (privada, caduca el 16 de enero de 2027). Como fichero se abre en el navegador del móvil sin instalar nada, sin Telegram y sin contraseña.
 - Es una **copia estática** de la web de administración con **datos inventados** (Luis Ejemplo, Ana Ejemplo, Marta Ejemplo, Pablo Ejemplo). No es producción: no lee ni escribe en la base de datos y ningún botón envía mensajes ni expulsa a nadie. Se usa en vertical.
 - Se recorre tocando los botones y el menú, como lo haría un admin. El guion no dice en qué página está cada cosa.
 - **La copia no guarda nada: cada tarea empieza de cero.** Después de cada tarea, vuelve a la pantalla de inicio.
