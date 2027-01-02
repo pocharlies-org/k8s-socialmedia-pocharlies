@@ -56,6 +56,7 @@ export function layout({ title, body, user, current, csrf, extraHead = '', nav: 
 <link rel="stylesheet" href="/estatico/tokens.css">
 <link rel="stylesheet" href="/estatico/componentes.css">
 <link rel="stylesheet" href="/estatico/app.css">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script src="/estatico/app.js" defer></script>
 ${extraHead}
 </head>
@@ -292,7 +293,7 @@ export function hoyPage(d) {
   const flashHtml = flash ? `<div class="nota ${flash.kind === 'error' ? 'roja' : ''}" role="${flash.kind === 'error' ? 'alert' : 'status'}">${icon(flash.kind === 'error' ? 'warning' : 'check-circle')}<div>${esc(flash.text)}${cambio}</div></div>` : '';
   const avisoAyer = avisoProblemasAyer(problems);
 
-  const body = `<div class="ancho pila gr"><header><h1 tabindex="-1">${esc(tit)}</h1><p class="apoyo">${sub}</p></header>${avisoAyer}${flashHtml}<div class="pila">${cuerpo}</div>${problemsHtml(problems)}${resumen}${privado}</div>`;
+  const body = `<div class="ancho pila gr"><header><h1 tabindex="-1">${esc(tit)}</h1><p class="apoyo">${sub}</p></header>${flashHtml}${avisoAyer}<div class="pila">${cuerpo}</div>${problemsHtml(problems)}${resumen}${privado}</div>`;
   return layout({ title: tit, body, user, current: 'hoy', csrf });
 }
 function verdictTag(verdict) {

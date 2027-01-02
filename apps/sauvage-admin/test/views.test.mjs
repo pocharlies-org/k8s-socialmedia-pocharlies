@@ -162,6 +162,7 @@ test('S6 móvil: aviso de problemas de ayer arriba en Hoy; solo con problemas cl
   assert.ok(html.indexOf('href="#problemas-ayer"') > html.indexOf('</header>'));
   assert.ok(html.indexOf('href="#problemas-ayer"') < html.indexOf('id="problemas-ayer"'));
   assert.match(html, /La IA lo revisó el .* a las 01:30/);
+  assert.match(html, /telegram-web-app\.js/);
 });
 
 test('S6 móvil: Deshacer en el aviso de «se queda» y «Sí, dejar volver» en la confirmación', () => {

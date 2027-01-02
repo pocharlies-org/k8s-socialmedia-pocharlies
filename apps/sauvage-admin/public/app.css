@@ -3,7 +3,8 @@
 body{font-family:"Atkinson Hyperlegible Next",system-ui,sans-serif}
 /* La letra del teléfono agranda la web: todo en rem. En iOS sigue el tamaño de texto del sistema
    (Dynamic Type, también dentro de Telegram); en Android, el ajuste del navegador. */
-html{font-size:100%;font:-apple-system-body}
+html{font-size:100%}
+@supports (-webkit-touch-callout: none){html{font:-apple-system-body}}
 /* Alto real de la pantalla en el móvil: la barra de Safari/Telegram ya no tapa el menú ni los botones. */
 @supports (height:100dvh){html,body{height:100dvh}}
 .app.sin-menu .cuerpo{padding-bottom:calc(28px + env(safe-area-inset-bottom))}
