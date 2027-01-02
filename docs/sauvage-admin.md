@@ -78,12 +78,12 @@ El worker hace un repaso diario de los mensajes de texto del tema general
 los dos grupos y los clasifica con el modelo local por LiteLLM
 (`SAUVAGE_PROBLEMS_MODEL`, por defecto `local-flash-uncensored`;
 `LITELLM_BASE_URL` y `OPENAI_API_KEY` del worker) con el prompt versionado
-`v1` (`apps/sauvage-admin/lib/problems.mjs`). Normas de Dani: hablar de sexo
+`v2` (`apps/sauvage-admin/lib/problems.mjs`). Normas de Dani: hablar de sexo
 no es problema; sí lo son insultar o molestar (`insulto_acoso`), publicidad
 (`publicidad`), spam (`spam`), otros locales o competencia (`competencia`) y,
 en verificados, pedir privado sin permiso cuando alguien se queja
 (`privado_sin_permiso`); el resto, `otro`. Los dudosos se guardan como
-`dudoso` y la web los enseña como «Para revisar». Excluye admins (lista viva
+`dudoso` (señal concreta pero insegura) y la web los pliega como «Para revisar». Excluye admins (lista viva
 de `getChatAdministrators` de cada grupo más Luca/Dani), bots, comandos (`/…`)
 y mensajes que solo son un enlace interno del propio grupo o de Sauvage.
 
@@ -106,10 +106,14 @@ manda un único mensaje al chat `SAUVAGE_PROBLEMS_LUCA_CHAT_ID` (por defecto
 el envío falla, se registra y no bloquea el repaso. En producción no se envía
 nada hasta que el operador lo pida.
 
-En **Hoy** aparece el bloque «Problemas de ayer» con la hora del repaso:
-cada hallazgo con su tipo en palabras llanas, motivo, autor, mensaje y enlace
-al original (`https://t.me/c/…`); los dudosos como «Para revisar». Si no hay
-problemas, si el repaso falló o si aún no se hizo, lo dice.
+En **Hoy** aparece el bloque «Problemas de ayer» con la hora del repaso: el
+título de Hoy y el bloque cuentan solo los **problemas claros** (`problema`),
+por grupo (Sauvage Club / Verificados), cada uno con su tipo en palabras
+llanas, motivo, autor, mensaje y enlace al original (`https://t.me/c/…`). Los
+**dudosos** van plegados al final en una sola línea («N mensajes dudosos.
+Ver»), sin cambiar el título, y dentro como «Para revisar». Si solo hay
+dudosos, dice «Ayer no hubo problemas claros»; si no hay nada, lo dice; si
+el repaso falló o si aún no se hizo, lo dice.
 
 ## Base de datos: rol propio `sauvage_admin`
 

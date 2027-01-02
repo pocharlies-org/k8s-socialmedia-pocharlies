@@ -3621,8 +3621,10 @@ contracts:
       iniciales en el hueco; cualquier otro fallo (502/503/403 o red caída) muestra un icono neutro y
       dice «No se ha podido cargar la foto» a 16 px en la fila/tarjeta y en la ficha). Hoy muestra
       además el bloque «Problemas de ayer» (INFRA-2501, S3): hallazgos del repaso diario de los temas
-      generales de los dos grupos con tipo, motivo, autor, mensaje y enlace t.me/c; los dudosos como
-      «Para revisar»; si no hay problemas, si el repaso falló o si aún no se hizo, lo dice.
+      generales de los dos grupos con tipo, motivo, autor, mensaje y enlace t.me/c; el título de Hoy y
+      el bloque cuentan solo los problemas claros; los dudosos van plegados al final en una línea
+      («N mensajes dudosos. Ver») como «Para revisar», y si solo hay dudosos dice «Ayer no hubo
+      problemas claros»; si no hay problemas, si el repaso falló o si aún no se hizo, lo dice.
       Cabeceras: noindex/nofollow, no-store, CSP sin frame-src (script-src self + telegram.org,
       frame-ancestors self + Telegram web). Límite en memoria por IP solo lo anónimo (60/min /entrada,
       30/min /auth/miniapp, 120/min resto sin cookie). Registro de accesos en sauvage_admin_access_log.
