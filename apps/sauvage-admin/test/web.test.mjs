@@ -359,6 +359,10 @@ test('S6: todas las páginas con sesión llevan noindex (cabecera y meta) y sin 
     assert.match(js, /openTelegramLink/);
     // El inicio de sesión de la Mini App solo ocurre en la Entrada (si no, en Hoy/Personas recargaría en bucle).
     assert.match(js, /tg\.initData && document\.getElementById\('entrada-error'\)/);
+    // Dentro de Telegram se oculta «Salir» (volver a la Entrada entraría sola).
+    assert.match(js, /classList\.add\('en-telegram'\)/);
+    const appcss = await (await fetch(`${base}/estatico/app.css`)).text();
+    assert.match(appcss, /body\.en-telegram \.cuenta form\{display:none\}/);
     assert.match(js, /href\^="https:\/\/t\.me\//);
   });
 });

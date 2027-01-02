@@ -23,6 +23,8 @@ html{font-size:100%}
 .cuenta>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cuenta form{margin:0}
 .logout{border:0;background:none;min-height:48px;display:flex;align-items:center;gap:8px;font-weight:650;padding:0;color:var(--color-acento)}
+/* Dentro de la Mini App de Telegram no hay «Salir»: la Entrada vuelve a entrar sola. */
+body.en-telegram .cuenta form{display:none}
 .tarjeta .foto img,.quien .foto img{width:100%;height:100%;object-fit:cover}
 @media(min-width:900px){.desk .menu.dos,.desk .menu.tres{grid-template-columns:1fr}}
 

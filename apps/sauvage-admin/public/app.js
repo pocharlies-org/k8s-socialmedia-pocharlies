@@ -120,8 +120,10 @@
     box.appendChild(d);
     slot.appendChild(box);
   }
-  // Solo en la Entrada: en el resto de pantallas la sesión ya está abierta y no se vuelve a entrar.
+  // Dentro de Telegram no se enseña «Salir»: al volver a la Entrada, la Mini App entraría sola otra vez.
   var tg = window.Telegram && window.Telegram.WebApp;
+  if (tg && tg.initData) document.body.classList.add('en-telegram');
+  // Solo en la Entrada: en el resto de pantallas la sesión ya está abierta y no se vuelve a entrar.
   if (tg && tg.initData && document.getElementById('entrada-error')) {
     var fuera = document.getElementById('entrada-fuera');
     if (fuera) fuera.style.display = 'none';
