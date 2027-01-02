@@ -8,6 +8,10 @@ import { telegramIdFromSender, chatKindFromConversation, VERIFIED_CHAT_ID, OPEN_
 
 const { Pool } = pg;
 
+// Instantánea de baneados: si la última trae menos del 80 % de personas que la anterior,
+// se toma por incompleta y no se borra ninguna ese día.
+export const BANNED_SNAPSHOT_MIN_RATIO = 0.8;
+
 export function makePool(databaseUrl) {
   if (!databaseUrl) throw new Error('DATABASE_URL vacío');
   return new Pool({ connectionString: databaseUrl, max: 5, idleTimeoutMillis: 30000, connectionTimeoutMillis: 10000 });
@@ -645,18 +649,33 @@ export class Store {
     return { findings, runs };
   }
 
-  /** ¿Hay hoy una instantánea con filas para cada grupo? (si falló o vino vacía, no se borra nada). */
+  /**
+   * ¿Hay hoy una instantánea con filas para cada grupo? (si falló o vino vacía, no se borra nada).
+   * Además, si la última trae bastante menos gente que la anterior (menos del 80 %), se toma por
+   * incompleta: con una lista a medias, el borrado daría por readmitida a quien falta.
+   */
   async bannedSnapshotsFresh({ since, chats = [] } = {}) {
     for (const chatId of chats) {
-      const { rows } = await this.q(
-        `SELECT count(*)::int AS n
-           FROM sauvage_banned_snapshot
-          WHERE chat_id = $1
-            AND snapshot_at = (SELECT max(snapshot_at) FROM sauvage_banned_snapshot WHERE chat_id = $1)
-          HAVING max(snapshot_at) >= $2`,
-        [String(chatId), since]
+      const id = String(chatId);
+      const { rows: [last] } = await this.q(`SELECT max(snapshot_at) AS at FROM sauvage_banned_snapshot WHERE chat_id = $1`, [id]);
+      if (!last || !last.at) return false;
+      if (new Date(last.at).getTime() < new Date(since).getTime()) return false;
+      const { rows: [cur] } = await this.q(
+        `SELECT count(*)::int AS n FROM sauvage_banned_snapshot WHERE chat_id = $1 AND snapshot_at = $2`,
+        [id, last.at]
       );
-      if (!rows[0] || !rows[0].n) return false;
+      if (!cur || !cur.n) return false;
+      const { rows: [prevRow] } = await this.q(
+        `SELECT max(snapshot_at) AS at FROM sauvage_banned_snapshot WHERE chat_id = $1 AND snapshot_at < $2`,
+        [id, last.at]
+      );
+      if (prevRow && prevRow.at) {
+        const { rows: [prev] } = await this.q(
+          `SELECT count(*)::int AS n FROM sauvage_banned_snapshot WHERE chat_id = $1 AND snapshot_at = $2`,
+          [id, prevRow.at]
+        );
+        if (prev && prev.n > 0 && cur.n < prev.n * BANNED_SNAPSHOT_MIN_RATIO) return false;
+      }
     }
     return chats.length > 0;
   }

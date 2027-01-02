@@ -68,7 +68,11 @@ test('S3 web: Hoy enseña problemas de ayer con prueba, tipo y enlace; los dudos
     const html = await (await fetch(`${base}/hoy`, { headers: { cookie } })).text();
     assert.match(html, /Problemas de ayer/);
     assert.match(html, /Lo revisa una IA y se le puede escapar alguno\./);
-    assert.match(html, /revisado a las/);
+    assert.match(html, /La IA lo revisó el .* a las 01:30/);
+    assert.match(html, /href="#problemas-ayer"/);
+    assert.match(html, /id="problemas-ayer"/);
+    assert.match(html, /Ayer hubo 1 problema en Verificados\./);
+    assert.match(html, /1 de enero a las 11:00/);
     assert.match(html, /Insulto o molestia/);
     assert.match(html, /Puede ser publicidad/);
     assert.match(html, /Para revisar/);

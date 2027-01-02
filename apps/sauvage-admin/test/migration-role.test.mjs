@@ -193,25 +193,39 @@ test('rol sauvage_admin: lee solo los dos grupos y no toca messages', { skip: !a
           `INSERT INTO sauvage_banned_snapshot (snapshot_at, chat_id, user_id, display_name, kicked_by_id, kicked_at) VALUES ($1, $2, $3, $4, '900', $1)`,
           [at, chat, user, `Persona ${user}`]
         );
-        // 501 sigue baneado hoy en V; 503 sigue baneado hoy en O; 502 y 504 ya no.
+        // V: hoy siguen baneados 501 y 502; antes también estaba 509.
         await ins(old1, V, '501');
         await ins(old1, V, '502');
+        await ins(old1, V, '509');
         await ins(old2, V, '501');
-        await ins(today, V, '501'); // última de V (hoy, con solo 501)
-        await ins(old1, O, '503');
-        await ins(old1, O, '504');
-        await ins(today, O, '503'); // última de O (hoy, con solo 503)
+        await ins(old2, V, '502');
+        await ins(today, V, '501');
+        await ins(today, V, '502');
+        // O: hoy siguen baneados 503 y 505; antes estaban 503, 504 y 506.
+        await ins(old2, O, '503');
+        await ins(old2, O, '504');
+        await ins(old2, O, '506');
+        await ins(today, O, '503');
+        await ins(today, O, '505');
         assert.equal(await store.bannedSnapshotsFresh({ since: cuts.todayStart, chats: [V, O] }), true);
         const purged = await store.purgeBannedSnapshots({ before: cuts.bannedBefore, chats: [V, O] });
-        assert.equal(purged, 2); // solo 502@old1 y 504@old1 (ya no baneados y fuera de la última)
+        assert.equal(purged, 3); // 509@old1 (V), 504@old2 y 506@old2 (O): ya no baneados y fuera de la última
         const left = await app.query(`SELECT chat_id, user_id, snapshot_at FROM sauvage_banned_snapshot ORDER BY chat_id, user_id, snapshot_at`);
         const keys = left.rows.map(r => `${r.chat_id}|${r.user_id}|${new Date(r.snapshot_at).toISOString()}`);
         assert.deepEqual(keys, [
           `${V}|501|${old1}`, `${V}|501|${old2}`, `${V}|501|${today}`,
-          `${O}|503|${old1}`, `${O}|503|${today}`,
+          `${V}|502|${old1}`, `${V}|502|${old2}`, `${V}|502|${today}`,
+          `${O}|503|${old2}`, `${O}|503|${today}`,
+          `${O}|505|${today}`,
         ]);
-        assert.equal(keys.filter(k => k.includes('|502|')).length, 0);
-        assert.equal(keys.filter(k => k.includes('|504|')).length, 0);
+        assert.equal(keys.filter(k => k.includes('|509|')).length, 0);
+        assert.equal(keys.filter(k => k.includes('|504|') || k.includes('|506|')).length, 0);
+        // Instantánea incompleta: si la última trae bastante menos gente que la anterior (menos del 80 %), no está fresca.
+        const late = new Date(Date.now() + 1000).toISOString();
+        await ins(late, V, '501'); // 1 de 2: 50 %
+        assert.equal(await store.bannedSnapshotsFresh({ since: cuts.todayStart, chats: [V, O] }), false);
+        await app.query(`DELETE FROM sauvage_banned_snapshot WHERE chat_id = $1 AND snapshot_at = $2`, [V, late]);
+        assert.equal(await store.bannedSnapshotsFresh({ since: cuts.todayStart, chats: [V, O] }), true);
         // si la última de un grupo no es de hoy, no está fresca (no se borraría nada).
         await app.query(`DELETE FROM sauvage_banned_snapshot WHERE chat_id = $1 AND snapshot_at >= $2`, [V, cuts.todayStart]);
         assert.equal(await store.bannedSnapshotsFresh({ since: cuts.todayStart, chats: [V, O] }), false);

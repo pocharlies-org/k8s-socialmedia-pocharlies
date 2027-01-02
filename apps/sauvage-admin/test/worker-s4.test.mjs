@@ -153,7 +153,7 @@ test('worker S4: echar quita del grupo indicado; de los dos solo si se marca; mo
     assert.equal(store.savageActionLog.at(-1).motivo, 'Sin foto o no se le ve la cara');
     // Echar de los dos (en otra persona para no chocar con la decisión anterior).
     store.members.set('12', { user_id: '12', display_name: 'Persona Dos', is_bot: false, is_admin: false });
-    const dos = await post('/internal/decisions/decide', { ...actor(), targetUserId: '12', action: 'echar', kinds: ['presentacion'], reason: 'No se ha presentado', chatId: VERIFIED, bothGroups: true });
+    const dos = await post('/internal/decisions/decide', { ...actor(), targetUserId: '12', action: 'echar', kinds: ['presentacion'], reason: 'No escribió su presentación', chatId: VERIFIED, bothGroups: true });
     const j2 = await dos.json();
     assert.equal(j2.outcome, 'ok');
     assert.deepEqual(conn.postCalls.filter(c => c.url.includes('/ban')).slice(1).map(c => c.url.match(/chats\/([^/]+)/)[1]), [VERIFIED, OPEN]);

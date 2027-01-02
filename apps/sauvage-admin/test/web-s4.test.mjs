@@ -445,7 +445,7 @@ test('S4 Cambiar «Se queda»: vuelve a Hoy, deja el 303 en el registro y está 
     const { cookie } = await login(base);
     const hoy = await (await fetch(`${base}/hoy?hecho=se_queda&id=10`, { headers: { cookie } })).text();
     assert.match(hoy, /action="\/decision\/cambiar-se-queda"/);
-    assert.match(hoy, /Cambiar/);
+    assert.match(hoy, /Deshacer/);
     const personas = await (await fetch(`${base}/personas`, { headers: { cookie } })).text();
     assert.match(personas, /action="\/decision\/cambiar-se-queda"/);
     const csrf = csrfOf(hoy);

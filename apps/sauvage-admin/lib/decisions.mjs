@@ -212,7 +212,7 @@ export const CASE_KINDS = ['foto', 'presentacion'];
 export const BAN_KIND = 'baneo';
 export const ECHAR_MOTIVES = [
   'Sin foto o no se le ve la cara',
-  'No se ha presentado',
+  'No escribió su presentación',
   'Insultos',
   'Molesta a otras personas',
   'Publicidad',

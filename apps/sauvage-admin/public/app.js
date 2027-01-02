@@ -170,6 +170,20 @@
     window.addEventListener('resize', ajustar);
   });
 
+  // «Ver el mensaje» y «Abrir en Telegram»: dentro de la Mini App se abren con la
+  // función de Telegram (en su visor, no en un navegador aparte); fuera, enlace normal.
+  document.addEventListener('click', function (e) {
+    var a = e.target && e.target.closest ? e.target.closest('a[href^="https://t.me/"]') : null;
+    if (!a) return;
+    var tg = window.Telegram && window.Telegram.WebApp;
+    if (!tg || !tg.initData) return;
+    var href = a.getAttribute('href') || '';
+    try {
+      if (typeof tg.openTelegramLink === 'function') { e.preventDefault(); tg.openTelegramLink(href); return; }
+      if (typeof tg.openLink === 'function') { e.preventDefault(); tg.openLink(href); }
+    } catch (err) {}
+  });
+
   // S4: copiar el enlace de invitación sin enviarlo.
   document.querySelectorAll('[data-copiar]').forEach(function (btn) {
     btn.addEventListener('click', function () {
