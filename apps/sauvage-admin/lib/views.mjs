@@ -34,7 +34,7 @@ function photoDiv(userId, member, size = '') {
   return `<div class="foto ${size}" role="img" aria-label="Foto de ${esc(name)}" data-iniciales="${esc(initials(name))}"><img data-src="${src}" alt="" loading="lazy"><span class="foto-pendiente" hidden>${icon('user-circle')}</span><span class="foto-iniciales" hidden>${esc(initials(name))}</span></div>`;
 }
 
-export function layout({ title, body, user, current, csrf, extraHead = '' }) {
+export function layout({ title, body, user, current, csrf, extraHead = '', nav: conMenu = true }) {
   const nav =
     (user &&
     `<nav class="menu tres" aria-label="Pantallas">${TABS.map(
@@ -56,11 +56,12 @@ export function layout({ title, body, user, current, csrf, extraHead = '' }) {
 <link rel="stylesheet" href="/estatico/tokens.css">
 <link rel="stylesheet" href="/estatico/componentes.css">
 <link rel="stylesheet" href="/estatico/app.css">
+<script src="https://telegram.org/js/telegram-web-app.js" defer></script>
 <script src="/estatico/app.js" defer></script>
 ${extraHead}
 </head>
 <body>
-<div id="raiz"><div class="lienzo" id="lienzo"><div class="app">${cab}<main class="cuerpo">${body}</main>${nav}</div></div></div>
+<div id="raiz"><div class="lienzo" id="lienzo"><div class="app${conMenu ? '' : ' sin-menu'}">${cab}<main class="cuerpo">${body}</main>${conMenu ? nav : ''}</div></div></div>
 </body>
 </html>`;
 }
@@ -78,7 +79,7 @@ export function entradaPage({ denied = false, botUsername }) {
 <link rel="stylesheet" href="/estatico/tokens.css">
 <link rel="stylesheet" href="/estatico/componentes.css">
 <link rel="stylesheet" href="/estatico/app.css">
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://telegram.org/js/telegram-web-app.js" defer></script>
 <script src="/estatico/app.js" defer></script>`;
   return `<!doctype html>
 <html lang="es">
@@ -120,21 +121,21 @@ function problemsHtml(problems) {
   const { day, dayLabel = 'Ayer', run = null, findings = [], unavailable = false } = problems;
   const etiquetaDia = dayLabel ? dayLabel[0].toUpperCase() + dayLabel.slice(1) : 'Ayer';
   const hecho = run && run.status !== 'error' && run.status !== 'running' && run.finishedAt;
-  const titulo = `<div><h2>Problemas de ayer</h2><p class="apoyo">${esc(etiquetaDia)}${hecho ? ` · revisado a las ${esc(formatTimeMadrid(run.finishedAt))}` : ''}</p><p class="apoyo">Lo revisa una IA y se le puede escapar alguno.</p></div>`;
+  const titulo = `<div><h2>Problemas de ayer</h2><p class="apoyo">${esc(etiquetaDia)}${hecho ? ` · La IA lo revisó el ${esc(formatDayMonthMadrid(run.finishedAt))} a las ${esc(formatTimeMadrid(run.finishedAt))}` : ''}</p><p class="apoyo">Lo revisa una IA y se le puede escapar alguno.</p></div>`;
   if (unavailable) {
-    return `<section class="pila">${titulo}<div class="nota ambar">${icon('warning')}<div>No se han podido cargar los problemas de ayer.</div></div></section>`;
+    return `<section class="pila" id="problemas-ayer">${titulo}<div class="nota ambar">${icon('warning')}<div>No se han podido cargar los problemas de ayer.</div></div></section>`;
   }
   if (!run || run.status === 'running') {
-    return `<section class="pila">${titulo}<div class="nota ambar">${icon('clock')}<div>El repaso de problemas de ayer todavía no se ha hecho.</div></div></section>`;
+    return `<section class="pila" id="problemas-ayer">${titulo}<div class="nota ambar">${icon('clock')}<div>El repaso de problemas de ayer todavía no se ha hecho.</div></div></section>`;
   }
   if (run.status === 'error') {
-    return `<section class="pila">${titulo}<div class="nota ambar">${icon('warning')}<div>El repaso de problemas de ayer falló. No hay resultados.</div></div></section>`;
+    return `<section class="pila" id="problemas-ayer">${titulo}<div class="nota ambar">${icon('warning')}<div>El repaso de problemas de ayer falló. No hay resultados.</div></div></section>`;
   }
   const claros = findings.filter(f => f.verdict !== 'dudoso');
   const dudosos = findings.filter(f => f.verdict === 'dudoso');
   const parcial = run.status === 'partial' ? '<p class="apoyo">El repaso no terminó entero; puede faltar algún mensaje.</p>' : '';
   if (!claros.length && !dudosos.length) {
-    return `<section class="pila">${titulo}${parcial}<div class="nota">${icon('check-circle')}<div>Ayer no se detectaron problemas en ninguno de los dos grupos.</div></div></section>`;
+    return `<section class="pila" id="problemas-ayer">${titulo}${parcial}<div class="nota">${icon('check-circle')}<div>Ayer no se detectaron problemas en ninguno de los dos grupos.</div></div></section>`;
   }
   const grupos = [
     { id: OPEN_CHAT_ID, nombre: 'Sauvage Club' },
@@ -146,7 +147,7 @@ function problemsHtml(problems) {
     const texto = String(f.messageText || '').replace(/\s+/g, ' ').trim();
     const recorte = texto.length > 280 ? `${texto.slice(0, 277)}…` : texto;
     const link = tgLink(f.conversationId, f.telegramMessageId, f.topicId);
-    const cuando = f.messageAt ? formatTimeMadrid(f.messageAt) : null;
+    const cuando = f.messageAt ? formatDateTimeYearMadrid(f.messageAt) : null;
     const tipo = kindLabel(f.kind);
     const etiquetaDudoso = tipo.toLowerCase() === 'otro' ? 'otro problema' : tipo.toLowerCase();
     const cabecera = dudoso
@@ -175,7 +176,34 @@ function problemsHtml(problems) {
   const plegados = nDudosos
     ? `<details class="problema-dudosos"><summary><span>${nDudosos === 1 ? '1 mensaje dudoso.' : `${nDudosos} mensajes dudosos.`}</span> <span class="enlace problema-ver"><span class="ver-cerrado">Ver</span><span class="ver-abierto">Ocultar</span></span></summary><div class="pila">${porGrupo(dudosos)}</div></details>`
     : '';
-  return `<section class="pila">${titulo}${parcial}${sinClaros}${bloqueClaros}${plegados}</section>`;
+  return `<section class="pila" id="problemas-ayer">${titulo}${parcial}${sinClaros}${bloqueClaros}${plegados}</section>`;
+}
+
+/** Línea de arriba de Hoy cuando ayer hubo problemas claros: «Ayer hubo 1 problema en Sauvage Club. Ver». */
+export function avisoProblemasAyer(problems) {
+  if (!problems || problems.unavailable) return '';
+  const run = problems.run;
+  if (!run || run.status === 'error' || run.status === 'running' || !run.finishedAt) return '';
+  const find = Array.isArray(problems.findings) ? problems.findings : [];
+  const claros = find.filter(f => f.verdict !== 'dudoso');
+  if (!claros.length) return '';
+  const grupos = [
+    { id: String(OPEN_CHAT_ID), nombre: 'Sauvage Club' },
+    { id: String(VERIFIED_CHAT_ID), nombre: 'Verificados' },
+  ];
+  const cuenta = g => claros.filter(f => String(f.conversationId || '').includes(g.id)).length;
+  const con = grupos.map(g => ({ nombre: g.nombre, n: cuenta(g) })).filter(g => g.n > 0);
+  // Los que no traen chat reconocible cuentan en el total aunque no se sepa el grupo.
+  const total = claros.length;
+  let texto;
+  if (total === 1) texto = `Ayer hubo 1 problema en ${con[0]?.nombre || 'los grupos'}.`;
+  else {
+    const partes = con.map(g => `${g.n} en ${g.nombre}`);
+    const resto = total - con.reduce((a, g) => a + g.n, 0);
+    if (resto > 0) partes.push(`${resto} más`);
+    texto = `Ayer hubo ${total} problemas: ${partes.join(' y ')}.`;
+  }
+  return `<a class="nota nota-enlace" href="#problemas-ayer">${icon('warning')}<div><b>${esc(texto)}</b> <span class="enlace">Ver</span></div></a>`;
 }
 
 export function hoyPage(d) {
@@ -260,11 +288,12 @@ export function hoyPage(d) {
     : '';
   const privado = `<p class="apoyo privacidad">${icon('eye-slash')}<span>Aquí hay cosas privadas de la gente. No las enseñes ni las reenvíes.</span></p>`;
   const cambio = flash?.change
-    ? `<form method="post" action="/decision/cambiar-se-queda" class="cambiar-fila"><input type="hidden" name="csrf" value="${esc(csrf)}"><input type="hidden" name="userId" value="${esc(flash.change.userId)}"><input type="hidden" name="kinds" value="${esc((flash.change.kinds || []).join(','))}"><button class="btn corto" type="submit">Cambiar</button></form>`
+    ? `<form method="post" action="/decision/cambiar-se-queda" class="cambiar-fila"><input type="hidden" name="csrf" value="${esc(csrf)}"><input type="hidden" name="userId" value="${esc(flash.change.userId)}"><input type="hidden" name="kinds" value="${esc((flash.change.kinds || []).join(','))}"><button class="btn corto" type="submit">Deshacer</button></form>`
     : '';
   const flashHtml = flash ? `<div class="nota ${flash.kind === 'error' ? 'roja' : ''}" role="${flash.kind === 'error' ? 'alert' : 'status'}">${icon(flash.kind === 'error' ? 'warning' : 'check-circle')}<div>${esc(flash.text)}${cambio}</div></div>` : '';
+  const avisoAyer = avisoProblemasAyer(problems);
 
-  const body = `<div class="ancho pila gr"><header><h1 tabindex="-1">${esc(tit)}</h1><p class="apoyo">${sub}</p></header>${flashHtml}<div class="pila">${cuerpo}</div>${problemsHtml(problems)}${resumen}${privado}</div>`;
+  const body = `<div class="ancho pila gr"><header><h1 tabindex="-1">${esc(tit)}</h1><p class="apoyo">${sub}</p></header>${flashHtml}${avisoAyer}<div class="pila">${cuerpo}</div>${problemsHtml(problems)}${resumen}${privado}</div>`;
   return layout({ title: tit, body, user, current: 'hoy', csrf });
 }
 function verdictTag(verdict) {
@@ -315,7 +344,7 @@ export function personasPage(d) {
         : '';
       const seQueda = d.seQuedaByUser instanceof Map ? d.seQuedaByUser.get(String(p.userId)) : null;
       const cambiar = seQueda && !lock
-        ? `<form method="post" action="/decision/cambiar-se-queda" class="cambiar-fila"><input type="hidden" name="csrf" value="${esc(csrf)}"><input type="hidden" name="userId" value="${esc(p.userId)}"><input type="hidden" name="kinds" value="${esc((seQueda.kinds || []).join(','))}"><button class="btn corto" type="submit">Cambiar</button></form>`
+        ? `<form method="post" action="/decision/cambiar-se-queda" class="cambiar-fila"><input type="hidden" name="csrf" value="${esc(csrf)}"><input type="hidden" name="userId" value="${esc(p.userId)}"><input type="hidden" name="kinds" value="${esc((seQueda.kinds || []).join(','))}"><button class="btn corto" type="submit">Deshacer</button></form>`
         : '';
       return `<div class="fila" id="p-${esc(p.userId)}">${photoDiv(p.userId, p.m, 'm')}<div><b>${esc(p.name)}</b><span class="sino">${tags}</span>${stayTag}${lockTag}${cambiar}</div></div>`;
     })
@@ -527,7 +556,7 @@ export function decisionAvisoPage({ user, csrf, targetId, name, kinds, text, bac
 <p class="apoyo">Lo manda Sauvage por privado desde @sauvageadminbot. Nadie más del grupo lo ve. Puedes cambiar el texto antes de enviarlo.</p>
 <div class="pila"><button class="btn si" type="submit">Avisar a ${esc(name)}</button><a class="btn" href="${esc(back)}">No avisar</a></div></form></section>
 ${privado()}</div>`;
-  return layout({ title: `Avisar a ${name}`, body, user, current: 'hoy', csrf });
+  return layout({ title: `Avisar a ${name}`, body, user, current: 'hoy', csrf, nav: false });
 }
 
 export function decisionEcharPage({ user, csrf, targetId, name, kinds, selected = '', bothGroups = false, chatId, groupName, back = '/hoy' }) {
@@ -539,7 +568,7 @@ export function decisionEcharPage({ user, csrf, targetId, name, kinds, selected 
 <label class="check"><input type="checkbox" name="bothGroups" value="1" ${bothGroups ? 'checked' : ''}> Echar de los dos grupos</label>
 <div class="pila"><button class="btn no lleno" type="submit">Sí, echar a ${esc(name)}</button><a class="btn" href="${esc(back)}">No, volver</a></div></form>
 ${privado()}</div>`;
-  return layout({ title: `Echar a ${name}`, body, user, current: 'hoy', csrf });
+  return layout({ title: `Echar a ${name}`, body, user, current: 'hoy', csrf, nav: false });
 }
 
 export function decisionDejarVolverPage({ user, csrf, person, back = '/baneados' }) {
@@ -548,9 +577,9 @@ export function decisionDejarVolverPage({ user, csrf, person, back = '/baneados'
   const body = `<div class="ancho pila gr"><header><a class="volver" href="${esc(back)}">${icon('arrow-left')}Volver</a><h1 tabindex="-1">¿Dejar volver a ${esc(nombre)}?</h1></header>
 <section class="pila"><h2>Esto es lo que va a pasar</h2><ul class="pasara"><li>Se le quita el bloqueo en ${esc(grupos)}.</li><li><b>No se le mete en el grupo:</b> tendrá que entrar por su cuenta.</li><li><b>No se le manda ningún aviso.</b></li><li>Queda apuntado quién lo decidió y cuándo.</li></ul></section>
 <section class="pila"><h2>Si hace falta el enlace</h2><p class="apoyo">Al confirmar se creará un enlace de un solo uso para cada grupo, que caduca a las 24 h. Lo verás en la ficha para copiarlo. La web no lo envía.</p></section>
-<form method="post" action="/decision/dejar-volver" class="pila"><input type="hidden" name="csrf" value="${esc(csrf)}"><input type="hidden" name="ver" value="${esc(person.userId)}"><div class="pila"><button class="btn si" type="submit">Sí, quitar el bloqueo</button><a class="btn" href="${esc(back)}">No, volver</a></div></form>
+<form method="post" action="/decision/dejar-volver" class="pila"><input type="hidden" name="csrf" value="${esc(csrf)}"><input type="hidden" name="ver" value="${esc(person.userId)}"><div class="pila"><button class="btn si" type="submit">Sí, dejar volver</button><a class="btn" href="${esc(back)}">No, volver</a></div></form>
 ${privado()}</div>`;
-  return layout({ title: `Dejar volver a ${nombre}`, body, user, current: 'baneados', csrf });
+  return layout({ title: `Dejar volver a ${nombre}`, body, user, current: 'baneados', csrf, nav: false });
 }
 function privado() {
   return `<p class="apoyo privacidad">${icon('eye-slash')}<span>Aquí hay cosas privadas de la gente. No las enseñes ni las reenvíes.</span></p>`;
@@ -560,7 +589,7 @@ export function baselineConfirmPage({ user, csrf, count }) {
   const body = `<div class="ancho pila gr"><header><h1 tabindex="-1">¿Se quedan todos los de ahora?</h1><p class="apoyo">Personas sin presentación en verificados</p></header>
 <div class="nota ambar">${icon('warning')}<div><b>${count === 1 ? 'Hay una persona que no consta presentada.' : `Hay ${count} personas que no constan presentadas.`}</b><p>Si confirmas, ${count === 1 ? 'se queda sin presentarse: ya no te avisaremos de ella' : `se quedan las ${count} sin presentarse: ya no te avisaremos de ellas`}. Después solo saldrán las personas nuevas que no se presenten. Queda apuntado quién lo decidió.</p></div></div>
 <form method="post" action="/personas/baseline" class="pila"><input type="hidden" name="csrf" value="${esc(csrf)}"><button class="btn si" type="submit">Sí, se quedan todos los de ahora</button><a class="btn" href="/personas?filtro=presentacion">No, volver</a></form></div>`;
-  return layout({ title: 'Se quedan todos los de ahora', body, user, current: 'personas', csrf });
+  return layout({ title: 'Se quedan todos los de ahora', body, user, current: 'personas', csrf, nav: false });
 }
 
 export function baselineDonePage({ user, csrf, baseline }) {

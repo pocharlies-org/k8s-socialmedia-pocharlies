@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hoyPage, personasPage, baselineConfirmPage, entradaPage } from '../lib/views.mjs';
+import { hoyPage, personasPage, baselineConfirmPage, entradaPage, avisoProblemasAyer, decisionDejarVolverPage } from '../lib/views.mjs';
 
 const user = { id: '33285833', username: 'dani', displayName: 'Dani', member: { display_name: 'Dani', username: 'dani' } };
 const now = new Date('2027-01-01T09:00:00Z');
@@ -137,4 +137,41 @@ test('Entrada: fuera de Telegram dice Ábrela desde Telegram y lleva al bot; avi
   assert.doesNotMatch(ok, /No puedes entrar/);
   assert.match(ok, /Abrir Telegram/);
   assert.match(ok, /telegram-web-app\.js/);
+});
+
+
+test('S6 móvil: aviso de problemas de ayer arriba en Hoy; solo con problemas claros', () => {
+  const run = { status: 'ok', finishedAt: '2027-01-02T00:30:00Z' };
+  assert.equal(avisoProblemasAyer(null), '');
+  assert.equal(avisoProblemasAyer({ run, findings: [] }), '');
+  assert.equal(avisoProblemasAyer({ run, findings: [{ verdict: 'dudoso', conversationId: 'professional:tg_-1003672565710' }] }), '');
+  assert.equal(avisoProblemasAyer({ run: { status: 'error', finishedAt: '2027-01-02T00:30:00Z' }, findings: [{ verdict: 'problema', conversationId: 'tg_-1003365295248' }] }), '');
+  assert.equal(avisoProblemasAyer({ unavailable: true, run, findings: [{ verdict: 'problema', conversationId: 'tg_-1003365295248' }] }), '');
+  const uno = avisoProblemasAyer({ run, findings: [{ verdict: 'problema', conversationId: 'professional:tg_-1003672565710' }] });
+  assert.match(uno, /href="#problemas-ayer"/);
+  assert.match(uno, /Ayer hubo 1 problema en Sauvage Club\./);
+  assert.match(uno, />Ver</);
+  const dos = avisoProblemasAyer({ run, findings: [
+    { verdict: 'problema', conversationId: 'tg_-1003365295248' },
+    { verdict: 'problema', conversationId: 'professional:tg_-1003672565710' },
+    { verdict: 'dudoso', conversationId: 'tg_-1003365295248' },
+  ] });
+  assert.match(dos, /Ayer hubo 2 problemas: 1 en Sauvage Club y 1 en Verificados\./);
+  // En Hoy va debajo del título, antes del resto.
+  const html = hoyPage(baseData({ problems: { day: '2027-01-01', dayLabel: 'viernes, 1 de enero', run, findings: [{ verdict: 'problema', conversationId: 'professional:tg_-1003672565710' }] } }));
+  assert.ok(html.indexOf('href="#problemas-ayer"') > html.indexOf('</header>'));
+  assert.ok(html.indexOf('href="#problemas-ayer"') < html.indexOf('id="problemas-ayer"'));
+  assert.match(html, /La IA lo revisó el .* a las 01:30/);
+  assert.match(html, /telegram-web-app\.js/);
+});
+
+test('S6 móvil: Deshacer en el aviso de «se queda» y «Sí, dejar volver» en la confirmación', () => {
+  const html = hoyPage(baseData({ flash: { kind: 'ok', text: 'Hecho. Luis se queda. No volverá a salir por ese motivo.', change: { userId: '10', kinds: ['foto'] } } }));
+  assert.match(html, /action="\/decision\/cambiar-se-queda"/);
+  assert.match(html, />Deshacer</);
+  assert.doesNotMatch(html, />Cambiar</);
+  const conf = decisionDejarVolverPage({ user, csrf: 'csrf-token', person: { userId: '9', displayName: 'Ana', chats: ['-1003672565710'] } });
+  assert.match(conf, /Sí, dejar volver/);
+  assert.doesNotMatch(conf, /quitar el bloqueo/);
+  assert.doesNotMatch(conf, /<nav class="menu/);
 });

@@ -324,6 +324,10 @@ test('web: logo oficial y colores negros y rojos de la web de Sauvage', async ()
     assert.match(tokens, /--color-papel: #171517/);
     assert.match(tokens, /--color-verde: #C0152F/);
     assert.match(tokens, /--color-acento: #F26B70/);
+    // Letras en rem: escalan con el tamaño de texto del teléfono.
+    assert.match(tokens, /--letra-texto: 1\.125rem/);
+    assert.match(tokens, /--letra-menu: 0\.9375rem/);
+    assert.doesNotMatch(tokens, /--letra-[a-z]+: \d+px/);
   });
 });
 
@@ -342,6 +346,23 @@ test('S6: todas las páginas con sesión llevan noindex (cabecera y meta) y sin 
       assert.match(r.headers.get('cache-control') || '', /no-store/, `${p} caché`);
       const t = await r.text();
       assert.match(t, /<meta name="robots" content="noindex/, `${p} meta`);
+      // En las pantallas de confirmar no hay barra de pestañas; en las demás, sí.
+      if (p.startsWith('/decision/')) {
+        assert.doesNotMatch(t, /<nav class="menu/, `${p} sin barra`);
+        assert.match(t, /class="app sin-menu"/, `${p} sin-menu`);
+      } else {
+        assert.match(t, /<nav class="menu/, `${p} con barra`);
+      }
     }
+    // Dentro de la Mini App, los enlaces a Telegram se abren con la función de Telegram.
+    const js = await (await fetch(`${base}/estatico/app.js`)).text();
+    assert.match(js, /openTelegramLink/);
+    // El inicio de sesión de la Mini App solo ocurre en la Entrada (si no, en Hoy/Personas recargaría en bucle).
+    assert.match(js, /tg\.initData && document\.getElementById\('entrada-error'\)/);
+    // Dentro de Telegram se oculta «Salir» (volver a la Entrada entraría sola).
+    assert.match(js, /classList\.add\('en-telegram'\)/);
+    const appcss = await (await fetch(`${base}/estatico/app.css`)).text();
+    assert.match(appcss, /body\.en-telegram \.cuenta form\{display:none\}/);
+    assert.match(js, /href\^="https:\/\/t\.me\//);
   });
 });

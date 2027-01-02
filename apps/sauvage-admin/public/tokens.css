@@ -14,12 +14,12 @@
   --color-ambar-tinta: #FFE08A; /* Texto sobre ámbar */
   --color-acento: #F26B70; /* Enlaces, avisos y foco que se leen sobre negro */
   --letra-familia: 'Atkinson Hyperlegible Next', system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --letra-titulo: 30px; /* Título de pantalla */
-  --letra-nombre: 25px; /* Nombre de la persona */
-  --letra-boton: 19px; /* Botones */
-  --letra-texto: 18px; /* Todo lo que se lee */
-  --letra-apoyo: 16px; /* Horas y datos de apoyo. Nada por debajo, salvo el menú */
-  --letra-menu: 15px; /* Las cuatro palabras del menú de abajo */
+  --letra-titulo: 1.875rem; /* Título de pantalla (30 px con la letra normal) */
+  --letra-nombre: 1.5625rem; /* Nombre de la persona (25 px) */
+  --letra-boton: 1.1875rem; /* Botones (19 px) */
+  --letra-texto: 1.125rem; /* Todo lo que se lee (18 px) */
+  --letra-apoyo: 1rem; /* Horas y datos de apoyo (16 px). Nada por debajo, salvo el menú */
+  --letra-menu: 0.9375rem; /* Las palabras del menú de abajo (15 px) */
   --medida-boton-alto: 56px; /* Alto mínimo de un botón de decidir */
   --medida-toque-min: 48px; /* Alto mínimo de cualquier cosa que se toca */
   --medida-margen: 16px; /* Margen lateral en el móvil */

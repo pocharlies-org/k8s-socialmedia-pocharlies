@@ -109,6 +109,14 @@ los que fallan. Topes: `SAUVAGE_PROBLEMS_MAX_MESSAGES` (600 por grupo; si se
 corta, el repaso queda `partial`), `SAUVAGE_PROBLEMS_BATCH_SIZE` (10 en
 `k8s/base/sauvage-admin.yaml`), `SAUVAGE_PROBLEMS_ENABLED` (por defecto sí).
 
+**Acabado móvil (S6, arreglos tras la prueba de `bot:qa-movil`)**:
+- **Barra y zona segura**: `html,body` a `100dvh` (alto real de la pantalla en Safari/Telegram) y `padding-bottom` con `env(safe-area-inset-bottom)`; las pantallas de confirmar (avisar, echar, dejar volver, se quedan todos) no llevan barra de pestañas (`layout({nav:false})`).
+- **Letra grande del teléfono**: las letras de `tokens.css` y de los CSS van en `rem`; `html{font-size:100%;font:-apple-system-body}` (Dynamic Type en iOS también dentro de Telegram; escala del navegador en Android). Probado a 200 % y 300 % a 360 px sin desbordes.
+- **«Se queda»** sigue siendo un toque, pero el aviso «Hecho» trae **Deshacer** (la misma acción que antes se llamaba «Cambiar»), que devuelve a la persona a Hoy.
+- **Lo malo de ayer, arriba**: debajo del título de Hoy, si hubo problemas claros, una línea que se toca («Ayer hubo 1 problema en Sauvage Club. Ver») lleva al bloque `#problemas-ayer`; los dudosos siguen plegados. Las horas de los mensajes llevan fecha y el sello dice «La IA lo revisó el 2 de enero a las 01:30».
+- **«Ver el mensaje»**: enlace `t.me/c/<grupo>/<tema>/<mensaje>` (o sin tema). Dentro de la Mini App se abre con `Telegram.WebApp.openTelegramLink` (y `openLink` si falta), no en un navegador aparte.
+- **Textos**: «No escribió su presentación» (motivo de echar por presentación) y «Sí, dejar volver» en la confirmación.
+
 **Aviso diario a Luca**: preparado y apagado. Con
 `SAUVAGE_PROBLEMS_NOTIFY_LUCA=true` (ausente o false = no envía) el worker
 manda un único mensaje al chat `SAUVAGE_PROBLEMS_LUCA_CHAT_ID` (por defecto
@@ -336,7 +344,7 @@ se registra también en `sauvage_admin_audit`.
   de las decisiones de foto) y la de presentación en
   `sauvage_admin_exemptions`; no llama a Telegram y quita la tarjeta entera
   (con todos sus motivos) y baja el número del título. Se puede cambiar con
-  «Cambiar» (aviso de resultado y Personas; acción `cambiar_se_queda`): quita
+  «Deshacer» (aviso de resultado y Personas; acción `cambiar_se_queda`): quita
   la excepción/exención y devuelve la persona a Hoy, con permiso. «Avisar» enseña el
   texto exacto y editable antes de confirmar y lo manda por privado desde
   @sauvageadminbot; si no se entrega, dice «No se le ha podido avisar.» y no
@@ -443,7 +451,7 @@ Criterio 11 de la épica: sin acceso público, sin indexar, con registro de acce
 | `sauvage_banned_snapshot` (por `snapshot_at`) | 90 días | `SAUVAGE_RETENTION_BANNED_DAYS` |
 
 - **No se borran nunca solos**: `sauvage_admin_decisions` (los «se queda», los motivos, quién echó y quién decidió) ni `sauvage_admin_audit`.
-- **Instantáneas de baneados**: se conserva siempre la última de cada grupo y todas las filas de quien siga baneado (quién le echó y cuándo). Si la instantánea del día no está fresca (falló o llegó vacía para alguno de los dos grupos), no se borra ninguna instantánea ese día; un grupo sin baneados tampoco trae filas, así que ese día la purga de baneados se salta y se reanuda cuando haya instantánea con filas en los dos grupos. Si falta la instantánea o alguna tabla falla, el día no se da por hecho y se reintenta (timer de 6 h o al refrescar baneados).
+- **Instantáneas de baneados**: se conserva siempre la última de cada grupo y todas las filas de quien siga baneado (quién le echó y cuándo). Si la instantánea del día no está fresca (falló, llegó vacía o trae menos del 80 % de personas que la anterior —se toma por incompleta, para no dar por readmitida a quien falta—), no se borra ninguna instantánea ese día; un grupo sin baneados tampoco trae filas, así que ese día la purga de baneados se salta y se reanuda cuando haya instantánea con filas en los dos grupos. Si falta la instantánea o alguna tabla falla, el día no se da por hecho y se reintenta (timer de 6 h o al refrescar baneados).
 - **Solo tablas propias de la web**: nunca `messages`, `savage_verdicts`, `savage_actions` ni `moderation_audit`. El rol `sauvage_admin` no tiene `SELECT`, `INSERT`, `UPDATE` ni `DELETE` en ellas (lo prueba `test/migration-role.test.mjs`).
 - Borrado por lotes (5000 filas por `ctid`) con tope de lotes; un fallo en una tabla no impide las demás y queda en el log (`retención …`).
 
