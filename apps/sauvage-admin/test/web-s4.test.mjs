@@ -55,6 +55,17 @@ function seedStore(store) {
   }];
 }
 
+
+const OPEN_CHAT = '-1003672565710';
+function seedPartialEchar(store, { kinds = ['foto', 'presentacion'], chats = [{ chatId: VERIFIED, ok: true }, { chatId: '-1003672565710', ok: false }], removeMember = true } = {}) {
+  if (removeMember) store.members.delete('10');
+  store.decisions.push({
+    id: 1, at: '2027-01-01T08:00:00.000Z', actor_id: DANI_TELEGRAM_ID, actor_name: 'Dani', target_user_id: '10',
+    action: 'echar', kinds, outcome: 'partial', reason: 'Sin foto o no se le ve la cara',
+    chat_ids: [VERIFIED, OPEN_CHAT], detail: { targetName: 'Persona Sin Foto', targetUsername: 'sinfoto', chats },
+  });
+}
+
 async function withWeb({ cfg = makeCfg(), store = new FakeStore(), worker = fakeWorker(), now = NOW } = {}, fn) {
   const handler = createWebHandler({ cfg, store, worker, now, log: { error() {}, log() {} } });
   const server = createServer((req, res) => handler(req, res).catch(() => { res.writeHead(500); res.end(); }));
@@ -493,15 +504,8 @@ test('S4 Echar parcial: la tarjeta sigue en Hoy aunque el ban del primer grupo l
 test('S4 Echar parcial: la tarjeta sigue aunque la persona ya no esté en la lista de Verificados', async () => {
   const store = new FakeStore();
   seedStore(store);
-  store.members.delete('10');
-  store.decisions.push({
-    id: 1, at: '2027-01-01T08:00:00.000Z', actor_id: DANI_TELEGRAM_ID, actor_name: 'Dani', target_user_id: '10',
-    action: 'echar', kinds: ['foto', 'presentacion'], outcome: 'partial', reason: 'Sin foto o no se le ve la cara',
-    chat_ids: [VERIFIED, '-1003672565710'],
-    detail: { targetName: 'Persona Sin Foto', targetUsername: 'sinfoto', chats: [{ chatId: VERIFIED, ok: true }, { chatId: '-1003672565710', ok: false }] },
-  });
-  const worker = fakeWorker();
-  await withWeb({ store, worker }, async ({ base }) => {
+  seedPartialEchar(store);
+  await withWeb({ store, worker: fakeWorker() }, async ({ base }) => {
     const { cookie } = await login(base);
     const hoy = await (await fetch(`${base}/hoy?hecho=echar_parcial&id=10`, { headers: { cookie } })).text();
     assert.match(hoy, /Persona Sin Foto/);
@@ -514,11 +518,7 @@ test('S4 Echar parcial: si falla Verificados y la persona solo tiene foto, la ta
   const store = new FakeStore();
   seedStore(store);
   store.actions.set('10', [{ user_id: '10', action: 'ban', at: '2027-01-01T08:00:00Z', confirmed: true, motivo: 'Sin foto o no se le ve la cara' }]);
-  store.decisions.push({
-    id: 1, at: '2027-01-01T08:00:00.000Z', actor_id: DANI_TELEGRAM_ID, actor_name: 'Dani', target_user_id: '10',
-    action: 'echar', kinds: ['foto'], outcome: 'partial', reason: 'Sin foto o no se le ve la cara',
-    chat_ids: [VERIFIED, '-1003672565710'], detail: { chats: [{ chatId: VERIFIED, ok: false }, { chatId: '-1003672565710', ok: true }] },
-  });
+  seedPartialEchar(store, { kinds: ['foto'], removeMember: false, chats: [{ chatId: VERIFIED, ok: false }, { chatId: '-1003672565710', ok: true }] });
   const worker = fakeWorker();
   await withWeb({ store, worker }, async ({ base }) => {
     const { cookie } = await login(base);
@@ -534,16 +534,12 @@ test('S4 Echar parcial: si falla Verificados y la persona solo tiene foto, la ta
 test('S4 Echar: la confirmación y el resultado usan el nombre guardado aunque la persona ya no esté en la lista', async () => {
   const store = new FakeStore();
   seedStore(store);
-  store.members.delete('10');
-  store.decisions.push({
-    id: 1, at: '2027-01-01T08:00:00.000Z', actor_id: DANI_TELEGRAM_ID, actor_name: 'Dani', target_user_id: '10',
-    action: 'echar', kinds: ['foto', 'presentacion'], outcome: 'partial', reason: 'Sin foto o no se le ve la cara',
-    chat_ids: [VERIFIED, '-1003672565710'],
-    detail: { targetName: 'Persona Sin Foto', targetUsername: 'sinfoto', chats: [{ chatId: VERIFIED, ok: true }, { chatId: '-1003672565710', ok: false }] },
-  });
+  seedPartialEchar(store);
   const worker = fakeWorker();
   await withWeb({ store, worker }, async ({ base }) => {
     const { cookie } = await login(base);
+    const hoy = await (await fetch(`${base}/hoy?hecho=echar_parcial&id=10`, { headers: { cookie } })).text();
+    assert.match(hoy, /Ya no está en Verificados\. Sigue en Sauvage Club\./);
     const page = await (await fetch(`${base}/decision/echar?userId=10`, { headers: { cookie } })).text();
     assert.match(page, /¿Echar a Persona Sin Foto\?/);
     const csrf = csrfOf(page);
