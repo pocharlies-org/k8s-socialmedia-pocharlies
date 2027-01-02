@@ -170,7 +170,7 @@ Si la 062 ya estaba aplicada (o para repetir los permisos), como postgres:
 
 ```sql
 GRANT SELECT ON
-  sauvage_messages, sauvage_verdicts, sauvage_latest_verdicts,
+  sauvage_messages, sauvage_messages_once, sauvage_verdicts, sauvage_latest_verdicts,
   sauvage_actions, sauvage_pasadas, sauvage_moderation_audit
 TO sauvage_admin;
 GRANT SELECT, INSERT, UPDATE, DELETE ON
@@ -288,6 +288,8 @@ quién lo decidió en `sauvage_admin_audit` y `sauvage_admin_settings`),
 piden CSRF, salvo el GET de confirmación), `POST /logout`, `GET /foto/:userId` (proxy al worker, solo para miembros de la lista del
 grupo verificado, con lista blanca jpeg/png/webp detectada por bytes y CSP
 `sandbox`; la foto no sale del cluster).
+
+Identidad visual: el logo oficial de Sauvage (PNG blanco, de la web del club) sale en la cabecera y en `/entrada`, con el favicon del club; se sirven como estáticos (`/estatico/logo-sauvage.png`, `/estatico/favicon.png`). La paleta es la de la web en negro y rojo (`public/tokens.css`, generado de `tokens.json`): fondo `#09090A`, tarjetas `#171517`, texto crema `#F3EEE6`, apoyo `#C5BEB5`, botón principal y sitio donde estás rojo `#C0152F`, rojo suave `#3A1218` y un rojo claro `#F26B70` para enlaces y foco que se leen sobre negro. El nombre de los tokens (`--color-verde`, `--color-rojo`) se conserva para no tocar las piezas.
 
 Límite en memoria por IP solo para lo anónimo: 60/min en `/entrada`, 30/min
 en `/auth/miniapp` y 120/min en el resto sin cookie (antes de tocar la BD);

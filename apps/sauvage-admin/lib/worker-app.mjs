@@ -989,7 +989,18 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
     return parseFindings(text, batch.map(m => m.messageId));
   }
 
-  async function runProblems({ day = null, auto = false } = {}) {
+  let problemsInFlight = false;
+  async function runProblems(opts = {}) {
+    if (problemsInFlight) return { ok: true, skipped: 'running', day: opts.day || null };
+    problemsInFlight = true;
+    try {
+      return await runProblemsOnce(opts);
+    } finally {
+      problemsInFlight = false;
+    }
+  }
+
+  async function runProblemsOnce({ day = null, auto = false } = {}) {
     if (!cfg.problemsEnabled) return { ok: true, skipped: 'disabled' };
     const nowDate = new Date(now());
     const targetDay = day || yesterdayStr(nowDate, cfg.timezone);
@@ -1071,7 +1082,7 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
     let failedBatches = 0;
     const findings = [];
     const seen = new Set();
-    const batchSize = Math.max(1, Number(cfg.problemsBatchSize ?? 30));
+    const batchSize = Math.max(1, Number(cfg.problemsBatchSize ?? 10));
     const batches = [];
     for (const [chatId, list] of groups) {
       const chatKind = chatKindOfConversation(list[0]?.conversationId || '') || (String(chatId) === String(cfg.openChatId) ? 'open' : 'verified');

@@ -1,17 +1,18 @@
 /* Sale de tokens.json con construir.py. No editar a mano. */
 :root{
-  --color-fondo: #E9EFEC; /* Fondo de la página */
-  --color-papel: #FAFCFB; /* Tarjetas, menús y cuadros de escribir */
-  --color-tinta: #14231D; /* Texto principal */
-  --color-tinta-2: #46574F; /* Texto de apoyo */
-  --color-borde: #6F8279; /* Borde de botones y cuadros */
-  --color-linea: #C9D5CF; /* Separar cosas */
-  --color-verde: #0B5D45; /* Botón principal, enlaces y sitio donde estás */
-  --color-verde-suave: #D3E6DD; /* Ya decidido y opción elegida */
-  --color-rojo: #A8201A; /* Solo para Echar y para fallos */
-  --color-rojo-suave: #F8E1DE; /* Fondo de un fallo */
-  --color-ambar: #FFE9A8; /* Dato viejo o suposición */
-  --color-ambar-tinta: #4A3800; /* Texto sobre ámbar */
+  --color-fondo: #09090A; /* Fondo de la página (negro de la web de Sauvage) */
+  --color-papel: #171517; /* Tarjetas, menús y cuadros de escribir */
+  --color-tinta: #F3EEE6; /* Texto principal */
+  --color-tinta-2: #C5BEB5; /* Texto de apoyo */
+  --color-borde: #7A7075; /* Borde de botones y cuadros */
+  --color-linea: #2E282B; /* Separar cosas */
+  --color-verde: #C0152F; /* Botón principal y sitio donde estás (rojo) */
+  --color-verde-suave: #3A1218; /* Ya decidido y opción elegida */
+  --color-rojo: #C0152F; /* Solo para Echar y para fallos */
+  --color-rojo-suave: #3A1218; /* Fondo de un fallo */
+  --color-ambar: #3B2F00; /* Dato viejo o suposición */
+  --color-ambar-tinta: #FFE08A; /* Texto sobre ámbar */
+  --color-acento: #F26B70; /* Enlaces, avisos y foco que se leen sobre negro */
   --letra-familia: 'Atkinson Hyperlegible Next', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --letra-titulo: 30px; /* Título de pantalla */
   --letra-nombre: 25px; /* Nombre de la persona */

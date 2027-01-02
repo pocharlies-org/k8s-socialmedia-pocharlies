@@ -34,7 +34,7 @@ export function parseEnv(env = process.env) {
     problemsEnabled: !/^(0|false|off|no)$/i.test(String(env.SAUVAGE_PROBLEMS_ENABLED ?? 'true').trim()),
     problemsModel: env.SAUVAGE_PROBLEMS_MODEL || 'local-flash-uncensored',
     problemsMaxMessages: num(env.SAUVAGE_PROBLEMS_MAX_MESSAGES, 600),
-    problemsBatchSize: num(env.SAUVAGE_PROBLEMS_BATCH_SIZE, 30),
+    problemsBatchSize: num(env.SAUVAGE_PROBLEMS_BATCH_SIZE, 10),
     problemsRunHour: num(env.SAUVAGE_PROBLEMS_RUN_HOUR, 0),
     problemsNotifyLuca: /^(1|true|on|yes)$/i.test(String(env.SAUVAGE_PROBLEMS_NOTIFY_LUCA || '').trim()),
     problemsLucaChatId: env.SAUVAGE_PROBLEMS_LUCA_CHAT_ID || '670221471',

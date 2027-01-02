@@ -48,6 +48,8 @@ const STATIC = {
   'app.css': 'text/css; charset=utf-8',
   'app.js': 'text/javascript; charset=utf-8',
   'atkinson.woff2': 'font/woff2',
+  'logo-sauvage.png': 'image/png',
+  'favicon.png': 'image/png',
 };
 const staticCache = new Map();
 function readStatic(name) {

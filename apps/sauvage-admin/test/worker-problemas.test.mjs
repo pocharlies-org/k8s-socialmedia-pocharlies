@@ -280,3 +280,28 @@ test('S3 worker: el mismo mensaje en las dos cuentas cuenta una vez y el hallazg
     assert.equal(f.telegramMessageId, '1010');
   });
 });
+
+test('S3 worker: dos repasos a la vez; el segundo se salta mientras el primero sigue', async () => {
+  const store = makeStore();
+  const base = fakeEnv();
+  let release;
+  const gate = new Promise(r => { release = r; });
+  let first = true;
+  const fn = async (url, opts) => {
+    if (String(url).includes('/chat/completions') && first) { first = false; await gate; }
+    return base.fn(url, opts);
+  };
+  const env = { fn, calls: base.calls, postCalls: base.postCalls };
+  await withWorker({ store, env }, async ({ post }) => {
+    const p1 = post('/internal/problems/run', { day: '2027-01-01' });
+    await new Promise(r => setTimeout(r, 50));
+    const r2 = await post('/internal/problems/run', { day: '2027-01-01' });
+    const j2 = await r2.json();
+    assert.equal(r2.status, 200);
+    assert.equal(j2.skipped, 'running');
+    release();
+    const j1 = await (await p1).json();
+    assert.equal(j1.status, 'ok');
+    assert.equal(j1.classified, 4);
+  });
+});

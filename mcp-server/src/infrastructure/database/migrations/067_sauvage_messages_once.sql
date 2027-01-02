@@ -1,3 +1,4 @@
+-- CONTRACT: db.sauvage-admin.v1
 -- INFRA-2501 (S3): una fila por mensaje de Telegram y grupo.
 -- Los dos grupos están en las cuentas personal y professional, así que el mismo
 -- mensaje aparece dos veces en `sauvage_messages` (una por cuenta). Para contar

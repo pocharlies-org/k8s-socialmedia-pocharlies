@@ -41,7 +41,7 @@ export function layout({ title, body, user, current, csrf, extraHead = '' }) {
       t => `<a class="menu-btn" href="/${t.key}" ${current === t.key ? 'aria-current="page"' : ''}>${icon(t.icon)}${t.label}</a>`
     ).join('')}</nav>`) || '';
   const cab = user
-    ? `<div class="cab"><div class="marca">Sauvage</div><div class="cuenta"><span class="apoyo">${esc(displayNameOf(user.member, user.id))}</span><form method="post" action="/logout"><input type="hidden" name="csrf" value="${esc(csrf)}"><button class="logout" type="submit" aria-label="Salir">${icon('sign-out')}Salir</button></form></div></div>`
+    ? `<div class="cab"><div class="marca"><img src="/estatico/logo-sauvage.png" alt="Sauvage"></div><div class="cuenta"><span class="apoyo">${esc(displayNameOf(user.member, user.id))}</span><form method="post" action="/logout"><input type="hidden" name="csrf" value="${esc(csrf)}"><button class="logout" type="submit" aria-label="Salir">${icon('sign-out')}Salir</button></form></div></div>`
     : '';
   return `<!doctype html>
 <html lang="es">
@@ -51,6 +51,8 @@ export function layout({ title, body, user, current, csrf, extraHead = '' }) {
 <meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
 <meta name="referrer" content="no-referrer">
 <title>${esc(title)} · Sauvage</title>
+<link rel="icon" type="image/png" href="/estatico/favicon.png">
+<link rel="apple-touch-icon" href="/estatico/favicon.png">
 <link rel="stylesheet" href="/estatico/tokens.css">
 <link rel="stylesheet" href="/estatico/componentes.css">
 <link rel="stylesheet" href="/estatico/app.css">
@@ -71,6 +73,8 @@ export function entradaPage({ denied = false, botUsername }) {
   const head = `<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
 <title>Entrar · Sauvage</title>
+<link rel="icon" type="image/png" href="/estatico/favicon.png">
+<link rel="apple-touch-icon" href="/estatico/favicon.png">
 <link rel="stylesheet" href="/estatico/tokens.css">
 <link rel="stylesheet" href="/estatico/componentes.css">
 <link rel="stylesheet" href="/estatico/app.css">
@@ -83,7 +87,7 @@ ${head}
 </head>
 <body>
 <main class="entrada">
-  <div class="grande" aria-label="Sauvage">Sauvage</div>
+  <img class="grande logo" src="/estatico/logo-sauvage.png" alt="Sauvage">
   <div class="pila gr">
     <div id="entrada-error">${aviso}</div>
     <h1 tabindex="-1">Ábrela desde Telegram</h1>
