@@ -7,7 +7,8 @@ import { HttpError, readJson, send } from './http.mjs';
 import { safeEqual } from './security.mjs';
 import { isEntitled, parseAllowedIds, verifyInitData, LUCA_TELEGRAM_ID, DANI_TELEGRAM_ID } from './verify-telegram.mjs';
 import { decisionLockedBy, photoDecision, decisionCoversKinds, kindsOverlap, isDeletedMember, ECHAR_MOTIVES, CASE_KINDS, BAN_KIND, latestRelevantDecision, okChatsOf, pendingBanChats, decisionsAfterLastReturn } from './decisions.mjs';
-import { PROBLEMS_PROMPT_VERSION, buildSystemPrompt, buildUserPrompt, chunkBatches, parseFindings, filterEligible, chatKindOfConversation, lucaNoticeText, dayWindow, yesterdayStr, isProblemsDue } from './problems.mjs';
+import { purgeOld } from './retention.mjs';
+import { PROBLEMS_PROMPT_VERSION, buildSystemPrompt, buildUserPrompt, chunkBatches, parseFindings, filterEligible, chatKindOfConversation, lucaNoticeText, dayWindow, yesterdayStr, isProblemsDue, localDateStr } from './problems.mjs';
 
 const JSON_HEADERS = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
 
@@ -518,6 +519,7 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
     const n = await store.saveBannedSnapshot(snapshotAt, rows);
     bannedSnapshotAt = now();
     log.log(`banned refresh: ${n} expulsados en los dos grupos`);
+    await runRetention().catch(e => log.error(`retención tras baneados falló: ${e.message}`));
     return { banned: n, snapshotAt };
   }
 
@@ -1159,6 +1161,25 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
     return { ok: status !== 'error', day: targetDay, status, total, classified, findings: findings.length, failedBatches, truncated };
   }
 
+  let retentionDay = null;
+  let retentionInFlight = false;
+  /** Purga diaria de lo antiguo (S6). Una vez por día de Madrid; `force` la repite. */
+  async function runRetention({ force = false } = {}) {
+    if (!cfg.retentionEnabled) return { ok: true, skipped: 'disabled' };
+    const day = localDateStr(new Date(now()), cfg.timezone);
+    if (retentionDay === day && !force) return { ok: true, skipped: 'already', day };
+    if (retentionInFlight) return { ok: true, skipped: 'running', day };
+    retentionInFlight = true;
+    try {
+      const r = await purgeOld({ store, cfg, now: now(), tz: cfg.timezone, log });
+      retentionDay = day;
+      log.log(`retención ${day}: borrado ${JSON.stringify(r.deleted)} saltado ${JSON.stringify(r.skipped)}${Object.keys(r.errors).length ? ` errores ${JSON.stringify(r.errors)}` : ''}`);
+      return { ok: true, ...r };
+    } finally {
+      retentionInFlight = false;
+    }
+  }
+
   return async function handle(req, res) {
     const url = new URL(req.url, 'http://localhost');
     const path = url.pathname;
@@ -1248,6 +1269,17 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
           return json(res, 200, r);
         } catch (e) {
           log.error(`problems run falló: ${e.message}`);
+          return json(res, 502, { ok: false, error: e.message });
+        }
+      }
+
+      if (path === '/internal/retention/purge' && method === 'POST') {
+        const body = await readJson(req).catch(() => ({}));
+        try {
+          const r = await runRetention({ force: body?.force === true });
+          return json(res, 200, r);
+        } catch (e) {
+          log.error(`retención falló: ${e.message}`);
           return json(res, 502, { ok: false, error: e.message });
         }
       }

@@ -87,6 +87,27 @@ if (cfg.problemsEnabled) {
   problemsTimer.unref();
   setTimeout(refreshProblems, 15000).unref();
 }
+// Retención y borrado de lo antiguo (INFRA-2504 S6): el handler decide si hoy
+// ya purgó. Se intenta cada 6 h; la purga de baneados espera a la instantánea
+// fresca del día (también se intenta justo después del refresco de baneados).
+async function refreshRetention() {
+  try {
+    const r = await fetch(`http://127.0.0.1:${cfg.port}/internal/retention/purge`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${cfg.internalToken}`, 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    if (!r.ok) console.error(`retention refresh respondió ${r.status}`);
+  } catch (e) {
+    console.error(`retention refresh: ${e.message}`);
+  }
+}
+let retentionTimer = null;
+if (cfg.retentionEnabled) {
+  retentionTimer = setInterval(refreshRetention, 6 * 60 * 60 * 1000);
+  retentionTimer.unref();
+  setTimeout(refreshRetention, 60000).unref();
+}
 
 const every = Math.max(5, cfg.membersRefreshMinutes) * 60 * 1000;
 const timer = setInterval(refresh, every);
@@ -98,6 +119,7 @@ for (const sig of ['SIGTERM', 'SIGINT']) {
     clearInterval(timer);
     if (bannedTimer) clearInterval(bannedTimer);
     if (problemsTimer) clearInterval(problemsTimer);
+    if (retentionTimer) clearInterval(retentionTimer);
     server.close(() => pool.end().finally(() => process.exit(0)));
     setTimeout(() => process.exit(0), 5000).unref();
   });

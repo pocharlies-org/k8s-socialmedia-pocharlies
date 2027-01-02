@@ -429,6 +429,32 @@ Rollback: revertir el fichero de la ruta edge y, si hace falta, llevar los dos
 Deployments a `replicas: 0` por PR. Las vistas y tablas de la 062 son aditivas
 y no tocan nada existente.
 
+## Retención, borrado y privacidad (S6, INFRA-2504)
+
+Criterio 11 de la épica: sin acceso público, sin indexar, con registro de accesos y borrado de lo antiguo; las fotos y los mensajes no salen del cluster.
+
+**Qué se borra solo** (`lib/retention.mjs`, purga diaria en el worker: `POST /internal/retention/purge`, una vez por día de Madrid; también tras el refresco de baneados). Días configurables por env; `0` apaga la purga de esa tabla (`SAUVAGE_RETENTION_ENABLED=false` la apaga entera):
+
+| Tabla | Plazo | Env |
+|---|---|---|
+| `sauvage_admin_access_log` (por `at`) | 90 días | `SAUVAGE_RETENTION_ACCESS_DAYS` |
+| `sauvage_admin_sessions` caducadas (por `expires_at`) | 7 días | `SAUVAGE_RETENTION_SESSIONS_DAYS` |
+| `sauvage_problem_runs` y `sauvage_problem_findings` (por `day`) | 365 días | `SAUVAGE_RETENTION_PROBLEMS_DAYS` |
+| `sauvage_banned_snapshot` (por `snapshot_at`) | 90 días | `SAUVAGE_RETENTION_BANNED_DAYS` |
+
+- **No se borran nunca solos**: `sauvage_admin_decisions` (los «se queda», los motivos, quién echó y quién decidió) ni `sauvage_admin_audit`.
+- **Instantáneas de baneados**: se conserva siempre la última de cada grupo y todas las filas de quien siga baneado (quién le echó y cuándo). Si la instantánea del día no está fresca (falló o llegó vacía para alguno de los dos grupos), no se borra ninguna instantánea ese día.
+- **Solo tablas propias de la web**: nunca `messages`, `savage_verdicts`, `savage_actions` ni `moderation_audit`. El rol `sauvage_admin` no tiene `SELECT`, `INSERT`, `UPDATE` ni `DELETE` en ellas (lo prueba `test/migration-role.test.mjs`).
+- Borrado por lotes (5000 filas por `ctid`) con tope de lotes; un fallo en una tabla no impide las demás y queda en el log (`retención …`).
+
+**Permisos de punta a punta**: `sauvage_admin` solo lee las vistas filtradas por los dos grupos (`sauvage_messages`, `sauvage_messages_once`, `sauvage_verdicts`, `sauvage_latest_verdicts`, `sauvage_actions`, `sauvage_pasadas`, `sauvage_moderation_audit`) y escribe en sus tablas propias; leer otro chat o una tabla cruda da `permission denied` (prueba en `test/migration-role.test.mjs`, que corre con Postgres en CI). Las fotos viven en una caché en memoria del worker (≤ 16 MiB, 24 h) y el proxy de la web solo sirve jpeg/png/webp con `CSP sandbox`; los mensajes se leen de las vistas.
+
+**Sin indexar**: `X-Robots-Tag: noindex, nofollow, noarchive, nosnippet` y `<meta name="robots" content="noindex…">` en todas las páginas, `robots.txt` con `Disallow: /`. Sin caché (`Cache-Control: no-store`).
+
+**Prueba de usabilidad en móvil real (criterio 3)**: la hace `bot:qa-movil` sobre una copia estática de la web con datos inventados (sin Telegram y sin tocar producción). Guion y copia: `docs/sauvage-admin-movil.md` (tareas sin pistas: decir que alguien se queda, avisar a alguien, averiguar quién echó a una persona y por qué, dejar volver a alguien y ver qué problemas hubo ayer).
+
+**Aviso diario a Luca**: preparado y apagado en producción (`SAUVAGE_PROBLEMS_NOTIFY_LUCA=false`; enviar exige encenderlo por GitOps). Con el aviso encendido manda un único mensaje al día por el conector con el resumen de los problemas claros y dudosos; un fallo se registra y no bloquea; relanzarlo el mismo día no lo repite (`notified_at`).
+
 ## Pendiente en historias siguientes
 
 - S5 (`INFRA-2503`): preguntar a la IA (bot «Sauvage web»).

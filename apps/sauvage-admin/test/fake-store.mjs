@@ -25,6 +25,9 @@ export class FakeStore {
     this.problemMessages = [];
     this.problemRuns = new Map();
     this.problemFindings = new Map();
+    this.purgeCalls = [];
+    this.bannedFresh = true;
+    this.purgeResult = null;
   }
 
   async getProblemMessages({ start, end }) {
@@ -267,4 +270,10 @@ export class FakeStore {
       row.telegramError = telegramError;
     }
   }
+  // ---- Retención (S6): dobles que apuntan lo pedido ----
+  async purgeAccessLog(o = {}) { this.purgeCalls.push(['access', o]); return 3; }
+  async purgeExpiredSessions(o = {}) { this.purgeCalls.push(['sessions', o]); return 2; }
+  async purgeProblemHistory(o = {}) { this.purgeCalls.push(['problems', o]); return { findings: 1, runs: 1 }; }
+  async bannedSnapshotsFresh(o = {}) { this.purgeCalls.push(['fresh', o]); return this.bannedFresh; }
+  async purgeBannedSnapshots(o = {}) { this.purgeCalls.push(['banned', o]); return 4; }
 }

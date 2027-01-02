@@ -600,4 +600,89 @@ export class Store {
   async markProblemRunNotified(day) {
     await this.q(`UPDATE sauvage_problem_runs SET notified_at = now() WHERE day = $1::date`, [String(day)]);
   }
+
+  // ---- Retención y borrado de lo antiguo (S6, INFRA-2504) ----
+  // Borra por lotes con ctid: no bloquea la tabla y se puede parar sin dejar
+  // nada a medias. Solo tablas propias de la web.
+  async _purgeBatches(sql, params, { batch = 5000, maxBatches = 200 } = {}) {
+    let total = 0;
+    for (let i = 0; i < maxBatches; i++) {
+      const { rowCount } = await this.q(sql, [...params, batch]);
+      const n = rowCount || 0;
+      total += n;
+      if (n < batch) break;
+    }
+    return total;
+  }
+
+  async purgeAccessLog({ before, ...opts } = {}) {
+    return this._purgeBatches(
+      `DELETE FROM sauvage_admin_access_log WHERE ctid IN (SELECT ctid FROM sauvage_admin_access_log WHERE at < $1 LIMIT $2)`,
+      [before],
+      opts
+    );
+  }
+
+  async purgeExpiredSessions({ before, ...opts } = {}) {
+    return this._purgeBatches(
+      `DELETE FROM sauvage_admin_sessions WHERE ctid IN (SELECT ctid FROM sauvage_admin_sessions WHERE expires_at < $1 LIMIT $2)`,
+      [before],
+      opts
+    );
+  }
+
+  async purgeProblemHistory({ beforeDay, ...opts } = {}) {
+    const findings = await this._purgeBatches(
+      `DELETE FROM sauvage_problem_findings WHERE ctid IN (SELECT ctid FROM sauvage_problem_findings WHERE day < $1::date LIMIT $2)`,
+      [beforeDay],
+      opts
+    );
+    const runs = await this._purgeBatches(
+      `DELETE FROM sauvage_problem_runs WHERE ctid IN (SELECT ctid FROM sauvage_problem_runs WHERE day < $1::date LIMIT $2)`,
+      [beforeDay],
+      opts
+    );
+    return { findings, runs };
+  }
+
+  /** ¿Hay hoy una instantánea con filas para cada grupo? (si falló o vino vacía, no se borra nada). */
+  async bannedSnapshotsFresh({ since, chats = [] } = {}) {
+    for (const chatId of chats) {
+      const { rows } = await this.q(
+        `SELECT count(*)::int AS n
+           FROM sauvage_banned_snapshot
+          WHERE chat_id = $1
+            AND snapshot_at = (SELECT max(snapshot_at) FROM sauvage_banned_snapshot WHERE chat_id = $1)
+          HAVING max(snapshot_at) >= $2`,
+        [String(chatId), since]
+      );
+      if (!rows[0] || !rows[0].n) return false;
+    }
+    return chats.length > 0;
+  }
+
+  /**
+   * Borra instantáneas de baneados anteriores al corte conservando:
+   *  - la última instantánea (completa) de cada grupo, y
+   *  - todas las filas de quien siga baneado hoy (quién le echó y cuándo).
+   */
+  async purgeBannedSnapshots({ before, chats = [], ...opts } = {}) {
+    return this._purgeBatches(
+      `DELETE FROM sauvage_banned_snapshot b
+        WHERE b.ctid IN (
+          SELECT b2.ctid FROM sauvage_banned_snapshot b2
+           WHERE b2.snapshot_at < $1
+             AND b2.chat_id = ANY($2::text[])
+             AND b2.snapshot_at <> (SELECT max(m.snapshot_at) FROM sauvage_banned_snapshot m WHERE m.chat_id = b2.chat_id)
+             AND NOT EXISTS (
+               SELECT 1 FROM sauvage_banned_snapshot c
+                WHERE c.chat_id = b2.chat_id
+                  AND c.user_id = b2.user_id
+                  AND c.snapshot_at = (SELECT max(m2.snapshot_at) FROM sauvage_banned_snapshot m2 WHERE m2.chat_id = c.chat_id)
+             )
+           LIMIT $3)`,
+      [before, chats.map(String)],
+      { ...opts, batchParamAt: 3 }
+    );
+  }
 }

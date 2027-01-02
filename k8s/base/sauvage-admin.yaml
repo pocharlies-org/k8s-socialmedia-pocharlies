@@ -181,6 +181,11 @@ spec:
             - { name: SAUVAGE_PROBLEMS_RUN_HOUR, value: "0" }
             - { name: SAUVAGE_PROBLEMS_NOTIFY_LUCA, value: "false" }
             - { name: SAUVAGE_PROBLEMS_LUCA_CHAT_ID, value: "670221471" }
+            - { name: SAUVAGE_RETENTION_ENABLED, value: "true" }
+            - { name: SAUVAGE_RETENTION_ACCESS_DAYS, value: "90" }
+            - { name: SAUVAGE_RETENTION_SESSIONS_DAYS, value: "7" }
+            - { name: SAUVAGE_RETENTION_PROBLEMS_DAYS, value: "365" }
+            - { name: SAUVAGE_RETENTION_BANNED_DAYS, value: "90" }
             - { name: LITELLM_BASE_URL, value: "http://litellm.litellm.svc.cluster.local:4000/v1" }
             - name: OPENAI_API_KEY
               valueFrom: { secretKeyRef: { name: whatsapp-mcp-secrets, key: OPENAI_API_KEY } }

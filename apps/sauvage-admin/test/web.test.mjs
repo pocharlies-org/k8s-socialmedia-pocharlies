@@ -326,3 +326,19 @@ test('web: logo oficial y colores negros y rojos de la web de Sauvage', async ()
     assert.match(tokens, /--color-acento: #F26B70/);
   });
 });
+
+test('S6: todas las páginas con sesión llevan noindex (cabecera y meta) y sin caché', async () => {
+  await withWeb({}, async ({ base, store }) => {
+    seedStore(store);
+    const { cookie } = await login(base);
+    assert.ok(cookie);
+    for (const p of ['/hoy', '/personas', '/baneados']) {
+      const r = await fetch(`${base}${p}`, { headers: { cookie }, redirect: 'manual' });
+      assert.equal(r.status, 200, p);
+      assert.match(r.headers.get('x-robots-tag') || '', /noindex/, `${p} cabecera`);
+      assert.match(r.headers.get('cache-control') || '', /no-store/, `${p} caché`);
+      const t = await r.text();
+      assert.match(t, /<meta name="robots" content="noindex/, `${p} meta`);
+    }
+  });
+});

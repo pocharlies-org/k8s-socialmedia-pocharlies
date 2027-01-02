@@ -142,6 +142,82 @@ test('rol sauvage_admin: lee solo los dos grupos y no toca messages', { skip: !a
       await app.query(`DELETE FROM sauvage_problem_findings WHERE day = '2027-01-01'`);
       await app.query(`UPDATE sauvage_problem_runs SET notified_at = now() WHERE day = '2027-01-01'`);
       assert.equal((await app.query('SELECT count(*)::int AS n FROM sauvage_problem_findings')).rows[0].n, 0);
+
+      // S6: el rol propio no puede BORRAR (ni escribir) en las tablas ajenas.
+      const priv = await app.query(
+        `SELECT t, has_table_privilege('sauvage_admin', t, 'DELETE') AS d,
+                has_table_privilege('sauvage_admin', t, 'UPDATE') AS u,
+                has_table_privilege('sauvage_admin', t, 'INSERT') AS i
+           FROM unnest(ARRAY['messages', 'savage_verdicts', 'savage_actions', 'moderation_audit']) AS t`
+      );
+      for (const r of priv.rows) {
+        assert.equal(r.d, false, `DELETE sobre ${r.t}`);
+        assert.equal(r.u, false, `UPDATE sobre ${r.t}`);
+        assert.equal(r.i, false, `INSERT sobre ${r.t}`);
+      }
+
+      // S6: retención y borrado solo en tablas propias, con su rol.
+      const { Store } = await import('../lib/store.mjs');
+      const { retentionCuts } = await import('../lib/retention.mjs');
+      const pool = new pg.Pool({ connectionString: u.toString() });
+      const store = new Store(pool);
+      const V = '-1003365295248';
+      const O = '-1003672565710';
+      try {
+        await app.query(`DELETE FROM sauvage_admin_access_log`);
+        await app.query(`INSERT INTO sauvage_admin_access_log (at, method, path, status) VALUES
+          (now() - interval '91 days', 'GET', '/viejo', 200), (now() - interval '1 day', 'GET', '/nuevo', 200)`);
+        const cuts = retentionCuts({ cfg: { verifiedChatId: V, openChatId: O }, now: Date.now() });
+        assert.equal(await store.purgeAccessLog({ before: cuts.accessBefore }), 1);
+        assert.deepEqual((await app.query(`SELECT path FROM sauvage_admin_access_log ORDER BY path`)).rows.map(r => r.path), ['/nuevo']);
+        // decisiones (no se borran nunca solas): la purga no las toca.
+        const decBefore = (await app.query(`SELECT count(*)::int AS n FROM sauvage_admin_decisions`)).rows[0].n;
+        assert.ok(decBefore >= 1);
+        // hallazgos y runs de problemas: por día.
+        await app.query(`DELETE FROM sauvage_problem_findings`);
+        await app.query(`DELETE FROM sauvage_problem_runs`);
+        await app.query(`INSERT INTO sauvage_problem_runs (day, status, prompt_version) VALUES ('2025-12-31', 'ok', 'v1'), ('2026-01-03', 'ok', 'v1')`);
+        await app.query(`INSERT INTO sauvage_problem_findings (day, conversation_id, message_id, sender_name, message_text, message_at, kind, verdict, reason, prompt_version) VALUES
+          ('2025-12-31', 'professional:tg_-1003365295248', 1, 'S', 'sintetico', now(), 'spam', 'dudoso', 'm', 'v1'),
+          ('2026-01-03', 'professional:tg_-1003365295248', 2, 'S', 'sintetico', now(), 'spam', 'dudoso', 'm', 'v1')`);
+        const pr = await store.purgeProblemHistory({ beforeDay: '2026-01-02' });
+        assert.deepEqual(pr, { findings: 1, runs: 1 });
+        assert.deepEqual((await app.query(`SELECT day::text AS d FROM sauvage_problem_runs ORDER BY day`)).rows.map(r => r.d), ['2026-01-03']);
+        assert.deepEqual((await app.query(`SELECT day::text AS d FROM sauvage_problem_findings ORDER BY day`)).rows.map(r => r.d), ['2026-01-03']);
+        // baneados: se conserva la última de cada grupo y las filas de quien sigue baneado.
+        await app.query(`DELETE FROM sauvage_banned_snapshot`);
+        const old1 = new Date(Date.now() - 120 * 86400000).toISOString();
+        const old2 = new Date(Date.now() - 100 * 86400000).toISOString();
+        const today = new Date().toISOString();
+        const ins = (at, chat, user) => app.query(
+          `INSERT INTO sauvage_banned_snapshot (snapshot_at, chat_id, user_id, display_name, kicked_by_id, kicked_at) VALUES ($1, $2, $3, $4, '900', $1)`,
+          [at, chat, user, `Persona ${user}`]
+        );
+        await ins(old1, V, '501');
+        await ins(old1, V, '502');
+        await ins(old2, V, '501'); // última de V (aunque tenga >90 días se conserva entera)
+        await ins(old1, O, '503');
+        await ins(old1, O, '504');
+        await ins(today, O, '503'); // sigue baneado: sus filas viejas también se quedan
+        assert.equal(await store.bannedSnapshotsFresh({ since: cuts.todayStart, chats: [V, O] }), true);
+        const purged = await store.purgeBannedSnapshots({ before: cuts.bannedBefore, chats: [V, O] });
+        assert.equal(purged, 2); // 502 (vieja, ya no baneado) y 504 (vieja, ya no baneado)
+        const left = await app.query(`SELECT chat_id, user_id, snapshot_at FROM sauvage_banned_snapshot ORDER BY chat_id, user_id, snapshot_at`);
+        const keys = left.rows.map(r => `${r.chat_id}|${r.user_id}|${new Date(r.snapshot_at).toISOString()}`);
+        assert.ok(keys.includes(`${V}|501|${old1}`) && keys.includes(`${V}|501|${old2}`));
+        assert.ok(keys.includes(`${V}|502|${old2}`), 'la última de V se conserva');
+        assert.ok(keys.includes(`${O}|503|${old1}`), 'alguien que sigue baneado conserva su fila vieja');
+        assert.ok(keys.includes(`${O}|503|${today}`));
+        assert.equal(keys.filter(k => k.includes('|502|')).length, 1);
+        assert.equal(keys.filter(k => k.includes('|504|')).length, 0);
+        // si la última de un grupo no es de hoy, no está fresca (no se borraría nada).
+        assert.equal(await store.bannedSnapshotsFresh({ since: today, chats: [V, O] }), false);
+        // si una instantánea llega vacía (sin filas del grupo), tampoco.
+        await app.query(`DELETE FROM sauvage_banned_snapshot WHERE chat_id = $1`, [V]);
+        assert.equal(await store.bannedSnapshotsFresh({ since: cuts.todayStart, chats: [V, O] }), false);
+      } finally {
+        await pool.end();
+      }
     } finally {
       await app.end();
     }
