@@ -3624,7 +3624,8 @@ contracts:
       generales de los dos grupos con tipo, motivo, autor, mensaje y enlace t.me/c; el título de Hoy y
       el bloque cuentan solo los problemas claros; los dudosos van plegados al final en una línea
       («N mensajes dudosos. Ver») como «Para revisar», y si solo hay dudosos dice «Ayer no hubo
-      problemas claros»; si no hay problemas, si el repaso falló o si aún no se hizo, lo dice.
+      problemas claros»; debajo del título va «Lo revisa una IA y se le puede escapar alguno.»; si
+      no hay problemas, si el repaso falló o si aún no se hizo, lo dice.
       Cabeceras: noindex/nofollow, no-store, CSP sin frame-src (script-src self + telegram.org,
       frame-ancestors self + Telegram web). Límite en memoria por IP solo lo anónimo (60/min /entrada,
       30/min /auth/miniapp, 120/min resto sin cookie). Registro de accesos en sauvage_admin_access_log.
@@ -3658,8 +3659,10 @@ contracts:
       (chats-invite-create.v1) y lo guarda en la decisión para que la ficha lo enseñe;
       POST /internal/problems/run {day?, auto?} → repaso diario de problemas de los temas generales
       de los dos grupos (INFRA-2501, S3): clasifica con LiteLLM local (SAUVAGE_PROBLEMS_MODEL,
-      default local-flash-uncensored; prompt versionado v1) los mensajes TEXT no borrados del tema
-      general, excluye admins, bots, comandos y enlaces internos del grupo o de Sauvage, guarda
+      default local-flash-uncensored; prompt versionado v4) los mensajes TEXT no borrados del tema
+      general leídos de sauvage_messages_once (067: uno por grupo y telegram_message_id, prefiriendo la
+      cuenta professional), excluye admins, bots, comandos y enlaces internos del grupo o de Sauvage,
+      espera hasta 180 s por lote y reintenta solo los lotes fallidos (hasta 3 pasadas), guarda
       sauvage_problem_runs/sauvage_problem_findings y, si SAUVAGE_PROBLEMS_NOTIFY_LUCA está encendido
       (apagado por defecto), manda un único aviso diario a Luca (670221471) por el conector; fallo del
       modelo deja el día en error/partial sin tumbar la web; sin la 066 falla en blando.
@@ -3685,6 +3688,7 @@ contracts:
       - mcp-server/src/infrastructure/database/migrations/063_sauvage_baneados.sql
       - mcp-server/src/infrastructure/database/migrations/065_sauvage_decisiones.sql
       - mcp-server/src/infrastructure/database/migrations/066_sauvage_problemas.sql
+      - mcp-server/src/infrastructure/database/migrations/067_sauvage_messages_once.sql
       - apps/sauvage-admin/lib/store.mjs
     status: active
     note:
@@ -3702,7 +3706,10 @@ contracts:
       sauvage_moderation_audit. La 066 (INFRA-2501, S3) añade sauvage_problem_runs y
       sauvage_problem_findings (hallazgos del repaso diario de problemas: mensaje, autor, tipo,
       motivo, modelo y versión del prompt), con GRANT SELECT/INSERT/UPDATE/DELETE y secuencia al mismo
-      rol. Lectura y escritura de la web y su worker; nunca accede a mensajes personales.'
+      rol. La 067 (INFRA-2501, S3) añade la vista sauvage_messages_once: una fila por mensaje de
+      Telegram y grupo (clave grupo + telegram_message_id; prefiere la cuenta professional), usada por
+      el resumen de ayer, el repaso de problemas y los últimos mensajes de la ficha. Lectura y
+      escritura de la web y su worker; nunca accede a mensajes personales.'
   - id: db.ficha-opciones.v1
     kind: schema
     value: dispositivos_restringidos

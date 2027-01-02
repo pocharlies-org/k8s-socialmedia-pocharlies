@@ -3,7 +3,7 @@
 // prompt versionado y lectura estricta de la respuesta del modelo local.
 import { VERIFIED_CHAT_ID, OPEN_CHAT_ID } from './decisions.mjs';
 
-export const PROBLEMS_PROMPT_VERSION = 'v2';
+export const PROBLEMS_PROMPT_VERSION = 'v4';
 export const PROBLEM_KINDS = ['insulto_acoso', 'publicidad', 'spam', 'competencia', 'privado_sin_permiso', 'otro'];
 const PROBLEM_KIND_LABELS = {
   insulto_acoso: 'Insulto o molestia',
@@ -122,7 +122,9 @@ export function chatKindOfConversation(conversationId) {
  * numéricos; `botIds` es el Set global de bots conocidos.
  */
 export function filterEligible(rows, { adminsByChat = new Map(), botIds = new Set() } = {}) {
-  const out = [];
+  // Un mensaje de Telegram cuenta una vez por grupo: el mismo llega por las dos
+  // cuentas; la clave es (grupo, telegram_message_id) y se prefiere professional.
+  const byKey = new Map();
   for (const r of rows || []) {
     if (String(r.message_type || 'TEXT') !== 'TEXT') continue;
     if (r.is_deleted) continue;
@@ -138,7 +140,7 @@ export function filterEligible(rows, { adminsByChat = new Map(), botIds = new Se
       if (adminsByChat.get(chatId)?.has(senderId)) continue;
       if (botIds.has(senderId)) continue;
     }
-    out.push({
+    const item = {
       messageId: String(r.id),
       conversationId: String(r.conversation_id),
       chatId,
@@ -150,9 +152,14 @@ export function filterEligible(rows, { adminsByChat = new Map(), botIds = new Se
       senderName: r.sender_name || null,
       content,
       at: r.wa_timestamp ? new Date(r.wa_timestamp).toISOString() : null,
-    });
+    };
+    const key = `${chatId}|${item.telegramMessageId ?? item.waMessageId ?? item.messageId}`;
+    const prev = byKey.get(key);
+    if (!prev || (!String(prev.conversationId).startsWith('professional:') && String(item.conversationId).startsWith('professional:'))) {
+      byKey.set(key, item);
+    }
   }
-  return out;
+  return [...byKey.values()];
 }
 
 export function buildSystemPrompt() {
@@ -161,13 +168,13 @@ export function buildSystemPrompt() {
 Normas de Dani:
 - Hablar de sexo NO es un problema. No marques un mensaje por hablar de sexo, deseo, gustos, citas, fotos o partes del cuerpo mientras no insulte, moleste, haga publicidad o spam.
 - Marca verdict "problema" (problema claro) cuando el mensaje sea, sin duda:
-  - insulto_acoso: insultar, despreciar o molestar directamente a una persona (llamarle tonto, gilipollas, subnormal, feo, pesado, pajillero; burla hiriente dirigida; amenaza; acoso). Una crítica leve a algo o una broma cariñosa sin destinatario no es insulto claro.
+  - insulto_acoso: insultar, despreciar o molestar directamente a una persona (llamarle tonto, gilipollas, subnormal, feo, pesado, pajillero; burla hiriente dirigida; amenaza; acoso; decirle que se calle con desprecio por su cuerpo o su forma de ser; menospreciar o rechazar a alguien por ser nuevo, por su idioma o por cómo escribe, o decirle que se busque otro grupo). Aunque el mensaje hable de sexo o parezca una broma, si insulta a alguien, es insulto_acoso.
   - publicidad: anunciar o promocionar otra cosa (producto, servicio, curso, cuenta, canal, otro grupo, enlace a otro grupo o canal, correo para pedir material, promoción comercial).
   - spam: cadenas, mensajes repetidos que inundan el chat, mensajes sin contenido.
   - competencia: ofrecer o anunciar otros locales, clubes, saunas, fiestas o eventos de otros (con enlace o invitación clara).
   - privado_sin_permiso: SOLO en el grupo de verificados, pedir abrir un privado sin permiso cuando alguien se queja en el grupo de que le escriben por privado.
   - otro: cualquier otro problema claro que no encaje (por ejemplo, difundir datos o fotos de alguien sin permiso).
-- Marca verdict "dudoso" SOLO si hay una señal concreta de problema pero no es seguro (por ejemplo, un comentario que puede ser un insulto dirigido a alguien, un enlace que puede ser publicidad, una broma sobre otro local). Si no hay una señal concreta, no lo marques.
+- Marca verdict "dudoso" SIEMPRE que veas una señal concreta de problema pero no sea seguro: un comentario que puede ser un insulto dirigido, un rechazo despectivo a un miembro, un enlace que puede ser publicidad, una broma sobre otro local. Si dudas entre marcar y no marcar un posible insulto o rechazo a una persona, marca "dudoso".
 - NO marques (ni problema ni dudoso): conversación normal, saludos, opiniones, quejas del grupo, bromas entre miembros sin insulto, frases hechas, avisos o sorteos del propio club o de sus administradores, peticiones de ayuda o votos de un miembro, comentarios sobre perfiles en general sin señalar a nadie.
 
 Responde SOLO con un array JSON válido, sin texto alrededor. Incluye solo los mensajes que sean problema o dudosos; de los demás no digas nada. Cada objeto:

@@ -57,7 +57,7 @@ test('S3 problems: filtros excluyen admins, bots, comandos, enlaces internos, te
 });
 
 test('S3 problems: prompt versionado con las normas de Dani y respuesta estricta', () => {
-  assert.equal(PROBLEMS_PROMPT_VERSION, 'v2');
+  assert.equal(PROBLEMS_PROMPT_VERSION, 'v4');
   const sys = buildSystemPrompt();
   for (const s of ['sexo', 'insulto_acoso', 'publicidad', 'spam', 'competencia', 'privado_sin_permiso', 'dudoso', 'Verificados']) assert.match(sys, new RegExp(s, 'i'));
   const msg = { messageId: '15', senderName: 'Alguien', content: 'x'.repeat(MAX_PROMPT_TEXT + 50) };
@@ -89,4 +89,17 @@ test('S3 problems: texto del aviso a Luca (resumen y sin problemas)', () => {
   });
   assert.match(txt, /Verificados: Publicidad/);
   assert.match(txt, /Sauvage Club: Spam \(para revisar\)/);
+});
+
+test('S3: filterEligible deduplica por grupo + telegram_message_id y prefiere la cuenta professional', () => {
+  const base = { message_type: 'TEXT', is_deleted: false, topic_id: null, sender_wa_id: 'tg_10', wa_message_id: 'w', wa_timestamp: new Date('2027-01-01T10:00:00Z'), content: 'hola' };
+  const rows = [
+    { ...base, id: 1, conversation_id: 'tg_-1003672565710', telegram_message_id: '55' },
+    { ...base, id: 2, conversation_id: 'professional:tg_-1003672565710', telegram_message_id: '55', sender_wa_id: 'professional:tg_10' },
+    { ...base, id: 3, conversation_id: 'tg_-1003672565710', telegram_message_id: '56' },
+    { ...base, id: 4, conversation_id: 'tg_-1003365295248', telegram_message_id: '55' },
+  ];
+  const out = filterEligible(rows);
+  assert.equal(out.length, 3);
+  assert.equal(out.find(x => x.telegramMessageId === '55' && x.chatId === '-1003672565710').conversationId, 'professional:tg_-1003672565710');
 });

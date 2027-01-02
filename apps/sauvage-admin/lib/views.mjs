@@ -116,7 +116,7 @@ function problemsHtml(problems) {
   const { day, dayLabel = 'Ayer', run = null, findings = [], unavailable = false } = problems;
   const etiquetaDia = dayLabel ? dayLabel[0].toUpperCase() + dayLabel.slice(1) : 'Ayer';
   const hecho = run && run.status !== 'error' && run.status !== 'running' && run.finishedAt;
-  const titulo = `<div><h2>Problemas de ayer</h2><p class="apoyo">${esc(etiquetaDia)}${hecho ? ` · revisado a las ${esc(formatTimeMadrid(run.finishedAt))}` : ''}</p></div>`;
+  const titulo = `<div><h2>Problemas de ayer</h2><p class="apoyo">${esc(etiquetaDia)}${hecho ? ` · revisado a las ${esc(formatTimeMadrid(run.finishedAt))}` : ''}</p><p class="apoyo">Lo revisa una IA y se le puede escapar alguno.</p></div>`;
   if (unavailable) {
     return `<section class="pila">${titulo}<div class="nota ambar">${icon('warning')}<div>No se han podido cargar los problemas de ayer.</div></div></section>`;
   }

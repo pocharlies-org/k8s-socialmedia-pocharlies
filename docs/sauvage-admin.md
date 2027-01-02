@@ -46,13 +46,16 @@ egress de su NetworkPolicy limitado a `ns litellm:4000`). Si falla el modelo,
 la web enseña igualmente la ficha sin suposición.
 
 **Orden de despliegue**: las migraciones `063_sauvage_baneados.sql`,
-`065_sauvage_decisiones.sql` y `066_sauvage_problemas.sql` viajan dentro de la
+`065_sauvage_decisiones.sql`, `066_sauvage_problemas.sql` y
+`067_sauvage_messages_once.sql` viajan dentro de la
 imagen `whatsappmcp-mcp-server` (las aplica el Job PreSync
 `whatsapp-mcp-migrate`; la 064 es de MSG-65). Hay que fijar antes (o a la vez)
 el pin de `whatsappmcp-mcp-server` con las migraciones nuevas y después el de
 `whatsappmcp-sauvage-admin`; si la web llega antes de la 063, `/baneados` da
-500, antes de la 065 fallan las decisiones y antes de la 066 el repaso de
-problemas falla en blando (Hoy dice que no se hizo). Para el `/invite-create`
+500, antes de la 065 fallan las decisiones, antes de la 066 el repaso de
+problemas falla en blando (Hoy dice que no se hizo) y antes de la 067 fallan
+el resumen de ayer, el repaso y los últimos mensajes de la ficha (vista
+`sauvage_messages_once`). Para el `/invite-create`
 de S4, el pin de `whatsappmcp-telegram-connector` (y professional) va antes que
 la web.
 
@@ -78,7 +81,7 @@ El worker hace un repaso diario de los mensajes de texto del tema general
 los dos grupos y los clasifica con el modelo local por LiteLLM
 (`SAUVAGE_PROBLEMS_MODEL`, por defecto `local-flash-uncensored`;
 `LITELLM_BASE_URL` y `OPENAI_API_KEY` del worker) con el prompt versionado
-`v2` (`apps/sauvage-admin/lib/problems.mjs`). Normas de Dani: hablar de sexo
+`v4` (`apps/sauvage-admin/lib/problems.mjs`). Normas de Dani: hablar de sexo
 no es problema; sí lo son insultar o molestar (`insulto_acoso`), publicidad
 (`publicidad`), spam (`spam`), otros locales o competencia (`competencia`) y,
 en verificados, pedir privado sin permiso cuando alguien se queja
@@ -86,6 +89,11 @@ en verificados, pedir privado sin permiso cuando alguien se queja
 `dudoso` (señal concreta pero insegura) y la web los pliega como «Para revisar». Excluye admins (lista viva
 de `getChatAdministrators` de cada grupo más Luca/Dani), bots, comandos (`/…`)
 y mensajes que solo son un enlace interno del propio grupo o de Sauvage.
+El repaso corre sobre `sauvage_messages_once` (067): una fila por mensaje de
+Telegram y grupo (la clave es grupo + `telegram_message_id`, no `wa_message_id`,
+que cambia con la cuenta). Los dos grupos están en las cuentas personal y
+professional; se prefiere la fila de professional. Así cada mensaje cuenta una
+vez también en el «Resumen de ayer» y en los últimos mensajes de la ficha.
 
 El repaso arranca solo cuando en Madrid pasan de las `SAUVAGE_PROBLEMS_RUN_HOUR`
 (0) y 20 minutos, y no repite un día ya hecho; también se puede lanzar a mano
@@ -95,9 +103,11 @@ con `POST /internal/problems/run {day?, auto?}` (protegido por
 hallazgos en `sauvage_problem_findings` (día, grupo, mensaje y autor, tipo,
 motivo, modelo y versión; únicos por día+grupo+mensaje+tipo). Si el modelo
 falla, el día queda `error` o `partial` y Hoy lo dice; sin la 066, falla en
-blando. Topes: `SAUVAGE_PROBLEMS_MAX_MESSAGES` (600 por grupo; si se corta,
-el repaso queda `partial`), `SAUVAGE_PROBLEMS_BATCH_SIZE` (30),
-`SAUVAGE_PROBLEMS_ENABLED` (por defecto sí).
+blando. Cada lote espera hasta 180 s (`callProblemsModel`) y hay hasta 3
+pasadas: la primera intenta todos los lotes y las siguientes solo reintentan
+los que fallan. Topes: `SAUVAGE_PROBLEMS_MAX_MESSAGES` (600 por grupo; si se
+corta, el repaso queda `partial`), `SAUVAGE_PROBLEMS_BATCH_SIZE` (10 en
+`k8s/base/sauvage-admin.yaml`), `SAUVAGE_PROBLEMS_ENABLED` (por defecto sí).
 
 **Aviso diario a Luca**: preparado y apagado. Con
 `SAUVAGE_PROBLEMS_NOTIFY_LUCA=true` (ausente o false = no envía) el worker
@@ -106,7 +116,8 @@ manda un único mensaje al chat `SAUVAGE_PROBLEMS_LUCA_CHAT_ID` (por defecto
 el envío falla, se registra y no bloquea el repaso. En producción no se envía
 nada hasta que el operador lo pida.
 
-En **Hoy** aparece el bloque «Problemas de ayer» con la hora del repaso: el
+En **Hoy** aparece el bloque «Problemas de ayer» con la hora del repaso y la
+línea «Lo revisa una IA y se le puede escapar alguno.»: el
 título de Hoy y el bloque cuentan solo los **problemas claros** (`problema`),
 por grupo (Sauvage Club / Verificados), cada uno con su tipo en palabras
 llanas, motivo, autor, mensaje y enlace al original (`https://t.me/c/…`). Los
@@ -133,6 +144,10 @@ rol `whatsappmcp`. La migración `062_sauvage_admin.sql` crea:
 - la `066_sauvage_problemas.sql` (S3) añade `sauvage_problem_runs` y
   `sauvage_problem_findings`, con `SELECT`, `INSERT`, `UPDATE` y `DELETE` y su
   secuencia para el mismo rol si ya existe.
+- la `067_sauvage_messages_once.sql` (S3) añade la vista `sauvage_messages_once`
+  (una fila por mensaje de Telegram y grupo; `DISTINCT ON` por
+  `split_part(conversation_id, 'tg_', 2)` y `telegram_message_id`, prefiriendo
+  la cuenta professional), con `SELECT` para el mismo rol si ya existe.
 
 El rol `sauvage_admin` **no lo crea la migración** (el rol de migraciones no
 tiene CREATEROLE). Lo crea el operador/security-local una vez, con una
