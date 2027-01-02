@@ -169,7 +169,7 @@ function problemsHtml(problems) {
     : `<div class="nota">${icon('check-circle')}<div>Ayer no hubo problemas claros.</div></div>`;
   const nDudosos = dudosos.length;
   const plegados = nDudosos
-    ? `<details class="problema-dudosos"><summary>${nDudosos === 1 ? '1 mensaje dudoso' : `${nDudosos} mensajes dudosos`}. Ver</summary><div class="pila">${porGrupo(dudosos)}</div></details>`
+    ? `<details class="problema-dudosos"><summary><span>${nDudosos === 1 ? '1 mensaje dudoso.' : `${nDudosos} mensajes dudosos.`}</span> <span class="enlace problema-ver"><span class="ver-cerrado">Ver</span><span class="ver-abierto">Ocultar</span></span></summary><div class="pila">${porGrupo(dudosos)}</div></details>`
     : '';
   return `<section class="pila">${titulo}${parcial}${sinClaros}${bloqueClaros}${plegados}</section>`;
 }

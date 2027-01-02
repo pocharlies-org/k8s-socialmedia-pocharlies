@@ -150,7 +150,8 @@ test('S3 web: solo dudosos → «Ayer no hubo problemas claros», título sin pr
   await withWeb({ store }, async ({ base, cookie }) => {
     const html = await (await fetch(`${base}/hoy`, { headers: { cookie } })).text();
     assert.match(html, /Ayer no hubo problemas claros/);
-    assert.match(html, /1 mensaje dudoso\. Ver/);
+    assert.match(html, /1 mensaje dudoso\./);
+    assert.match(html, /ver-cerrado">Ver</);
     assert.match(html, /<details class="problema-dudosos">/);
     assert.match(html, /Hoy no hay nada que revisar/);
     const antes = html.slice(0, html.indexOf('<details class="problema-dudosos">'));
@@ -169,7 +170,7 @@ test('S3 web: los problemas claros mandan; los dudosos no cambian el título y v
   await withWeb({ store }, async ({ base, cookie }) => {
     const html = await (await fetch(`${base}/hoy`, { headers: { cookie } })).text();
     assert.match(html, /Insulto o molestia/);
-    assert.match(html, /1 mensaje dudoso\. Ver/);
+    assert.match(html, /1 mensaje dudoso\./);
     const iClaro = html.indexOf('Insulto o molestia');
     const iDudoso = html.indexOf('<details class="problema-dudosos">');
     assert.ok(iClaro > -1 && iDudoso > iClaro, 'dudosos después de los claros');
