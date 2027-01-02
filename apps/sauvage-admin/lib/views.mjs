@@ -113,8 +113,13 @@ function cardPhotoAndName(userId, member) {
 
 function problemsHtml(problems) {
   if (!problems) return '';
-  const { day, dayLabel = 'Ayer', run = null, findings = [] } = problems;
-  const titulo = `<div><h2>Problemas de ayer</h2><p class="apoyo">${esc(dayLabel)}${run?.finishedAt ? ` · revisado a las ${esc(formatTimeMadrid(run.finishedAt))}` : ''}</p></div>`;
+  const { day, dayLabel = 'Ayer', run = null, findings = [], unavailable = false } = problems;
+  const etiquetaDia = dayLabel ? dayLabel[0].toUpperCase() + dayLabel.slice(1) : 'Ayer';
+  const hecho = run && run.status !== 'error' && run.status !== 'running' && run.finishedAt;
+  const titulo = `<div><h2>Problemas de ayer</h2><p class="apoyo">${esc(etiquetaDia)}${hecho ? ` · revisado a las ${esc(formatTimeMadrid(run.finishedAt))}` : ''}</p></div>`;
+  if (unavailable) {
+    return `<section class="pila">${titulo}<div class="nota ambar">${icon('warning')}<div>No se han podido cargar los problemas de ayer.</div></div></section>`;
+  }
   if (!run || run.status === 'running') {
     return `<section class="pila">${titulo}<div class="nota ambar">${icon('clock')}<div>El repaso de problemas de ayer todavía no se ha hecho.</div></div></section>`;
   }
@@ -123,7 +128,7 @@ function problemsHtml(problems) {
   }
   if (!findings.length) {
     const parcial = run.status === 'partial' ? '<p class="apoyo">El repaso no terminó entero; puede faltar algún mensaje.</p>' : '';
-    return `<section class="pila">${titulo}<div class="nota">${icon('check-circle')}<div>Ayer no se detectaron problemas en los dos grupos.${parcial}</div></div></section>`;
+    return `<section class="pila">${titulo}<div class="nota">${icon('check-circle')}<div>Ayer no se detectaron problemas en ninguno de los dos grupos.${parcial}</div></div></section>`;
   }
   const grupos = [
     { id: OPEN_CHAT_ID, nombre: 'Sauvage Club' },
@@ -141,12 +146,16 @@ function problemsHtml(problems) {
           const recorte = texto.length > 280 ? `${texto.slice(0, 277)}…` : texto;
           const link = tgLink(f.conversationId, f.telegramMessageId, f.topicId);
           const cuando = f.messageAt ? formatTimeMadrid(f.messageAt) : null;
-          return `<article class="tarjeta"><div class="pila">
-  <p><b>${esc(kindLabel(f.kind))}</b>${dudoso ? ' <span class="apoyo">· Para revisar</span>' : ''}</p>
-  <p class="apoyo">${esc(autor)}${cuando ? ` · ${esc(cuando)}` : ''}</p>
-  <blockquote class="apoyo">«${esc(recorte)}»</blockquote>
-  <p class="apoyo">${esc(f.reason || '')}</p>
-  ${link ? `<a class="enlace" href="${esc(link)}" target="_blank" rel="noopener">Ver el mensaje</a>` : ''}
+          const tipo = kindLabel(f.kind);
+          const cabecera = dudoso
+            ? `<b>Para revisar</b> <span class="apoyo">· Puede ser ${esc(tipo.toLowerCase())}</span>`
+            : `<b>${esc(tipo)}</b>`;
+          return `<article class="tarjeta problema"><div class="pila">
+  <p>${cabecera}</p>
+  <p class="apoyo problema-autor">${esc(autor)}${cuando ? ` · ${esc(cuando)}` : ''}</p>
+  <blockquote class="problema-cita">«${esc(recorte)}»</blockquote>
+  <p class="problema-motivo">${esc(f.reason || '')}</p>
+  ${link ? `<a class="enlace" href="${esc(link)}" target="_blank" rel="noopener">Ver el mensaje</a>` : '<p class="apoyo">Este mensaje no tiene enlace.</p>'}
 </div></article>`;
         })
         .join('');
@@ -180,13 +189,21 @@ export function hoyPage(d) {
 
   let tit;
   let cuerpo = '';
-  if (!lastPasada) {
+  const nProblemas = Array.isArray(problems?.findings) ? problems.findings.length : 0;
+  const conProblemas = nProblemas > 0 && !problems?.unavailable;
+  if (!lastPasada && !conProblemas) {
     tit = 'Todavía no hay nada';
     cuerpo = `<div class="nota">${icon('clock')}<div>El primer repaso se hace por la mañana. Aquí saldrá quién necesita una revisión.</div></div>`;
+  } else if (!lastPasada) {
+    tit = 'Hay problemas de ayer que revisar';
   } else {
     const personas = cards;
     const n = personas.length;
-    tit = n === 0 ? 'Hoy no hay nada que revisar' : n === 1 ? 'Hay una persona que revisar' : `Hay ${n} personas que revisar`;
+    tit = n === 0
+      ? conProblemas ? 'Hay problemas de ayer que revisar' : 'Hoy no hay nada que revisar'
+      : n === 1
+        ? conProblemas ? 'Hay una persona y problemas que revisar' : 'Hay una persona que revisar'
+        : conProblemas ? `Hay ${n} personas y problemas que revisar` : `Hay ${n} personas que revisar`;
     const viejo = lastPasadaToday
       ? ''
       : `<div class="nota ambar">${icon('clock')}<div><b>La revisión de fotos de hoy ha fallado o no se ha hecho.</b><p>Ves los datos del ${esc(formatDayMonthMadrid(lastPasada))}.</p></div></div>`;

@@ -69,7 +69,7 @@ test('S3 web: Hoy enseña problemas de ayer con prueba, tipo y enlace; los dudos
     assert.match(html, /Problemas de ayer/);
     assert.match(html, /revisado a las/);
     assert.match(html, /Insulto o molestia/);
-    assert.match(html, /Publicidad/);
+    assert.match(html, /Puede ser publicidad/);
     assert.match(html, /Para revisar/);
     assert.match(html, /Alguien Ejemplo/);
     assert.match(html, /Texto sintético de prueba/);
@@ -97,5 +97,29 @@ test('S3 web: Hoy dice cuándo no hay problemas, cuando falló y cuando no se hi
   await withWeb({ store }, async ({ base, cookie }) => {
     const html = await (await fetch(`${base}/hoy`, { headers: { cookie } })).text();
     assert.match(html, /El repaso de problemas de ayer todavía no se ha hecho/);
+  });
+});
+
+test('S3 web (UX): el título cuenta los problemas, la cita larga no se corta y un fallo de carga no se disfraza de «no se ha hecho»', async () => {
+  const store = new FakeStore();
+  seed(store);
+  store.problemRuns.set('2027-01-01', { day: '2027-01-01', status: 'ok', finishedAt: '2027-01-02T00:30:00Z', findings: 1 });
+  store.problemFindings.set('2027-01-01', [
+    finding({ messageText: 'https://ejemplo.invalid/' + 'a'.repeat(80) }),
+  ]);
+  await withWeb({ store }, async ({ base, cookie }) => {
+    const html = await (await fetch(`${base}/hoy`, { headers: { cookie } })).text();
+    assert.match(html, /Hay una persona y problemas que revisar/);
+    assert.doesNotMatch(html, /Hoy no hay nada que revisar/);
+    assert.match(html, /class="tarjeta problema"/);
+    assert.match(html, /class="problema-cita"/);
+  });
+  const broken = new FakeStore();
+  seed(broken);
+  broken.getProblemDay = async () => { throw new Error('sin tabla'); };
+  await withWeb({ store: broken }, async ({ base, cookie }) => {
+    const html = await (await fetch(`${base}/hoy`, { headers: { cookie } })).text();
+    assert.match(html, /No se han podido cargar los problemas de ayer/);
+    assert.doesNotMatch(html, /todavía no se ha hecho/);
   });
 });

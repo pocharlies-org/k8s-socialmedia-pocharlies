@@ -148,3 +148,6 @@ label{font-weight:700}
 .desk .botones.tres{grid-template-columns:repeat(3,1fr)}.desk .botones.tres>:first-child{grid-column:auto}
 
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+.problema,.problema *{overflow-wrap:anywhere}
+.problema-cita{margin:0;font-size:1.125rem;color:inherit;line-height:1.4}
+.problema-motivo{margin:0;color:inherit}
