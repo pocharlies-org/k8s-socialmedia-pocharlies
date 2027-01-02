@@ -811,6 +811,54 @@ export function createRouter(
   });
 
   /**
+   * POST /chats/:id/invite-create - Create a secondary invite link for one
+   * person with expiry (S4, INFRA-2502). Used by sauvage-admin only after an
+   * admin confirms «Dejar volver»; not the primary group link.
+   */
+  // CONTRACT: http.telegram-connector.chats-invite-create.v1
+  router.post(
+    '/chats/:id/invite-create',
+    chatParam,
+    (req, res, next): void => {
+      const raw = (req.body || {}) as { usageLimit?: unknown; expiresSeconds?: unknown };
+      const usageLimit = raw.usageLimit === undefined ? 1 : Number(raw.usageLimit);
+      const expiresSeconds = raw.expiresSeconds === undefined ? 86400 : Number(raw.expiresSeconds);
+      if (!Number.isInteger(usageLimit) || usageLimit < 1 || usageLimit > 100) {
+        res
+          .status(400)
+          .json({ error: 'usageLimit must be an integer 1..100', failureClass: 'invalid_request' });
+        return;
+      }
+      if (!Number.isInteger(expiresSeconds) || expiresSeconds < 60 || expiresSeconds > 604800) {
+        res.status(400).json({
+          error: 'expiresSeconds must be an integer 60..604800',
+          failureClass: 'invalid_request',
+        });
+        return;
+      }
+      res.locals.inviteCreate = { usageLimit, expiresInSeconds: expiresSeconds };
+      next();
+    },
+    requireSending,
+    (req, res): void => {
+      void (async () => {
+        try {
+          const opts = res.locals.inviteCreate as { usageLimit: number; expiresInSeconds: number };
+          const result = await client.createManagedChatInvite(req.params.id, opts);
+          res.json(result);
+        } catch (e) {
+          logger.error(`Error creating Telegram chat invite: ${String(e)}`);
+          const status = (e as { statusCode?: number }).statusCode === 400 ? 400 : 500;
+          res.status(status).json({
+            error: String(e),
+            ...(status === 400 ? { failureClass: 'invalid_request' } : {}),
+          });
+        }
+      })();
+    }
+  );
+
+  /**
    * Member moderation (INFRA-218 / INFRA-344). Ids are numeric, in the path
    * (chat) and the body (`user_id`); failures answer {error, failureClass,
    * code?, retry_after_s?, missing_right?}, never a 500 nor outcome_unknown.

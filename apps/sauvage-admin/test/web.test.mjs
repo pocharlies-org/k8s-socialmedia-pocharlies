@@ -1,35 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { createHmac } from 'node:crypto';
 import { createWebHandler } from '../lib/app.mjs';
-import { parseEnv } from '../lib/config.mjs';
 import { FakeStore } from './fake-store.mjs';
 import { LUCA_TELEGRAM_ID, DANI_TELEGRAM_ID, verifyInitData } from '../lib/verify-telegram.mjs';
-
-const BOT_TOKEN = '123456:TEST';
-const DANI = String(DANI_TELEGRAM_ID);
-
-function signInitData(user) {
-  const params = new URLSearchParams({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify(user) });
-  const lines = [...params.entries()].filter(([, v]) => v !== '').sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => `${k}=${v}`).join('\n');
-  const secret = createHmac('sha256', 'WebAppData').update(BOT_TOKEN).digest();
-  params.set('hash', createHmac('sha256', secret).update(lines).digest('hex'));
-  return params.toString();
-}
-
-function makeCfg(extra = {}) {
-  return {
-    ...parseEnv({
-      DATABASE_URL: 'postgres://x',
-      SAUVAGE_INTERNAL_TOKEN: 'interno',
-      SAUVAGE_ADMIN_COOKIE_NAME: 'sauvage_session',
-      SAUVAGE_ADMIN_COOKIE_SECURE: 'false',
-      SAUVAGE_ADMIN_ALLOWED_IDS: DANI,
-    }),
-    ...extra,
-  };
-}
+import { BOT_TOKEN, DANI, signInitData, makeWebCfg as makeCfg } from './web-helpers.mjs';
 
 function fakeWorker({ allow = true, initOk = true, photo = Buffer.from([0xff, 0xd8, 0xff]) } = {}) {
   const calls = [];

@@ -44,11 +44,14 @@ guarda en `sauvage_banned_snapshot`. La deducción de motivo usa LiteLLM local:
 egress de su NetworkPolicy limitado a `ns litellm:4000`). Si falla el modelo,
 la web enseña igualmente la ficha sin suposición.
 
-**Orden de despliegue**: la migración `063_sauvage_baneados.sql` viaja dentro
-de la imagen `whatsappmcp-mcp-server` (la aplica el Job PreSync
-`whatsapp-mcp-migrate`). Hay que fijar antes (o a la vez) el pin de
-`whatsappmcp-mcp-server` con la 063 y después el de `whatsappmcp-sauvage-admin`;
-si la web llega antes de la 063, `/baneados` da 500.
+**Orden de despliegue**: las migraciones `063_sauvage_baneados.sql` y
+`065_sauvage_decisiones.sql` viajan dentro de la imagen
+`whatsappmcp-mcp-server` (las aplica el Job PreSync `whatsapp-mcp-migrate`; la
+064 es de MSG-65). Hay que fijar antes (o a la vez) el pin de
+`whatsappmcp-mcp-server` con la 063 y la 065, después el de
+`whatsappmcp-telegram-connector` con `/invite-create` (y su professional) y por
+último el de `whatsappmcp-sauvage-admin`; si la web llega antes de la 063,
+`/baneados` da 500, y antes de la 065, las decisiones fallan.
 
 **Fotos**: el worker baja la foto con el mismo camino que la pasada
 (`professional` por id; si no, `personal` por @usuario y luego por id tras
@@ -112,6 +115,14 @@ TO sauvage_admin;
 GRANT SELECT, INSERT, DELETE ON sauvage_banned_snapshot TO sauvage_admin;
 GRANT USAGE, SELECT ON SEQUENCE
   sauvage_admin_access_log_id_seq, sauvage_admin_audit_id_seq
+TO sauvage_admin;
+-- Si la 065 ya estaba aplicada (o para repetir sus permisos):
+GRANT SELECT, INSERT, UPDATE ON sauvage_admin_decisions TO sauvage_admin;
+GRANT USAGE, SELECT ON SEQUENCE sauvage_admin_decisions_id_seq TO sauvage_admin;
+GRANT EXECUTE ON FUNCTION
+  sauvage_admin_add_savage_action(text, text, boolean, text),
+  sauvage_admin_moderation_open(text, text, text, text, text),
+  sauvage_admin_moderation_close(bigint, text, text)
 TO sauvage_admin;
 ```
 
@@ -204,7 +215,9 @@ Con sesión: `GET /hoy`, `GET /personas?filtro=todos|foto|presentacion|queda`,
 `POST /personas/baseline` (confirmación «Se quedan todos los de ahora»; exime en
 `sauvage_admin_exemptions` a los miembros actuales sin presentación y apunta
 quién lo decidió en `sauvage_admin_audit` y `sauvage_admin_settings`),
-`POST /logout`, `GET /foto/:userId` (proxy al worker, solo para miembros de la lista del
+`POST /decision/se-queda`, `GET|POST /decision/avisar`, `GET|POST /decision/echar`,
+`GET|POST /decision/dejar-volver`, `POST /decision/que-siga-fuera` (historia 4; todas
+piden CSRF, salvo el GET de confirmación), `POST /logout`, `GET /foto/:userId` (proxy al worker, solo para miembros de la lista del
 grupo verificado, con lista blanca jpeg/png/webp detectada por bytes y CSP
 `sandbox`; la foto no sale del cluster).
 
@@ -217,8 +230,8 @@ del registro sale de `X-Real-IP` (la fija Traefik en el edge), no de
 Worker (`Authorization: Bearer $SAUVAGE_INTERNAL_TOKEN`): `POST
 /internal/verify-login` (solo `method: "miniapp"`), `POST
 /internal/check-admin`, `POST /internal/members/refresh` (incluye el
-`menuButtons` del botón de menú), `GET /internal/photo/:userId`. `GET /health`
-libre.
+`menuButtons` del botón de menú), `POST /internal/decisions/decide`,
+`GET /internal/photo/:userId`. `GET /health` libre.
 
 ## Qué enseña la historia 1
 
@@ -235,6 +248,66 @@ libre.
   <quien>» (de `savage_actions`, única verdad de las decisiones de foto, y de la
   línea base de presentación). Filtros con contador. Botón «Se quedan todos los
   de ahora» solo para Luca o Dani, con página de confirmación.
+
+## Decisiones (historia 4, INFRA-2502)
+
+Nada sale ni se ejecuta sin que un admin toque el botón y lo confirme para esa
+persona. La única acción que solo guarda es «Se quedan todos los de ahora».
+La migración `065_sauvage_decisiones.sql` crea `sauvage_admin_decisions`
+(quién, cuándo, a quién, acción, motivos, texto, grupos, resultado y error) y
+tres funciones `SECURITY DEFINER` acotadas a los dos grupos de Sauvage para
+que el rol `sauvage_admin` pueda escribir en `savage_actions` y en
+`moderation_audit` (nunca acceso directo a las tablas crudas). Cada decisión
+se registra también en `sauvage_admin_audit`.
+
+- **Hoy** (`POST /decision/se-queda`, `GET/POST /decision/avisar`,
+  `GET/POST /decision/echar`): tarjetas con «Se queda», «Avisar» y «Echar».
+  «Se queda» guarda la excepción de foto en `savage_actions` (la única verdad
+  de las decisiones de foto) y la de presentación en
+  `sauvage_admin_exemptions`; no llama a Telegram y quita la tarjeta entera
+  (con todos sus motivos) y baja el número del título. Se puede cambiar con
+  «Cambiar» (aviso de resultado y Personas; acción `cambiar_se_queda`): quita
+  la excepción/exención y devuelve la persona a Hoy, con permiso. «Avisar» enseña el
+  texto exacto y editable antes de confirmar y lo manda por privado desde
+  @sauvageadminbot; si no se entrega, dice «No se le ha podido avisar.» y no
+  se marca como hecho. Una cuenta eliminada de Telegram no enseña «Avisar».
+  «Echar» enseña qué va a pasar, pide un motivo de la lista
+  («Sin foto o no se le ve la cara», …) y ofrece «Echar de los dos grupos» sin
+  marcar. Tras «Avisar» la tarjeta se esconde 7 días y vuelve con «Se le
+  avisó hace 7 días y sigue igual.»; no se avisa sola. Un «Echar» parcial deja
+  la tarjeta en Hoy, dice en qué grupo sigue y la confirmación apunta al grupo
+  que falta. Una «Se queda» de un admin que no sea Luca/Dani también se puede
+  cambiar; el candado va en Personas y la atribución de la exención usa el
+  actor real.
+- **Baneados** (`GET/POST /decision/dejar-volver`,
+  `POST /decision/que-siga-fuera`): la ficha ofrece «Dejar volver» y «Que
+  siga fuera». «Dejar volver» explica antes de confirmar que quita el bloqueo
+  pero no mete en el grupo ni avisa. El enlace no se crea ni se enseña antes
+  de confirmar: tras quitar el bloqueo, el worker pide al conector professional
+  `POST /api/v1/chats/:id/invite-create` (enlace secundario, de un solo uso y
+  24 h; nunca el fijo del grupo) por cada grupo donde lo quitó y lo guarda en
+  la decisión para que la ficha lo muestre copiable; la web no lo envía. Solo
+  quita el bloqueo donde consta el baneo, con `moderation_audit` abierto antes
+  y cerrado al aceptar el conector. Un resultado parcial dice en qué grupo
+  puede volver y en cuál sigue fuera, conserva el enlace bueno y deja «Dejar
+  volver» para el que falta; si la persona vuelve a ser expulsada después, la
+  ficha muestra los botones otra vez (no «Ya puede volver»). «Que siga fuera»
+  solo guarda el no. La ficha muestra el resultado.
+- **Última palabra**: si la última decisión relevante es de Luca o Dani, otro
+  admin no ve la tarjeta en Hoy y en Personas ve el candado («Lo decidió Luca.
+  Solo Luca o Dani pueden cambiarlo.»); el worker rechaza la acción
+  (`locked_last_word`). Luca y Dani sí pueden cambiarla. El candado también se
+  aplica a las excepciones heredadas de `savage_actions`.
+- **Sin dobles**: el worker toma un advisory lock de Postgres por persona y
+  acción; dos clics, una recarga o dos admins a la vez se serializan y el
+  segundo recibe la decisión del primero (`duplicate: true`) sin volver a
+  llamar a Telegram. Un aviso no se repite dentro de los 7 días; un «dejar
+  volver» ya hecho no repite unbans ni crea otro enlace aunque la instantánea
+  siga vieja; un «echar» parcial reintenta solo el grupo pendiente.
+- **Rutas internas del worker** (`POST /internal/decisions/decide`, con
+  `SAUVAGE_INTERNAL_TOKEN`): la web solo manda la petición después del POST
+  confirmado; el worker valida permiso, candado, destinatario y campos antes
+  de tocar Telegram.
 
 ## Pruebas
 
@@ -291,8 +364,6 @@ y no tocan nada existente.
 - S2 (`INFRA-2500`): Baneados; instantánea diaria `sauvage_banned_snapshot`
   (migración 063) y deducción de motivo con LiteLLM cuando no hay motivo guardado.
 - S3 (`INFRA-2501`): detección diaria de problemas con modelo local.
-- S4 (`INFRA-2502`): botones de decisión, acciones ejecutadas por el worker
-  (solo con decisiones guardadas de admin con permiso) y auditoría.
 - S5 (`INFRA-2503`): preguntar a la IA (bot «Sauvage web»).
 - S6 (`INFRA-2504`): retención y borrado de lo antiguo (accesos, etc.),
   revisión de permisos de punta a punta, usabilidad en móvil real y aviso diario

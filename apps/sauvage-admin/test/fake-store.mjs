@@ -17,6 +17,25 @@ export class FakeStore {
     this.bannedSnapshots = [];
     this.moderation = [];
     this.userMessages = [];
+    this.decisions = [];
+    this.nextDecisionId = 1;
+    this.savageActionLog = [];
+    this.moderationCalls = [];
+    this.advisoryLocks = new Map();
+  }
+
+  async withAdvisoryLock(key, fn) {
+    const k = String(key);
+    const prev = this.advisoryLocks.get(k) || Promise.resolve();
+    let release;
+    const gate = new Promise(r => { release = r; });
+    this.advisoryLocks.set(k, prev.then(() => gate));
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
   }
 
   async createSession(s) {
@@ -94,7 +113,7 @@ export class FakeStore {
     return { count: memberIds.length, inserted };
   }
   async replaceMembers(list) {
-    this.members = new Map(list.map(m => [m.id, { user_id: m.id, display_name: m.displayName, username: m.username, is_bot: m.isBot, is_admin: m.isAdmin, fetched_at: new Date() }]));
+    this.members = new Map(list.map(m => [m.id, { user_id: m.id, display_name: m.displayName, username: m.username, is_bot: m.isBot, is_admin: m.isAdmin, is_deleted: Boolean(m.isDeleted), fetched_at: new Date() }]));
     this.fetchedAt = new Date();
   }
 
@@ -138,5 +157,79 @@ export class FakeStore {
   }
   async getLastMessagesForUser(userId, limit = 10) {
     return this.userMessages.filter(m => String(m.userId) === String(userId)).slice(0, limit);
+  }
+
+  async getDecisionsFor(ids) {
+    const out = new Map();
+    for (const id of ids.map(String)) {
+      out.set(id, this.decisions.filter(d => String(d.target_user_id) === id).slice().sort((a, b) => (Date.parse(a.at) - Date.parse(b.at)) || (a.id - b.id)));
+    }
+    for (const [id, list] of out) if (!list.length) out.delete(id);
+    return out;
+  }
+  async getDecisionsByAction(actions = []) {
+    return this.decisions
+      .filter(d => actions.includes(d.action))
+      .slice()
+      .sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || Number(a.id) - Number(b.id));
+  }
+  async createDecision({ actorId, actorName = null, actorUsername = null, targetUserId, action, kinds = [], reason = null, text = null, chatIds = [] }) {
+    const d = {
+      id: this.nextDecisionId++,
+      at: new Date().toISOString(),
+      actor_id: Number(actorId),
+      actor_name: actorName,
+      actor_username: actorUsername,
+      target_user_id: String(targetUserId),
+      action,
+      kinds: [...kinds],
+      reason,
+      text,
+      chat_ids: [...chatIds],
+      outcome: 'pending',
+      error: null,
+      detail: {},
+    };
+    this.decisions.push(d);
+    return d;
+  }
+  async updateDecision(id, { outcome, error = null, detail = {}, chatIds = null }) {
+    const d = this.decisions.find(x => x.id === id);
+    if (!d) return;
+    d.outcome = outcome;
+    d.error = error;
+    d.detail = detail;
+    if (chatIds) d.chat_ids = chatIds;
+    d.updated_at = new Date().toISOString();
+  }
+  async addSavageAction({ userId, action, confirmed = false, motivo = null }) {
+    const id = String(userId);
+    const row = { user_id: id, action, at: new Date().toISOString(), confirmed: Boolean(confirmed), motivo };
+    if (!this.actions.has(id)) this.actions.set(id, []);
+    this.actions.get(id).push(row);
+    this.savageActionLog.push(row);
+  }
+  async deletePresentationExemption(userId) {
+    const id = String(userId);
+    this.exemptions = this.exemptions.filter(e => !(String(e.user_id) === id && e.kind === 'presentacion'));
+  }
+  async addPresentationExemption({ userId, reason, actorId }) {
+    const id = String(userId);
+    const i = this.exemptions.findIndex(e => String(e.user_id) === id && e.kind === 'presentacion');
+    const row = { user_id: id, kind: 'presentacion', reason, created_by: actorId, created_at: new Date().toISOString() };
+    if (i >= 0) this.exemptions[i] = row;
+    else this.exemptions.push(row);
+  }
+  async moderationOpen({ actor, chatId, targetUserId, action, reason = null }) {
+    const id = this.moderationCalls.length + 1;
+    this.moderationCalls.push({ id, actor, chatId: String(chatId), targetUserId: String(targetUserId), action, reason, outcome: 'pending' });
+    return id;
+  }
+  async moderationClose({ id, outcome, telegramError = null }) {
+    const row = this.moderationCalls.find(r => r.id === id);
+    if (row) {
+      row.outcome = outcome;
+      row.telegramError = telegramError;
+    }
   }
 }

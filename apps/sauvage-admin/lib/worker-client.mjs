@@ -53,6 +53,11 @@ export class WorkerClient {
     }
   }
 
+  async decide(payload) {
+    const r = await this.call('/internal/decisions/decide', { body: payload, timeoutMs: 30000 });
+    return { status: r.status, json: r.json };
+  }
+
   async getPhoto(userId) {
     const res = await fetchWithTimeout(
       `${this.baseUrl}/internal/photo/${encodeURIComponent(userId)}`,
