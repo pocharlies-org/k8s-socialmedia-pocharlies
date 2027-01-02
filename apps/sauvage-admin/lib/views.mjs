@@ -128,7 +128,7 @@ function problemsHtml(problems) {
   }
   if (!findings.length) {
     const parcial = run.status === 'partial' ? '<p class="apoyo">El repaso no terminó entero; puede faltar algún mensaje.</p>' : '';
-    return `<section class="pila">${titulo}<div class="nota">${icon('check-circle')}<div>Ayer no se detectaron problemas en ninguno de los dos grupos.${parcial}</div></div></section>`;
+    return `<section class="pila">${titulo}${parcial}<div class="nota">${icon('check-circle')}<div>Ayer no se detectaron problemas en ninguno de los dos grupos.</div></div></section>`;
   }
   const grupos = [
     { id: OPEN_CHAT_ID, nombre: 'Sauvage Club' },
@@ -147,8 +147,9 @@ function problemsHtml(problems) {
           const link = tgLink(f.conversationId, f.telegramMessageId, f.topicId);
           const cuando = f.messageAt ? formatTimeMadrid(f.messageAt) : null;
           const tipo = kindLabel(f.kind);
+          const etiquetaDudoso = tipo.toLowerCase() === 'otro' ? 'otro problema' : tipo.toLowerCase();
           const cabecera = dudoso
-            ? `<b>Para revisar</b> <span class="apoyo">· Puede ser ${esc(tipo.toLowerCase())}</span>`
+            ? `<b>Para revisar</b> <span class="apoyo">· Puede ser ${esc(etiquetaDudoso)}</span>`
             : `<b>${esc(tipo)}</b>`;
           return `<article class="tarjeta problema"><div class="pila">
   <p>${cabecera}</p>
@@ -191,6 +192,7 @@ export function hoyPage(d) {
   let cuerpo = '';
   const nProblemas = Array.isArray(problems?.findings) ? problems.findings.length : 0;
   const conProblemas = nProblemas > 0 && !problems?.unavailable;
+  const repasoFalta = Boolean(problems) && (problems.unavailable || !problems.run || problems.run.status === 'error' || problems.run.status === 'running');
   if (!lastPasada && !conProblemas) {
     tit = 'Todavía no hay nada';
     cuerpo = `<div class="nota">${icon('clock')}<div>El primer repaso se hace por la mañana. Aquí saldrá quién necesita una revisión.</div></div>`;
@@ -200,7 +202,7 @@ export function hoyPage(d) {
     const personas = cards;
     const n = personas.length;
     tit = n === 0
-      ? conProblemas ? 'Hay problemas de ayer que revisar' : 'Hoy no hay nada que revisar'
+      ? conProblemas ? 'Hay problemas de ayer que revisar' : repasoFalta ? 'Falta el repaso de problemas de ayer' : 'Hoy no hay nada que revisar'
       : n === 1
         ? conProblemas ? 'Hay una persona y problemas que revisar' : 'Hay una persona que revisar'
         : conProblemas ? `Hay ${n} personas y problemas que revisar` : `Hay ${n} personas que revisar`;

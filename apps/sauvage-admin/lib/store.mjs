@@ -514,7 +514,7 @@ export class Store {
        ON CONFLICT (day) DO UPDATE
          SET status = 'running', started_at = now(), finished_at = NULL, model = EXCLUDED.model,
              prompt_version = EXCLUDED.prompt_version, total_messages = EXCLUDED.total_messages,
-             classified_messages = 0, findings = 0, error = NULL, notified_at = NULL`,
+             classified_messages = 0, findings = 0, error = NULL`,
       [String(day), model, promptVersion, Number(totalMessages) || 0]
     );
   }

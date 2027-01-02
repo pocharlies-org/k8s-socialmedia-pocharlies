@@ -94,7 +94,7 @@ async function withWorker({ cfg = makeCfgProblems(), store = makeStore(), env = 
   const base = `http://127.0.0.1:${server.address().port}`;
   const post = (path, body) => fetch(`${base}${path}`, { method: 'POST', headers: { Authorization: `Bearer ${INTERNAL}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   try {
-    await fn({ post, store, env });
+    await fn({ post, store, env, base });
   } finally {
     await new Promise(r => server.close(r));
   }
@@ -216,5 +216,15 @@ test('S3 worker: límite de mensajes por grupo marca el repaso como parcial', as
     assert.equal(j.status, 'partial');
     assert.equal(j.truncated, true);
     assert.equal(j.total, 2);
+  });
+});
+
+test('S3 worker: /internal/problems/run sin Bearer es 401 y no ejecuta nada', async () => {
+  const store = makeStore();
+  const env = fakeEnv();
+  await withWorker({ store, env }, async ({ base }) => {
+    const r = await fetch(`${base}/internal/problems/run`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ day: '2027-01-01' }) });
+    assert.equal(r.status, 401);
+    assert.equal(env.calls.filter(c => String(c.url || '').includes('/chat/completions')).length, 0);
   });
 });

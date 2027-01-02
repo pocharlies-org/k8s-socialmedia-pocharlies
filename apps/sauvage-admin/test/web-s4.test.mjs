@@ -42,6 +42,7 @@ function seedStore(store) {
   ]);
   store.presenters = new Set();
   store.exemptions = [];
+  store.problemRuns = new Map([['2026-12-31', { day: '2026-12-31', status: 'ok', finishedAt: '2027-01-01T00:30:00Z', findings: 0 }]]);
   store.bannedSnapshots = [{
     snapshot_at: new Date('2027-01-01T07:00:00Z'),
     chatId: VERIFIED,

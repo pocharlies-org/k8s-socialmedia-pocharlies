@@ -123,3 +123,18 @@ test('S3 web (UX): el título cuenta los problemas, la cita larga no se corta y 
     assert.doesNotMatch(html, /todavía no se ha hecho/);
   });
 });
+
+test('S3 web: el texto del mensaje y el motivo se escapan (sin XSS)', async () => {
+  const store = new FakeStore();
+  seed(store);
+  store.problemRuns.set('2027-01-01', { day: '2027-01-01', status: 'ok', finishedAt: '2027-01-02T00:30:00Z', findings: 1 });
+  store.problemFindings.set('2027-01-01', [
+    finding({ messageText: '<script>alert(1)</script>', reason: '<img src=x onerror=alert(2)>', senderName: '<b>Autor</b>' }),
+  ]);
+  await withWeb({ store }, async ({ base, cookie }) => {
+    const html = await (await fetch(`${base}/hoy`, { headers: { cookie } })).text();
+    assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);
+    assert.doesNotMatch(html, /<img src=x onerror=/);
+    assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  });
+});
