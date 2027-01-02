@@ -510,6 +510,10 @@ images:
   # v1.3.320 (INFRA-2500 S2): pantalla Baneados (instantánea diaria, motivo o suposición IA),
   # arreglo de fotos (fallback personal, cola, reintento, caché, distinción 404/fallo) y aviso
   # de revisión fallida en Hoy. Digest comprobado en Harbor (crane digest).
+  # INFRA-2502 (S4): v1.3.320 -> v1.3.324 (Release Production run 53229565283, deploy/prod@9ccfdfc2, GREEN):
+  # decisiones de admin (Se queda, Avisar, Echar, Dejar volver, Que siga fuera), ficha con estado parcial,
+  # enlaces de un solo uso tras confirmar y candado de última palabra. Va después del pin de mcp-server
+  # (065 aplicada) y del de telegram-connector (/invite-create). Digest comprobado en Harbor (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-sauvage-admin
-    newTag: v1.3.320
-    digest: sha256:7dc39abf95d1f7466e58aa4f65f6063acf53eaaeebbf91c04baf159d5753c9a5
+    newTag: v1.3.324
+    digest: sha256:5177a5ab5504f79fedea67fb9404534b428affb92c34dc35b1bacf1573e74c51
