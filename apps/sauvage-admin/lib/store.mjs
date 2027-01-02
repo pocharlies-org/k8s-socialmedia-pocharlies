@@ -528,10 +528,22 @@ export class Store {
     );
   }
 
-  async replaceProblemFindings({ day, findings = [] }) {
+  async _tx(fn) {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
+      await fn(client);
+      await client.query('COMMIT');
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+
+  async replaceProblemFindings({ day, findings = [] }) {
+    await this._tx(async (client) => {
       await client.query(`DELETE FROM sauvage_problem_findings WHERE day = $1::date`, [String(day)]);
       for (const f of findings) {
         await client.query(
@@ -548,13 +560,7 @@ export class Store {
           ]
         );
       }
-      await client.query('COMMIT');
-    } catch (e) {
-      await client.query('ROLLBACK').catch(() => {});
-      throw e;
-    } finally {
-      client.release();
-    }
+    });
   }
 
   async getProblemDay(day) {
