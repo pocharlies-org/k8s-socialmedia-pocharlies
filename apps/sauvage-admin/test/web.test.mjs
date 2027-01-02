@@ -330,9 +330,12 @@ test('web: logo oficial y colores negros y rojos de la web de Sauvage', async ()
 test('S6: todas las páginas con sesión llevan noindex (cabecera y meta) y sin caché', async () => {
   await withWeb({}, async ({ base, store }) => {
     seedStore(store);
+    store.bannedSnapshots = [
+      { snapshot_at: '2027-01-01T06:00:00Z', chatId: '-1003365295248', userId: '501', username: 'spamero', displayName: 'Persona Uno', kickedById: '900', kickedByName: 'Admin Ejemplo', kickedAt: '2026-12-30T10:00:00Z' },
+    ];
     const { cookie } = await login(base);
     assert.ok(cookie);
-    for (const p of ['/hoy', '/personas', '/baneados']) {
+    for (const p of ['/hoy', '/personas', '/baneados', '/baneados?ver=501', '/decision/avisar?userId=10', '/decision/echar?userId=10', '/decision/dejar-volver?ver=501']) {
       const r = await fetch(`${base}${p}`, { headers: { cookie }, redirect: 'manual' });
       assert.equal(r.status, 200, p);
       assert.match(r.headers.get('x-robots-tag') || '', /noindex/, `${p} cabecera`);

@@ -1172,7 +1172,9 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
     retentionInFlight = true;
     try {
       const r = await purgeOld({ store, cfg, now: now(), tz: cfg.timezone, log });
-      retentionDay = day;
+      // Si falta la instantánea de hoy (o alguna tabla falló) el día no se da por hecho:
+      // el siguiente intento (timer de 6 h o tras refrescar baneados) lo repite.
+      if (r.skipped.banned !== 'snapshot_missing' && !Object.keys(r.errors).length) retentionDay = day;
       log.log(`retención ${day}: borrado ${JSON.stringify(r.deleted)} saltado ${JSON.stringify(r.skipped)}${Object.keys(r.errors).length ? ` errores ${JSON.stringify(r.errors)}` : ''}`);
       return { ok: true, ...r };
     } finally {

@@ -111,6 +111,26 @@ test('S6 worker: la purga corre una vez al día; force la repite; sin token 401'
   });
 });
 
+test('S6 worker: si falta la instantánea de baneados el día no se da por hecho y se reintenta', async () => {
+  const store = new FakeStore();
+  store.bannedFresh = false;
+  await withWorker({ store }, async ({ post }) => {
+    const r1 = await (await post('/internal/retention/purge')).json();
+    assert.equal(r1.skipped.banned, 'snapshot_missing');
+    assert.equal(store.purgeCalls.filter(c => c[0] === 'banned').length, 0);
+    // Llega la instantánea buena: el siguiente intento del día ya puede purgar baneados.
+    store.bannedFresh = true;
+    const r2 = await (await post('/internal/retention/purge')).json();
+    assert.equal(r2.ok, true);
+    assert.equal(r2.deleted.banned, 4);
+    assert.equal(store.purgeCalls.filter(c => c[0] === 'banned').length, 1);
+    // Y con el día ya hecho, no se repite.
+    const r3 = await (await post('/internal/retention/purge')).json();
+    assert.equal(r3.skipped, 'already');
+    assert.equal(store.purgeCalls.filter(c => c[0] === 'banned').length, 1);
+  });
+});
+
 test('S6 worker: apagada por env no purga nada', async () => {
   const store = new FakeStore();
   await withWorker({ store, cfg: makeCfgRetention({ retentionEnabled: false }) }, async ({ post }) => {

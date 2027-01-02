@@ -449,9 +449,9 @@ Criterio 11 de la épica: sin acceso público, sin indexar, con registro de acce
 
 **Permisos de punta a punta**: `sauvage_admin` solo lee las vistas filtradas por los dos grupos (`sauvage_messages`, `sauvage_messages_once`, `sauvage_verdicts`, `sauvage_latest_verdicts`, `sauvage_actions`, `sauvage_pasadas`, `sauvage_moderation_audit`) y escribe en sus tablas propias; leer otro chat o una tabla cruda da `permission denied` (prueba en `test/migration-role.test.mjs`, que corre con Postgres en CI). Las fotos viven en una caché en memoria del worker (≤ 16 MiB, 24 h) y el proxy de la web solo sirve jpeg/png/webp con `CSP sandbox`; los mensajes se leen de las vistas.
 
-**Sin indexar**: `X-Robots-Tag: noindex, nofollow, noarchive, nosnippet` y `<meta name="robots" content="noindex…">` en todas las páginas, `robots.txt` con `Disallow: /`. Sin caché (`Cache-Control: no-store`).
+**Sin indexar**: `X-Robots-Tag: noindex, nofollow, noarchive, nosnippet` en todas las respuestas de la web y `<meta name="robots" content="noindex…">` en todas las páginas que se sirven completas (las de «no encontrado» llevan solo la cabecera), `robots.txt` con `Disallow: /`. Sin caché (`Cache-Control: no-store`).
 
-**Prueba de usabilidad en móvil real (criterio 3)**: la hace `bot:qa-movil` sobre una copia estática de la web con datos inventados (sin Telegram y sin tocar producción). Guion y copia: `docs/sauvage-admin-movil.md` (tareas sin pistas: decir que alguien se queda, avisar a alguien, averiguar quién echó a una persona y por qué, dejar volver a alguien y ver qué problemas hubo ayer).
+**Prueba de usabilidad en móvil real (criterio 10)**: la hace `bot:qa-movil` sobre una copia estática de la web con datos inventados (sin Telegram y sin tocar producción). Guion: `docs/sauvage-admin-movil.md` (cinco tareas contadas como situaciones, sin las palabras de los botones: avisar a alguien, decir que alguien se queda, averiguar quién echó a una persona y por qué, dejar volver a alguien y ver qué problemas hubo ayer).
 
 **Aviso diario a Luca**: preparado y apagado en producción (`SAUVAGE_PROBLEMS_NOTIFY_LUCA=false`; enviar exige encenderlo por GitOps). Con el aviso encendido manda un único mensaje al día por el conector con el resumen de los problemas claros y dudosos; un fallo se registra y no bloquea; relanzarlo el mismo día no lo repite (`notified_at`).
 

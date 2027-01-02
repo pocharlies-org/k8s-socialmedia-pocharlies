@@ -682,7 +682,7 @@ export class Store {
              )
            LIMIT $3)`,
       [before, chats.map(String)],
-      { ...opts, batchParamAt: 3 }
+      opts
     );
   }
 }
