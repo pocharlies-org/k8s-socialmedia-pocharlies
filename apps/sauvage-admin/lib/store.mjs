@@ -465,4 +465,133 @@ export class Store {
   async moderationClose({ id, outcome, telegramError = null }) {
     await this.q(`SELECT sauvage_admin_moderation_close($1, $2, $3)`, [id, outcome, telegramError]);
   }
+
+  // ---- Problemas de los dos grupos (S3, migración 066) ----
+  async getProblemMessages({ start, end }) {
+    const { rows } = await this.q(
+      `SELECT id, conversation_id, wa_message_id, telegram_message_id, topic_id, sender_wa_id, sender_name,
+              content, wa_timestamp, message_type, is_deleted
+         FROM sauvage_messages
+        WHERE wa_timestamp >= $1 AND wa_timestamp < $2
+          AND message_type = 'TEXT'
+          AND is_deleted = false
+          AND (topic_id IS NULL OR topic_id = '')
+          AND coalesce(trim(content), '') <> ''
+        ORDER BY conversation_id, wa_timestamp, id`,
+      [start, end]
+    );
+    return rows;
+  }
+
+  async getProblemRun(day) {
+    const { rows } = await this.q(
+      `SELECT to_char(day, 'YYYY-MM-DD') AS day, status, started_at, finished_at, model, prompt_version,
+              total_messages, classified_messages, findings, error, notified_at
+         FROM sauvage_problem_runs WHERE day = $1::date`,
+      [String(day)]
+    );
+    const r = rows[0];
+    if (!r) return null;
+    return {
+      day: r.day,
+      status: r.status,
+      startedAt: r.started_at ? new Date(r.started_at).toISOString() : null,
+      finishedAt: r.finished_at ? new Date(r.finished_at).toISOString() : null,
+      model: r.model,
+      promptVersion: r.prompt_version,
+      totalMessages: Number(r.total_messages || 0),
+      classifiedMessages: Number(r.classified_messages || 0),
+      findings: Number(r.findings || 0),
+      error: r.error,
+      notifiedAt: r.notified_at ? new Date(r.notified_at).toISOString() : null,
+    };
+  }
+
+  async beginProblemRun({ day, model, promptVersion, totalMessages = 0 }) {
+    await this.q(
+      `INSERT INTO sauvage_problem_runs (day, status, started_at, finished_at, model, prompt_version, total_messages, classified_messages, findings, error, notified_at)
+       VALUES ($1::date, 'running', now(), NULL, $2, $3, $4, 0, 0, NULL, NULL)
+       ON CONFLICT (day) DO UPDATE
+         SET status = 'running', started_at = now(), finished_at = NULL, model = EXCLUDED.model,
+             prompt_version = EXCLUDED.prompt_version, total_messages = EXCLUDED.total_messages,
+             classified_messages = 0, findings = 0, error = NULL, notified_at = NULL`,
+      [String(day), model, promptVersion, Number(totalMessages) || 0]
+    );
+  }
+
+  async finishProblemRun({ day, status, classifiedMessages = 0, findings = 0, error = null }) {
+    await this.q(
+      `UPDATE sauvage_problem_runs
+          SET status = $2, finished_at = now(), classified_messages = $3, findings = $4, error = $5
+        WHERE day = $1::date`,
+      [String(day), status, Number(classifiedMessages) || 0, Number(findings) || 0, error ? String(error).slice(0, 500) : null]
+    );
+  }
+
+  async replaceProblemFindings({ day, findings = [] }) {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(`DELETE FROM sauvage_problem_findings WHERE day = $1::date`, [String(day)]);
+      for (const f of findings) {
+        await client.query(
+          `INSERT INTO sauvage_problem_findings
+             (day, conversation_id, message_id, wa_message_id, telegram_message_id, topic_id, sender_wa_id, sender_name,
+              message_text, message_at, kind, verdict, reason, model, prompt_version)
+           VALUES ($1::date, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+           ON CONFLICT (day, conversation_id, message_id, kind) DO UPDATE
+             SET verdict = EXCLUDED.verdict, reason = EXCLUDED.reason, model = EXCLUDED.model,
+                 prompt_version = EXCLUDED.prompt_version, message_text = EXCLUDED.message_text, created_at = now()`,
+          [
+            String(day), f.conversationId, String(f.messageId), f.waMessageId, f.telegramMessageId, f.topicId,
+            f.senderWaId, f.senderName, f.messageText, f.messageAt, f.kind, f.verdict, f.reason, f.model, f.promptVersion,
+          ]
+        );
+      }
+      await client.query('COMMIT');
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
+  }
+
+  async getProblemDay(day) {
+    const run = await this.getProblemRun(day);
+    if (!run) return { run: null, findings: [] };
+    const { rows } = await this.q(
+      `SELECT id, to_char(day, 'YYYY-MM-DD') AS day, conversation_id, message_id, wa_message_id, telegram_message_id,
+              topic_id, sender_wa_id, sender_name, message_text, message_at, kind, verdict, reason, model, prompt_version
+         FROM sauvage_problem_findings
+        WHERE day = $1::date
+        ORDER BY conversation_id, message_at, id`,
+      [String(day)]
+    );
+    return {
+      run,
+      findings: rows.map(r => ({
+        id: Number(r.id),
+        day: r.day,
+        conversationId: r.conversation_id,
+        messageId: String(r.message_id),
+        waMessageId: r.wa_message_id,
+        telegramMessageId: r.telegram_message_id,
+        topicId: r.topic_id,
+        senderWaId: r.sender_wa_id,
+        senderName: r.sender_name,
+        messageText: r.message_text,
+        messageAt: r.message_at ? new Date(r.message_at).toISOString() : null,
+        kind: r.kind,
+        verdict: r.verdict,
+        reason: r.reason,
+        model: r.model,
+        promptVersion: r.prompt_version,
+      })),
+    };
+  }
+
+  async markProblemRunNotified(day) {
+    await this.q(`UPDATE sauvage_problem_runs SET notified_at = now() WHERE day = $1::date`, [String(day)]);
+  }
 }

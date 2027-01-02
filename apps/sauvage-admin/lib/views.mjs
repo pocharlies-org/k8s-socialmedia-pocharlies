@@ -3,7 +3,8 @@
 // Todo lo que viene de Telegram o de los grupos se escapa siempre.
 import { escapeHtml as esc } from './security.mjs';
 import { icon } from './icons.mjs';
-import { formatDateTimeMadrid, formatDateTimeYearMadrid, formatTimeMadrid, formatDayMonthMadrid, exemptionActorLabel, isDeletedMember, ECHAR_MOTIVES } from './decisions.mjs';
+import { formatDateTimeMadrid, formatDateTimeYearMadrid, formatTimeMadrid, formatDayMonthMadrid, exemptionActorLabel, isDeletedMember, ECHAR_MOTIVES, VERIFIED_CHAT_ID, OPEN_CHAT_ID } from './decisions.mjs';
+import { kindLabel } from './problems.mjs';
 
 const TABS = [
   { key: 'hoy', label: 'Hoy', icon: 'sun' },
@@ -110,8 +111,54 @@ function cardPhotoAndName(userId, member) {
   return `<div class="quien">${photoDiv(userId, member)}<div><h2 class="nombre">${esc(name)}</h2><p class="apoyo">Verificados</p></div></div>`;
 }
 
+function problemsHtml(problems) {
+  if (!problems) return '';
+  const { day, dayLabel = 'Ayer', run = null, findings = [] } = problems;
+  const titulo = `<div><h2>Problemas de ayer</h2><p class="apoyo">${esc(dayLabel)}${run?.finishedAt ? ` · revisado a las ${esc(formatTimeMadrid(run.finishedAt))}` : ''}</p></div>`;
+  if (!run || run.status === 'running') {
+    return `<section class="pila">${titulo}<div class="nota ambar">${icon('clock')}<div>El repaso de problemas de ayer todavía no se ha hecho.</div></div></section>`;
+  }
+  if (run.status === 'error') {
+    return `<section class="pila">${titulo}<div class="nota ambar">${icon('warning')}<div>El repaso de problemas de ayer falló. No hay resultados.</div></div></section>`;
+  }
+  if (!findings.length) {
+    const parcial = run.status === 'partial' ? '<p class="apoyo">El repaso no terminó entero; puede faltar algún mensaje.</p>' : '';
+    return `<section class="pila">${titulo}<div class="nota">${icon('check-circle')}<div>Ayer no se detectaron problemas en los dos grupos.${parcial}</div></div></section>`;
+  }
+  const grupos = [
+    { id: OPEN_CHAT_ID, nombre: 'Sauvage Club' },
+    { id: VERIFIED_CHAT_ID, nombre: 'Verificados' },
+  ];
+  const bloque = grupos
+    .map(g => {
+      const lista = findings.filter(f => String(f.conversationId || '').includes(g.id));
+      if (!lista.length) return '';
+      const filas = lista
+        .map(f => {
+          const dudoso = f.verdict === 'dudoso';
+          const autor = f.senderName || 'alguien';
+          const texto = String(f.messageText || '').replace(/\s+/g, ' ').trim();
+          const recorte = texto.length > 280 ? `${texto.slice(0, 277)}…` : texto;
+          const link = tgLink(f.conversationId, f.telegramMessageId, f.topicId);
+          const cuando = f.messageAt ? formatTimeMadrid(f.messageAt) : null;
+          return `<article class="tarjeta"><div class="pila">
+  <p><b>${esc(kindLabel(f.kind))}</b>${dudoso ? ' <span class="apoyo">· Para revisar</span>' : ''}</p>
+  <p class="apoyo">${esc(autor)}${cuando ? ` · ${esc(cuando)}` : ''}</p>
+  <blockquote class="apoyo">«${esc(recorte)}»</blockquote>
+  <p class="apoyo">${esc(f.reason || '')}</p>
+  ${link ? `<a class="enlace" href="${esc(link)}" target="_blank" rel="noopener">Ver el mensaje</a>` : ''}
+</div></article>`;
+        })
+        .join('');
+      return `<div class="pila"><h3>${esc(g.nombre)}</h3>${filas}</div>`;
+    })
+    .join('');
+  const parcial = run.status === 'partial' ? '<p class="apoyo">El repaso no terminó entero; puede faltar algún mensaje.</p>' : '';
+  return `<section class="pila">${titulo}${bloque}${parcial}</section>`;
+}
+
 export function hoyPage(d) {
-  const { user, csrf, lastPasada, lastPasadaToday, stays, missingCount, baseline, yesterday, yesterdayDay, flash = null } = d;
+  const { user, csrf, lastPasada, lastPasadaToday, stays, missingCount, baseline, yesterday, yesterdayDay, flash = null, problems = null } = d;
   let cards = d.cards;
   if (!Array.isArray(cards)) {
     const byId = new Map();
@@ -187,7 +234,7 @@ export function hoyPage(d) {
     : '';
   const flashHtml = flash ? `<div class="nota ${flash.kind === 'error' ? 'roja' : ''}" role="${flash.kind === 'error' ? 'alert' : 'status'}">${icon(flash.kind === 'error' ? 'warning' : 'check-circle')}<div>${esc(flash.text)}${cambio}</div></div>` : '';
 
-  const body = `<div class="ancho pila gr"><header><h1 tabindex="-1">${esc(tit)}</h1><p class="apoyo">${sub}</p></header>${flashHtml}<div class="pila">${cuerpo}</div>${resumen}${privado}</div>`;
+  const body = `<div class="ancho pila gr"><header><h1 tabindex="-1">${esc(tit)}</h1><p class="apoyo">${sub}</p></header>${flashHtml}<div class="pila">${cuerpo}</div>${problemsHtml(problems)}${resumen}${privado}</div>`;
   return layout({ title: tit, body, user, current: 'hoy', csrf });
 }
 function verdictTag(verdict) {

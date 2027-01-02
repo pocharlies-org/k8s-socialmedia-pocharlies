@@ -5,8 +5,9 @@ Aplicación `apps/sauvage-admin` (Node 22 ESM + `pg`, sin framework). Sirve en
 las pantallas **Hoy**, **Personas** (el repaso de verificados y las personas
 sin foto / sin presentación) y **Baneados** (INFRA-2500: quién fue expulsado de
 los dos grupos, quién lo echó y cuándo, motivo guardado o suposición de la IA).
-Las historias siguientes añaden detección de problemas (INFRA-2501), decisiones
-(INFRA-2502), Preguntar (INFRA-2503) y privacidad/acabado (INFRA-2504).
+Decisiones (INFRA-2502) y problemas de los dos grupos (INFRA-2501) ya están;
+las historias siguientes añaden Preguntar (INFRA-2503) y privacidad/acabado
+(INFRA-2504).
 
 ## Dos procesos, una imagen
 
@@ -44,14 +45,16 @@ guarda en `sauvage_banned_snapshot`. La deducción de motivo usa LiteLLM local:
 egress de su NetworkPolicy limitado a `ns litellm:4000`). Si falla el modelo,
 la web enseña igualmente la ficha sin suposición.
 
-**Orden de despliegue**: las migraciones `063_sauvage_baneados.sql` y
-`065_sauvage_decisiones.sql` viajan dentro de la imagen
-`whatsappmcp-mcp-server` (las aplica el Job PreSync `whatsapp-mcp-migrate`; la
-064 es de MSG-65). Hay que fijar antes (o a la vez) el pin de
-`whatsappmcp-mcp-server` con la 063 y la 065, después el de
-`whatsappmcp-telegram-connector` con `/invite-create` (y su professional) y por
-último el de `whatsappmcp-sauvage-admin`; si la web llega antes de la 063,
-`/baneados` da 500, y antes de la 065, las decisiones fallan.
+**Orden de despliegue**: las migraciones `063_sauvage_baneados.sql`,
+`065_sauvage_decisiones.sql` y `066_sauvage_problemas.sql` viajan dentro de la
+imagen `whatsappmcp-mcp-server` (las aplica el Job PreSync
+`whatsapp-mcp-migrate`; la 064 es de MSG-65). Hay que fijar antes (o a la vez)
+el pin de `whatsappmcp-mcp-server` con las migraciones nuevas y después el de
+`whatsappmcp-sauvage-admin`; si la web llega antes de la 063, `/baneados` da
+500, antes de la 065 fallan las decisiones y antes de la 066 el repaso de
+problemas falla en blando (Hoy dice que no se hizo). Para el `/invite-create`
+de S4, el pin de `whatsappmcp-telegram-connector` (y professional) va antes que
+la web.
 
 **Fotos**: el worker baja la foto con el mismo camino que la pasada
 (`professional` por id; si no, `personal` por @usuario y luego por id tras
@@ -68,6 +71,46 @@ o red caída) enseña un icono neutro y «No se ha podido cargar la foto» a 16 
 en la fila o tarjeta, y en la ficha. La foto de un baneado de la última
 instantánea también se sirve aunque ya no esté en el grupo.
 
+## Problemas de los dos grupos (historia 3, INFRA-2501)
+
+El worker hace un repaso diario de los mensajes de texto del tema general
+(`topic_id` nulo) de ayer (00:00–24:00 Europe/Madrid, por `wa_timestamp`) de
+los dos grupos y los clasifica con el modelo local por LiteLLM
+(`SAUVAGE_PROBLEMS_MODEL`, por defecto `local-flash-uncensored`;
+`LITELLM_BASE_URL` y `OPENAI_API_KEY` del worker) con el prompt versionado
+`v1` (`apps/sauvage-admin/lib/problems.mjs`). Normas de Dani: hablar de sexo
+no es problema; sí lo son insultar o molestar (`insulto_acoso`), publicidad
+(`publicidad`), spam (`spam`), otros locales o competencia (`competencia`) y,
+en verificados, pedir privado sin permiso cuando alguien se queja
+(`privado_sin_permiso`); el resto, `otro`. Los dudosos se guardan como
+`dudoso` y la web los enseña como «Para revisar». Excluye admins (lista viva
+de `getChatAdministrators` de cada grupo más Luca/Dani), bots, comandos (`/…`)
+y mensajes que solo son un enlace interno del propio grupo o de Sauvage.
+
+El repaso arranca solo cuando en Madrid pasan de las `SAUVAGE_PROBLEMS_RUN_HOUR`
+(0) y 20 minutos, y no repite un día ya hecho; también se puede lanzar a mano
+con `POST /internal/problems/run {day?, auto?}` (protegido por
+`SAUVAGE_INTERNAL_TOKEN`). Cada ejecución queda en `sauvage_problem_runs`
+(estado `ok`/`partial`/`error`, modelo, versión, contadores, error) y los
+hallazgos en `sauvage_problem_findings` (día, grupo, mensaje y autor, tipo,
+motivo, modelo y versión; únicos por día+grupo+mensaje+tipo). Si el modelo
+falla, el día queda `error` o `partial` y Hoy lo dice; sin la 066, falla en
+blando. Topes: `SAUVAGE_PROBLEMS_MAX_MESSAGES` (600 por grupo; si se corta,
+el repaso queda `partial`), `SAUVAGE_PROBLEMS_BATCH_SIZE` (30),
+`SAUVAGE_PROBLEMS_ENABLED` (por defecto sí).
+
+**Aviso diario a Luca**: preparado y apagado. Con
+`SAUVAGE_PROBLEMS_NOTIFY_LUCA=true` (ausente o false = no envía) el worker
+manda un único mensaje al chat `SAUVAGE_PROBLEMS_LUCA_CHAT_ID` (por defecto
+670221471) por el conector de Telegram con el resumen de problemas de ayer; si
+el envío falla, se registra y no bloquea el repaso. En producción no se envía
+nada hasta que el operador lo pida.
+
+En **Hoy** aparece el bloque «Problemas de ayer» con la hora del repaso:
+cada hallazgo con su tipo en palabras llanas, motivo, autor, mensaje y enlace
+al original (`https://t.me/c/…`); los dudosos como «Para revisar». Si no hay
+problemas, si el repaso falló o si aún no se hizo, lo dice.
+
 ## Base de datos: rol propio `sauvage_admin`
 
 `messages` tiene también los mensajes personales de Dani: la web **no** usa el
@@ -83,6 +126,9 @@ rol `whatsappmcp`. La migración `062_sauvage_admin.sql` crea:
 - la migración `063_sauvage_baneados.sql` (S2) añade `sauvage_banned_snapshot`
   (instantánea diaria de baneados de los dos grupos), con `SELECT`, `INSERT` y
   `DELETE` para el mismo rol si ya existe.
+- la `066_sauvage_problemas.sql` (S3) añade `sauvage_problem_runs` y
+  `sauvage_problem_findings`, con `SELECT`, `INSERT`, `UPDATE` y `DELETE` y su
+  secuencia para el mismo rol si ya existe.
 
 El rol `sauvage_admin` **no lo crea la migración** (el rol de migraciones no
 tiene CREATEROLE). Lo crea el operador/security-local una vez, con una
@@ -119,6 +165,9 @@ TO sauvage_admin;
 -- Si la 065 ya estaba aplicada (o para repetir sus permisos):
 GRANT SELECT, INSERT, UPDATE ON sauvage_admin_decisions TO sauvage_admin;
 GRANT USAGE, SELECT ON SEQUENCE sauvage_admin_decisions_id_seq TO sauvage_admin;
+-- Si la 066 ya estaba aplicada (o para repetir sus permisos):
+GRANT SELECT, INSERT, UPDATE, DELETE ON sauvage_problem_runs, sauvage_problem_findings TO sauvage_admin;
+GRANT USAGE, SELECT ON SEQUENCE sauvage_problem_findings_id_seq TO sauvage_admin;
 GRANT EXECUTE ON FUNCTION
   sauvage_admin_add_savage_action(text, text, boolean, text),
   sauvage_admin_moderation_open(text, text, text, text, text),
@@ -361,9 +410,6 @@ y no tocan nada existente.
 
 ## Pendiente en historias siguientes
 
-- S2 (`INFRA-2500`): Baneados; instantánea diaria `sauvage_banned_snapshot`
-  (migración 063) y deducción de motivo con LiteLLM cuando no hay motivo guardado.
-- S3 (`INFRA-2501`): detección diaria de problemas con modelo local.
 - S5 (`INFRA-2503`): preguntar a la IA (bot «Sauvage web»).
 - S6 (`INFRA-2504`): retención y borrado de lo antiguo (accesos, etc.),
   revisión de permisos de punta a punta, usabilidad en móvil real y aviso diario

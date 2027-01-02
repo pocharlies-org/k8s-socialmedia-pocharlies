@@ -67,6 +67,26 @@ if (cfg.bannedRefreshHours > 0) {
   bannedTimer.unref();
   setTimeout(refreshBanned, 8000).unref();
 }
+// Repaso diario de problemas de los temas generales (INFRA-2501 S3). El
+// handler decide si toca (hora de Madrid y si ayer ya tiene repaso).
+async function refreshProblems() {
+  try {
+    const r = await fetch(`http://127.0.0.1:${cfg.port}/internal/problems/run`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${cfg.internalToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ auto: true }),
+    });
+    if (!r.ok) console.error(`problems refresh respondió ${r.status}`);
+  } catch (e) {
+    console.error(`problems refresh: ${e.message}`);
+  }
+}
+let problemsTimer = null;
+if (cfg.problemsEnabled) {
+  problemsTimer = setInterval(refreshProblems, 15 * 60 * 1000);
+  problemsTimer.unref();
+  setTimeout(refreshProblems, 15000).unref();
+}
 
 const every = Math.max(5, cfg.membersRefreshMinutes) * 60 * 1000;
 const timer = setInterval(refresh, every);
@@ -77,6 +97,7 @@ for (const sig of ['SIGTERM', 'SIGINT']) {
   process.on(sig, () => {
     clearInterval(timer);
     if (bannedTimer) clearInterval(bannedTimer);
+    if (problemsTimer) clearInterval(problemsTimer);
     server.close(() => pool.end().finally(() => process.exit(0)));
     setTimeout(() => process.exit(0), 5000).unref();
   });

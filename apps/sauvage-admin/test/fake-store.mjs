@@ -22,6 +22,41 @@ export class FakeStore {
     this.savageActionLog = [];
     this.moderationCalls = [];
     this.advisoryLocks = new Map();
+    this.problemMessages = [];
+    this.problemRuns = new Map();
+    this.problemFindings = new Map();
+  }
+
+  async getProblemMessages({ start, end }) {
+    const a = new Date(start).getTime();
+    const b = new Date(end).getTime();
+    return this.problemMessages.filter(r => {
+      const t = new Date(r.wa_timestamp).getTime();
+      return t >= a && t < b;
+    });
+  }
+  async getProblemRun(day) {
+    return this.problemRuns.get(String(day)) || null;
+  }
+  async beginProblemRun({ day, model, promptVersion, totalMessages = 0 }) {
+    this.problemRuns.set(String(day), {
+      day: String(day), status: 'running', startedAt: new Date().toISOString(), finishedAt: null, model, promptVersion,
+      totalMessages, classifiedMessages: 0, findings: 0, error: null, notifiedAt: null,
+    });
+  }
+  async finishProblemRun({ day, status, classifiedMessages = 0, findings = 0, error = null }) {
+    const r = this.problemRuns.get(String(day));
+    if (r) Object.assign(r, { status, finishedAt: new Date().toISOString(), classifiedMessages, findings, error });
+  }
+  async replaceProblemFindings({ day, findings = [] }) {
+    this.problemFindings.set(String(day), findings.map((f, i) => ({ id: i + 1, day: String(day), ...f })));
+  }
+  async getProblemDay(day) {
+    return { run: this.problemRuns.get(String(day)) || null, findings: this.problemFindings.get(String(day)) || [] };
+  }
+  async markProblemRunNotified(day) {
+    const r = this.problemRuns.get(String(day));
+    if (r) r.notifiedAt = new Date().toISOString();
   }
 
   async withAdvisoryLock(key, fn) {
