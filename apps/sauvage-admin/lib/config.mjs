@@ -38,6 +38,12 @@ export function parseEnv(env = process.env) {
     problemsRunHour: num(env.SAUVAGE_PROBLEMS_RUN_HOUR, 0),
     problemsNotifyLuca: /^(1|true|on|yes)$/i.test(String(env.SAUVAGE_PROBLEMS_NOTIFY_LUCA || '').trim()),
     problemsLucaChatId: env.SAUVAGE_PROBLEMS_LUCA_CHAT_ID || '670221471',
+    // S6 (INFRA-2504): retención de lo antiguo (días; 0 = no se purga esa tabla).
+    retentionEnabled: !/^(0|false|off|no)$/i.test(String(env.SAUVAGE_RETENTION_ENABLED ?? 'true').trim()),
+    retentionAccessDays: num(env.SAUVAGE_RETENTION_ACCESS_DAYS, 90),
+    retentionSessionsDays: num(env.SAUVAGE_RETENTION_SESSIONS_DAYS, 7),
+    retentionProblemsDays: num(env.SAUVAGE_RETENTION_PROBLEMS_DAYS, 365),
+    retentionBannedDays: num(env.SAUVAGE_RETENTION_BANNED_DAYS, 90),
     adminCacheSeconds: num(env.SAUVAGE_ADMIN_CACHE_SECONDS, 45),
     allowedIdsRaw: env.SAUVAGE_ADMIN_ALLOWED_IDS ?? '',
     photoMinIntervalMs: num(env.SAUVAGE_PHOTO_MIN_INTERVAL_MS, 500),

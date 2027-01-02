@@ -3657,6 +3657,12 @@ contracts:
       idempotente aunque la instantánea siga vieja y un parcial reintenta solo el grupo que falta; en
       dejar_volver crea tras el unban un enlace de un solo uso y 24 h por grupo
       (chats-invite-create.v1) y lo guarda en la decisión para que la ficha lo enseñe;
+      POST /internal/retention/purge {force?} → purga diaria de lo antiguo (INFRA-2504, S6): accesos
+      de más de 90 días, sesiones caducadas hace más de 7, hallazgos y repasos de problemas de más de
+      365 días e instantáneas de baneados de más de 90 días conservando la última de cada grupo y las
+      filas de quien sigue baneado; si la instantánea de baneados no es de hoy con filas en los dos
+      grupos no borra ninguna; nunca toca decisiones, auditoría, messages, savage_verdicts,
+      savage_actions ni moderation_audit; una vez por día de Madrid (force la repite).
       POST /internal/problems/run {day?, auto?} → repaso diario de problemas de los temas generales
       de los dos grupos (INFRA-2501, S3): clasifica con LiteLLM local (SAUVAGE_PROBLEMS_MODEL,
       default local-flash-uncensored; prompt versionado v4) los mensajes TEXT no borrados del tema
@@ -3677,7 +3683,9 @@ contracts:
       LITELLM_BASE_URL, SAUVAGE_BANNED_MODEL, SAUVAGE_PROBLEMS_ENABLED, SAUVAGE_PROBLEMS_MODEL,
       SAUVAGE_PROBLEMS_MAX_MESSAGES, SAUVAGE_PROBLEMS_BATCH_SIZE, SAUVAGE_PROBLEMS_RUN_HOUR,
       SAUVAGE_PROBLEMS_NOTIFY_LUCA, SAUVAGE_PROBLEMS_LUCA_CHAT_ID, OPENAI_API_KEY,
-      SAUVAGE_PHOTO_MIN_INTERVAL_MS y SAUVAGE_PHOTO_CACHE_TTL_MINUTES. Sin esto, la web no arranca (503/error). Cambiar rutas o formas
+      SAUVAGE_PHOTO_MIN_INTERVAL_MS, SAUVAGE_PHOTO_CACHE_TTL_MINUTES, SAUVAGE_RETENTION_ENABLED,
+      SAUVAGE_RETENTION_ACCESS_DAYS, SAUVAGE_RETENTION_SESSIONS_DAYS, SAUVAGE_RETENTION_PROBLEMS_DAYS
+      y SAUVAGE_RETENTION_BANNED_DAYS. Sin esto, la web no arranca (503/error). Cambiar rutas o formas
       es breaking: nueva .vN+1.'
   - id: db.sauvage-admin.v1
     kind: schema

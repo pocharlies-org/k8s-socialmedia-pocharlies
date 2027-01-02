@@ -484,7 +484,7 @@ export function baneadoDetailPage({ user, csrf, person, motivo, chats, messages,
           const grupo = chatName(l.chatId);
           return `<div class="pila"><p><b>Enlace de un solo uso para ${esc(grupo)}</b>${l.expiresAt ? ` <span class="apoyo">(caduca el ${esc(formatDateTimeYearMadrid(l.expiresAt))})</span>` : ''}</p><p class="carta enlace-copiar" id="enlace-${esc(l.chatId)}">${esc(l.link)}</p><button type="button" class="btn corto" data-copiar="${esc(l.link)}">Copiar enlace</button><p class="apoyo">La web no lo envía: mándaselo tú. Solo vale para una persona.</p></div>`;
         }).join('')
-      : `<p class="apoyo">No se ha podido conseguir el enlace. Pídeselo al conector o crea uno desde Telegram.</p>`;
+      : `<p class="apoyo">No se ha podido conseguir el enlace. Crea uno desde Telegram.</p>`;
     if (esDejarVolverOk) {
       estado = `<div class="nota">${icon('check-circle')}<div><b>Ya puede volver.</b><p>${esc(latestDecision.actor_name || 'Un admin')} le quitó el bloqueo ${latestDecision.at ? `el ${esc(formatDateTimeYearMadrid(latestDecision.at))}` : ''}. No se le envió ningún aviso.</p></div></div>
 <section class="pila"><h2>Si hace falta el enlace</h2>${linkHtml}</section>`;
