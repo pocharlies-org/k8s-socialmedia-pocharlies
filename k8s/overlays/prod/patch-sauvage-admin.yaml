@@ -17,7 +17,7 @@ spec:
       containers:
         - name: web
           env:
-            - { name: SAUVAGE_ADMIN_ALLOWED_IDS, value: "33285833" }
+            - { name: SAUVAGE_ADMIN_ALLOWED_IDS, value: "33285833,670221471" }
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -30,4 +30,4 @@ spec:
       containers:
         - name: worker
           env:
-            - { name: SAUVAGE_ADMIN_ALLOWED_IDS, value: "33285833" }
+            - { name: SAUVAGE_ADMIN_ALLOWED_IDS, value: "33285833,670221471" }
