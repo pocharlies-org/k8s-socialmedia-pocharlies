@@ -409,13 +409,13 @@ images:
   # migración 065_sauvage_decisiones.sql (sauvage_admin_decisions y funciones acotadas de la web S4), la
   # aplica el PreSync whatsapp-mcp-migrate. Mueve también mcp-sse, social-api, brain-windows, voice-*,
   # notification-digest y migrate. Digest por crane.
-# INFRA-2501 (S3): v1.3.324 -> v1.3.325 (Release Production run 53273044375, deploy/prod@c605f137, GREEN):
-  # migración 066_sauvage_problemas.sql (sauvage_problem_runs y sauvage_problem_findings), la aplica el
-  # PreSync whatsapp-mcp-migrate. Mueve también mcp-sse, social-api, brain-windows, voice-*,
-  # notification-digest y migrate. Digest por crane.
+# INFRA-2501 (S3): v1.3.325 -> v1.3.326 (Release Production run 53303897020, deploy/prod@531b2cf3, GREEN):
+  # migración 067_sauvage_messages_once.sql (vista sauvage_messages_once: un mensaje de Telegram cuenta una
+  # vez por grupo y número de mensaje), la aplica el PreSync whatsapp-mcp-migrate. Mueve también mcp-sse,
+  # social-api, brain-windows, voice-*, notification-digest y migrate. Digest por crane.
   - name: harbor.e-dani.com/homelab/whatsappmcp-mcp-server
-    newTag: v1.3.325
-    digest: sha256:08fbed2e23388ed5dba24cb9a07fb9d37143d75f8118d47a1cc35d90d3d69988
+    newTag: v1.3.326
+    digest: sha256:873e5a17af5e0be0069668b686cfa4c45b877670d9b175b4fd941e9464ffd041
   # INFRA-1501 P3 21-11: socialmedia-v2-c88dce16 -> v1.3.201 (run 44902574357): Dockerfiles INFRA-540/P2;
   # el tronco del release incluye todo lo fusionado tras c88dce16. −5,1% de comprimido.
   # Digest comprobado en Harbor (crane digest).
