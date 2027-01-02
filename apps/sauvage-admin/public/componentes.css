@@ -1,5 +1,6 @@
 /* Piezas de la web de Sauvage. Necesita tokens.css. */
 *{box-sizing:border-box}
+html{color-scheme:dark}
 html,body{margin:0;height:100%;background:var(--color-fondo)}
 body{font:400 var(--letra-texto)/1.45 var(--letra-familia);color:var(--color-tinta);-webkit-text-size-adjust:100%;overflow:hidden}
 button,input,textarea{font:inherit;color:inherit}
@@ -17,11 +18,11 @@ h3{font-size:var(--letra-texto);font-weight:720}
 /* Botones */
 .btn{min-height:var(--medida-boton-alto);padding:10px 16px;border-radius:var(--medida-radio-boton);border:2px solid var(--color-borde);background:var(--color-papel);font-size:var(--letra-boton);font-weight:680;line-height:1.2;display:flex;align-items:center;justify-content:center;gap:10px;width:100%;text-align:center;transition:transform .12s cubic-bezier(.2,.8,.2,1),background-color .12s}
 .btn:active{transform:scale(.98)}
-.btn.si{background:var(--color-verde);border-color:var(--color-verde);color:#fff}
+.btn.si{background:var(--color-tinta);border-color:var(--color-tinta);color:#09090A}
 .btn.no{color:var(--color-acento);border-color:var(--color-acento)}
 .btn.no.lleno{background:var(--color-rojo);color:#fff}
 .btn.corto{min-height:var(--medida-toque-min);width:auto;font-size:17px;padding:8px 16px}
-@media(hover:hover){.btn:hover{background:var(--color-verde-suave)}.btn.si:hover{background:#9C1026}.btn.no:hover{background:var(--color-rojo-suave)}.btn.no.lleno:hover{background:#8E0C21}}
+@media(hover:hover){.btn:hover{background:var(--color-verde-suave)}.btn.si:hover{background:#FFFFFF}.btn.no:hover{background:var(--color-rojo-suave)}.btn.no.lleno:hover{background:#8E0C21}}
 .botones{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .botones>:first-child:nth-last-child(odd){grid-column:1/-1}
 .enlace{background:none;border:0;padding:0;min-height:var(--medida-toque-min);display:inline-flex;align-items:center;gap:8px;color:var(--color-acento);font-weight:650;text-decoration:underline;text-underline-offset:4px;text-align:left}
@@ -82,7 +83,7 @@ label{font-weight:700}
 .fila[aria-current=true]{border-color:var(--color-acento)}
 .sino{display:flex;flex-wrap:wrap;gap:0 14px;font-size:var(--letra-apoyo)}
 .falta{font-weight:720;color:var(--color-acento)}
-.dijo{color:var(--color-acento);font-weight:680;font-size:var(--letra-apoyo)}
+.dijo{color:var(--color-tinta);font-weight:680;font-size:var(--letra-apoyo)}
 .datos{display:grid;gap:12px}.datos dt{font-size:var(--letra-apoyo);color:var(--color-tinta-2)}.datos dd{font-weight:650}
 
 /* Armazón de la web */
@@ -127,6 +128,7 @@ label{font-weight:700}
 .entrada .btn{border-color:#fff;background:#fff;color:var(--color-verde);min-height:64px;font-size:20px}
 .entrada :focus-visible{outline-color:#fff}
 .entrada p{max-width:34ch}
+.entrada .btn{max-width:420px}
 
 /* Ordenador */
 .desk .app{display:grid;grid-template:auto 1fr/250px minmax(0,1fr)}

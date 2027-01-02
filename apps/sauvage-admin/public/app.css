@@ -62,7 +62,8 @@ a.chip[aria-current=true]{color:#fff}
 .decisiones .botones{margin-top:4px}
 .motivos{border:0;padding:0;margin:0}
 .motivos legend{margin-bottom:8px}
-.motivo-opcion{display:inline-flex;align-items:center;gap:8px;cursor:pointer;min-height:var(--medida-toque-min)}
+.motivo-opcion{display:inline-flex;align-items:center;gap:8px;cursor:pointer;min-height:var(--medida-toque-min);border:2px solid transparent;border-radius:var(--medida-radio-boton);padding:0 8px}
+.motivo-opcion:has(input:checked){border-color:var(--color-acento)}
 .motivo-opcion input{margin:0;accent-color:var(--color-verde)}
 .check{display:flex;align-items:center;gap:10px;min-height:var(--medida-toque-min);font-size:18px}
 .check input{width:24px;height:24px;accent-color:var(--color-rojo)}
