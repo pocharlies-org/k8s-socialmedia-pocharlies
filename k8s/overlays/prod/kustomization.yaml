@@ -518,10 +518,10 @@ images:
   # decisiones de admin (Se queda, Avisar, Echar, Dejar volver, Que siga fuera), ficha con estado parcial,
   # enlaces de un solo uso tras confirmar y candado de última palabra. Va después del pin de mcp-server
   # (065 aplicada) y del de telegram-connector (/invite-create). Digest comprobado en Harbor (crane digest).
-# INFRA-2501 (S3): v1.3.324 -> v1.3.325 (Release Production run 53273044375, deploy/prod@c605f137, GREEN):
-  # problemas de los grupos (repaso diario en el worker, bloque «Problemas de ayer» en Hoy con dudosos
-  # plegados) y punto 4 de S4 (re-expulsión tras dejar volver). Va después del pin de mcp-server (066
-  # aplicada). Digest comprobado en Harbor (crane digest).
+# INFRA-2501 (S3): v1.3.325 -> v1.3.326 (Release Production run 53303897020, deploy/prod@531b2cf3, GREEN):
+  # problemas contados una vez por mensaje de Telegram (vista sauvage_messages_once), repaso con timeout
+  # de 180 s y reintento solo de los lotes fallidos, prompt v4, línea de IA, logo oficial y colores
+  # negros y rojos. Va después del pin de mcp-server (067 aplicada). Digest comprobado en Harbor (crane digest).
   - name: harbor.e-dani.com/homelab/whatsappmcp-sauvage-admin
-    newTag: v1.3.325
-    digest: sha256:c8e30ea648a09f0caf4b9da5a3f0567ae2b5328921a406f08831db4cb7225b55
+    newTag: v1.3.326
+    digest: sha256:949cf98a1f6828fbd9254ae1d16defbe0e5383d1bc922c911fdba6b4036fac9b
