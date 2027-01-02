@@ -109,9 +109,9 @@ export interface ConversationData {
   isGroup: boolean;
   participantCount: number;
   avatarUrl?: string;
-  /** Timestamp of the message being ingested. Without it the upsert would
-   * stamp the conversation with the ingest time (DGX-2034: history sync
-   * re-marked every old chat as "hace 7 min"). */
+  /** Timestamp of the message being ingested (never the ingest time, DGX-2034;
+   * omitted for folded events such as a REACTION, INFRA-2447: the row keeps
+   * its value, or is created with NULL, instead of stamping now()). */
   lastMessageAt?: Date;
 }
 
@@ -533,7 +533,10 @@ export async function ensureConversation(data: ConversationData): Promise<void> 
   const pool = getPool();
   await pool.query(
     `INSERT INTO conversations (id, name, is_group, participant_count, avatar_url, last_message_at, account)
-     VALUES ($1, $2, $3, $4, $5, COALESCE($7, now()), $6)
+     -- A caller with no real message time (e.g. a REACTION event, which is
+     -- folded and leaves no messages row) creates the row with NULL instead of
+     -- stamping now() (INFRA-2447).
+     VALUES ($1, $2, $3, $4, $5, $7, $6)
      ON CONFLICT (id) DO UPDATE SET
        -- A missing Baileys contact name is represented by the JID. Keep a
        -- useful saved/group name, but allow a later real name to replace a

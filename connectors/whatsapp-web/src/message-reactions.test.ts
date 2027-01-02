@@ -357,6 +357,45 @@ test('a REACTION stores no whatsapp_message_keys row (its messages row never exi
   }
 });
 
+test('a REACTION does not advance conversations.last_message_at; a real message does (INFRA-2447)', async () => {
+  useAccount('personal');
+  const { calls, restore } = stubPool();
+  try {
+    const { client } = makeClient();
+    const convUpserts = () =>
+      calls.filter(c => /INSERT INTO conversations/i.test(c.sql));
+    // The reaction's own WhatsApp time is 1_790_000_000_000 ms.
+    await priv(client).ingestMessage(
+      reaction({ id: 'R1', target: 'T1', emoji: '👍', fromMe: false }),
+      { source: 'live', publishEvent: false }
+    );
+    assert.equal(convUpserts().length, 1);
+    assert.equal(
+      convUpserts()[0].params[6],
+      null,
+      'a folded REACTION binds no timestamp, so GREATEST leaves last_message_at alone'
+    );
+    assert.doesNotMatch(
+      convUpserts()[0].sql,
+      /COALESCE\(\$7,\s*now\(\)\)/,
+      'an insert without a real message time must not stamp now()'
+    );
+
+    const sentAt = 1_780_000_000;
+    await priv(client).ingestMessage(
+      {
+        key: { remoteJid: '34600@s.whatsapp.net', id: 'TXT1', fromMe: false },
+        message: { conversation: 'hola' },
+        messageTimestamp: sentAt,
+      },
+      { source: 'live', publishEvent: false }
+    );
+    assert.equal(convUpserts()[1].params[6]?.getTime?.(), sentAt * 1000);
+  } finally {
+    restore();
+  }
+});
+
 /** A history-sync message carrying its current reactions (WebMessageInfo.reactions). */
 function withReactions(
   target: { id: string; remoteJid: string; participant?: string },
