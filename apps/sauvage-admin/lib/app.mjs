@@ -230,11 +230,18 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
     // grupo, aunque el ban del primero ya quite a la persona de photoStatus o
     // de la lista de miembros de Verificados.
     try {
-      const echarDecs = await store.getDecisionsByAction(['echar']);
+      const echarDecs = await store.getDecisionsByAction(['echar', 'dejar_volver']);
       const latestEchar = new Map();
-      for (const d of echarDecs) latestEchar.set(String(d.target_user_id), d);
+      const latestDejarOk = new Map();
+      for (const d of echarDecs) {
+        const id = String(d.target_user_id);
+        if (d.action === 'echar') latestEchar.set(id, d);
+        else if (d.action === 'dejar_volver' && d.outcome === 'ok') latestDejarOk.set(id, d);
+      }
       for (const [id, d] of latestEchar) {
         if (d.outcome !== 'partial') continue;
+        const dv = latestDejarOk.get(id);
+        if (dv && Date.parse(dv.at) >= Date.parse(d.at)) continue;
         const ok = [...okChatsOf(d)].map(String);
         const requested = Array.isArray(d.chat_ids) && d.chat_ids.length
           ? d.chat_ids.map(String)
@@ -323,8 +330,20 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
   async function hoyFlash(url, d, user) {
     const target = url.searchParams.get('id');
     const member = target ? d.members.get(target) : null;
-    const name = member ? (member.display_name || (member.username ? '@' + member.username : `Persona ${target}`)) : 'la persona';
     const hecho = url.searchParams.get('hecho');
+    let ds = null;
+    if (target && !member) {
+      try {
+        ds = (await store.getDecisionsFor([target])).get(String(target)) || [];
+      } catch {}
+    }
+    const nameFromDecision = ds
+      ? [...ds]
+          .reverse()
+          .map(x => x.detail?.targetName || (x.detail?.targetUsername ? '@' + x.detail.targetUsername : null))
+          .find(Boolean)
+      : null;
+    const name = member ? (member.display_name || (member.username ? '@' + member.username : `Persona ${target}`)) : (nameFromDecision || 'la persona');
     const error = url.searchParams.get('error');
     const bloqueado = url.searchParams.get('bloqueado');
     if (bloqueado) return { kind: 'error', text: `Lo decidió ${bloqueado}. Solo Luca o Dani pueden cambiarlo.` };
@@ -332,7 +351,7 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
       let change = null;
       if (target) {
         try {
-          const list = (await store.getDecisionsFor([target])).get(String(target)) || [];
+          const list = ds || (await store.getDecisionsFor([target])).get(String(target)) || [];
           const sq = [...list].reverse().find(x => x.action === 'se_queda' && x.outcome === 'ok');
           const latest = sq ? latestRelevantDecision(list, sq.kinds || []) : null;
           if (sq && latest?.id === sq.id && !decisionLockedBy({ decisions: list, kinds: sq.kinds || [], actorId: user.id })) {
@@ -349,7 +368,7 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
       let text = `Has echado a ${name} de un grupo, pero no de todos. Prueba otra vez con el otro.`;
       if (target) {
         try {
-          const list = (await store.getDecisionsFor([target])).get(String(target)) || [];
+          const list = ds || (await store.getDecisionsFor([target])).get(String(target)) || [];
           const prior = [...list].reverse().find(x => x.action === 'echar' && x.outcome === 'partial' && kindsOverlap(x, ['foto', 'presentacion']));
           if (prior) {
             const ok = okChatsOf(prior);
@@ -708,7 +727,8 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
         }
         if (card.lockedBy) return go(res, `/hoy?bloqueado=${encodeURIComponent(card.lockedBy)}`);
         const target = await targetFromUserId(uid);
-        const name = target?.name || `Persona ${uid}`;
+        const cm = card.member || {};
+        const name = cm.display_name || cm.displayName || target?.name || (cm.username ? '@' + cm.username : `Persona ${uid}`);
         // Si un intento anterior de «los dos grupos» dejó uno pendiente, la
         // confirmación sale ya apuntando a ese grupo para poder terminarlo.
         let chatId = cfg.verifiedChatId;
@@ -748,9 +768,12 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
         }
         if (card.lockedBy) return go(res, `/hoy?bloqueado=${encodeURIComponent(card.lockedBy)}`);
         const target = await targetFromUserId(uid);
+        const cm = card.member || {};
+        const targetName = cm.display_name || cm.displayName || target?.name || null;
+        const targetUsername = cm.username || target?.username || null;
         let r;
         try {
-          r = await worker.decide({ ...actorPayload(user), targetUserId: uid, targetName: target?.name || null, targetUsername: target?.username || null, action: 'echar', kinds: card.kinds, reason, chatId, bothGroups });
+          r = await worker.decide({ ...actorPayload(user), targetUserId: uid, targetName, targetUsername, action: 'echar', kinds: card.kinds, reason, chatId, bothGroups });
         } catch (e) {
           log.error(`worker echar ${uid} falló: ${e.message}`);
           r = { status: 502, json: null };

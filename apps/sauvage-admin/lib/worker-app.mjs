@@ -721,6 +721,8 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
       let dejarPending = [];
       let dejarKeptResults = [];
       let dejarKeptLinks = [];
+      let echarPrior = null;
+      let echarKeptResults = [];
       let cambiarPrior = null;
 
       if (action === 'avisar') {
@@ -747,9 +749,19 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
           .filter(d => kindsOverlap(d, kinds) && d.action === 'echar' && (d.outcome === 'ok' || d.outcome === 'partial'))
           .at(-1);
         if (prior) {
+          echarPrior = prior;
           const okChats = okChatsOf(prior);
           chatsToRun = finalChatIds.filter(c => !okChats.has(String(c)));
           if (!chatsToRun.length) return duplicateOf(prior);
+          const pendingSet = new Set(chatsToRun.map(String));
+          for (const c of okChats) {
+            if (pendingSet.has(String(c))) continue;
+            const prevResult = (Array.isArray(prior.detail?.chats) ? prior.detail.chats : []).find(r => r && String(r.chatId) === String(c) && r.ok);
+            echarKeptResults.push(prevResult || { chatId: String(c), ok: true, error: null });
+          }
+          // El resultado acumulado y los grupos cubiertos no pierden lo que ya
+          // se hizo en intentos anteriores (si no, un segundo fallo borraría la tarjeta).
+          finalChatIds = [...new Set([...echarKeptResults.map(r => String(r.chatId)), ...chatsToRun.map(String)])];
         }
       } else if (action === 'que_siga_fuera') {
         // Solo guarda: repetirlo no toca Telegram, pero evita filas gemelas.
@@ -899,17 +911,15 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
             await store.moderationClose({ id: auditId, outcome: ok ? 'ok' : (err || 'error'), telegramError: ok ? null : err }).catch(() => {});
             results.push({ chatId: cid, ok, error: err });
           }
-          // Si ya había un grupo hecho de un intento anterior, cuenta como hecho.
-          const earlier = decisions
-            .filter(d => kindsOverlap(d, kinds) && d.action === 'echar' && (d.outcome === 'ok' || d.outcome === 'partial'))
-            .at(-1);
-          const prevOk = new Set((Array.isArray(earlier?.detail?.chats) ? earlier.detail.chats : []).filter(r => r && r.ok).map(r => String(r.chatId)));
-          detail.chats = results;
+          // Los grupos ya hechos de intentos anteriores se conservan en el
+          // resultado y cuentan como hechos (también si este intento falla).
+          const allResults = [...echarKeptResults, ...results];
+          detail.chats = allResults;
           const okCount = results.filter(r => r.ok).length;
-          const totalOk = new Set([...prevOk, ...results.filter(r => r.ok).map(r => String(r.chatId))]);
+          const totalOk = new Set(allResults.filter(r => r.ok).map(r => String(r.chatId)));
           const requested = new Set(finalChatIds.map(String));
           outcome = [...requested].every(c => totalOk.has(c)) ? 'ok' : totalOk.size ? 'partial' : 'error';
-          if (!okCount && !prevOk.size) error = 'ban_failed';
+          if (!okCount && !echarKeptResults.some(r => r.ok)) error = 'ban_failed';
           if (okCount) {
             await store.addSavageAction({ userId: target, action: 'ban', confirmed: true, motivo: reason }).catch(e => log.error(`savage_actions ban falló: ${e.message}`));
             for (const r of results.filter(x => x.ok)) {

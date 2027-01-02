@@ -530,3 +530,48 @@ test('S4 Echar parcial: si falla Verificados y la persona solo tiene foto, la ta
     assert.match(page, /name="chatId" value="-1003365295248"/);
   });
 });
+
+test('S4 Echar: la confirmación y el resultado usan el nombre guardado aunque la persona ya no esté en la lista', async () => {
+  const store = new FakeStore();
+  seedStore(store);
+  store.members.delete('10');
+  store.decisions.push({
+    id: 1, at: '2027-01-01T08:00:00.000Z', actor_id: DANI_TELEGRAM_ID, actor_name: 'Dani', target_user_id: '10',
+    action: 'echar', kinds: ['foto', 'presentacion'], outcome: 'partial', reason: 'Sin foto o no se le ve la cara',
+    chat_ids: [VERIFIED, '-1003672565710'],
+    detail: { targetName: 'Persona Sin Foto', targetUsername: 'sinfoto', chats: [{ chatId: VERIFIED, ok: true }, { chatId: '-1003672565710', ok: false }] },
+  });
+  const worker = fakeWorker();
+  await withWeb({ store, worker }, async ({ base }) => {
+    const { cookie } = await login(base);
+    const page = await (await fetch(`${base}/decision/echar?userId=10`, { headers: { cookie } })).text();
+    assert.match(page, /¿Echar a Persona Sin Foto\?/);
+    const csrf = csrfOf(page);
+    await fetch(`${base}/decision/echar`, {
+      method: 'POST',
+      headers: { cookie, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ csrf, userId: '10', reason: 'Sin foto o no se le ve la cara', chatId: '-1003672565710' }),
+      redirect: 'manual',
+    });
+    const call = worker.calls.find(c => c[0] === 'decide')[1];
+    assert.equal(call.targetName, 'Persona Sin Foto');
+    assert.equal(call.targetUsername, 'sinfoto');
+    const fl = await (await fetch(`${base}/hoy?hecho=echar&id=10`, { headers: { cookie } })).text();
+    assert.match(fl, /Has echado a Persona Sin Foto\./);
+  });
+});
+
+test('S4 Echar parcial: tras un Dejar volver completo la tarjeta de Hoy ya no pide terminar', async () => {
+  const store = new FakeStore();
+  seedStore(store);
+  store.decisions.push(
+    { id: 1, at: '2027-01-01T08:00:00.000Z', actor_id: DANI_TELEGRAM_ID, actor_name: 'Dani', target_user_id: '10', action: 'echar', kinds: ['foto'], outcome: 'partial', chat_ids: [VERIFIED, '-1003672565710'], detail: { chats: [{ chatId: VERIFIED, ok: true }, { chatId: '-1003672565710', ok: false }] } },
+    { id: 2, at: '2027-01-01T09:00:00.000Z', actor_id: DANI_TELEGRAM_ID, actor_name: 'Dani', target_user_id: '10', action: 'dejar_volver', kinds: ['baneo'], outcome: 'ok', chat_ids: [VERIFIED, '-1003672565710'], detail: { chats: [{ chatId: VERIFIED, ok: true }, { chatId: "-1003672565710", ok: true }] } }
+  );
+  const worker = fakeWorker();
+  await withWeb({ store, worker }, async ({ base }) => {
+    const { cookie } = await login(base);
+    const hoy = await (await fetch(`${base}/hoy`, { headers: { cookie } })).text();
+    assert.doesNotMatch(hoy, /Ya no está en Verificados\. Sigue en Sauvage Club\./);
+  });
+});

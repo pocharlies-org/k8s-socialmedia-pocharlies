@@ -373,3 +373,26 @@ test('worker S4: un Echar parcial se puede terminar aunque la persona ya no estÃ
     assert.match(bans[0].url, /-1003672565710\/ban/);
   });
 });
+
+test('worker S4: dos fallos seguidos de Echar y luego uno bueno conservan el grupo ya hecho', async () => {
+  const banFails = [OPEN];
+  const store = makeStore();
+  const conn = fakeConnector({ admins: [DANI], banFails });
+  await withWorker({ store, conn }, async ({ post }) => {
+    const a = await post('/internal/decisions/decide', { ...actor(), targetUserId: '10', action: 'echar', kinds: ['foto'], reason: 'Sin foto o no se le ve la cara', chatId: VERIFIED, bothGroups: true });
+    const ja = await a.json();
+    assert.equal(ja.outcome, 'partial');
+    const b = await post('/internal/decisions/decide', { ...actor(), targetUserId: '10', action: 'echar', kinds: ['foto'], reason: 'Sin foto o no se le ve la cara', chatId: OPEN });
+    const jb = await b.json();
+    assert.equal(jb.outcome, 'partial');
+    assert.deepEqual(jb.detail.chats.map(r => [r.chatId, r.ok]).sort(), [[OPEN, false], [VERIFIED, true]].sort());
+    banFails.length = 0;
+    const c = await post('/internal/decisions/decide', { ...actor(), targetUserId: '10', action: 'echar', kinds: ['foto'], reason: 'Sin foto o no se le ve la cara', chatId: OPEN });
+    const jc = await c.json();
+    assert.equal(jc.outcome, 'ok');
+    assert.equal(jc.detail.chats.length, 2);
+    assert.equal(jc.detail.chats.every(r => r.ok), true);
+    const bans = conn.postCalls.filter(x => x.url.includes('/ban'));
+    assert.equal(bans.length, 4, '2 del primer intento y 1 de cada reintento');
+  });
+});
