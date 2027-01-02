@@ -354,3 +354,22 @@ test('worker S4: cambiar «Se queda» lo devuelve a Hoy y solo con permiso', asy
     assert.equal(store.decisions.filter(d => d.action === 'cambiar_se_queda').length, 0);
   });
 });
+
+test('worker S4: un Echar parcial se puede terminar aunque la persona ya no esté en la lista de miembros', async () => {
+  const store = makeStore();
+  store.members.delete('10');
+  store.decisions.push({
+    id: 1, at: '2027-01-01T10:00:00.000Z', actor_id: DANI, actor_name: 'Dani', target_user_id: '10',
+    action: 'echar', kinds: ['foto'], outcome: 'partial', reason: 'Sin foto o no se le ve la cara',
+    chat_ids: [VERIFIED, OPEN], detail: { targetName: 'Persona Prueba', targetUsername: 'prueba', chats: [{ chatId: VERIFIED, ok: true }, { chatId: OPEN, ok: false }] },
+  });
+  await withWorker({ store, conn: fakeConnector({ admins: [DANI] }) }, async ({ post, conn }) => {
+    const r = await post('/internal/decisions/decide', { ...actor(), targetUserId: '10', action: 'echar', kinds: ['foto'], reason: 'Sin foto o no se le ve la cara', chatId: OPEN });
+    const j = await r.json();
+    assert.equal(r.status, 200);
+    assert.equal(j.outcome, 'ok');
+    const bans = conn.postCalls.filter(c => c.url.includes('/ban'));
+    assert.equal(bans.length, 1);
+    assert.match(bans[0].url, /-1003672565710\/ban/);
+  });
+});

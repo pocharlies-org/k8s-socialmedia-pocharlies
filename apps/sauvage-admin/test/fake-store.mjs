@@ -167,6 +167,12 @@ export class FakeStore {
     for (const [id, list] of out) if (!list.length) out.delete(id);
     return out;
   }
+  async getDecisionsByAction(actions = []) {
+    return this.decisions
+      .filter(d => actions.includes(d.action))
+      .slice()
+      .sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || Number(a.id) - Number(b.id));
+  }
   async createDecision({ actorId, actorName = null, actorUsername = null, targetUserId, action, kinds = [], reason = null, text = null, chatIds = [] }) {
     const d = {
       id: this.nextDecisionId++,

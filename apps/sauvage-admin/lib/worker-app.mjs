@@ -656,6 +656,24 @@ export function createWorkerHandler({ cfg, store, fetchImpl = fetch, now = () =>
             member = m.get(target) || null;
           } catch {}
         }
+        if (!member) {
+          // Un «Echar» a medias puede tener que terminar cuando la persona ya
+          // salió de Verificados (el primer grupo se echó bien): se busca en
+          // la decisión parcial anterior y no en la lista actual.
+          if (action === 'echar') {
+            const prevPartial = decisions
+              .filter(d => kindsOverlap(d, kinds) && d.action === 'echar' && d.outcome === 'partial')
+              .at(-1);
+            if (prevPartial) {
+              member = {
+                display_name: prevPartial.detail?.targetName || null,
+                username: prevPartial.detail?.targetUsername || null,
+                is_bot: false,
+                is_admin: false,
+              };
+            }
+          }
+        }
         if (!member) throw new HttpError(404, 'target_not_found');
         if (action === 'echar' && (member.is_admin || member.isAdmin || Number(target) === LUCA_TELEGRAM_ID)) {
           throw new HttpError(409, 'target_is_admin');

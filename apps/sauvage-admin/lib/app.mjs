@@ -226,6 +226,41 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
         byId.set(m.userId, prev);
       }
     }
+    // Un «Echar» a medias tiene su tarjeta en Hoy hasta terminar el otro
+    // grupo, aunque el ban del primero ya quite a la persona de photoStatus o
+    // de la lista de miembros de Verificados.
+    try {
+      const echarDecs = await store.getDecisionsByAction(['echar']);
+      const latestEchar = new Map();
+      for (const d of echarDecs) latestEchar.set(String(d.target_user_id), d);
+      for (const [id, d] of latestEchar) {
+        if (d.outcome !== 'partial') continue;
+        const ok = [...okChatsOf(d)].map(String);
+        const requested = Array.isArray(d.chat_ids) && d.chat_ids.length
+          ? d.chat_ids.map(String)
+          : [...new Set((d.detail?.chats || []).map(r => String(r.chatId)))];
+        const left = requested.filter(c => !ok.includes(c));
+        if (!ok.length || !left.length) continue;
+        const info = { ok, left };
+        const prev = byId.get(id);
+        if (prev) {
+          prev.partialEchar = info;
+        } else {
+          const mem = members.get(id) || { display_name: d.detail?.targetName || null, username: d.detail?.targetUsername || null, is_bot: false, is_admin: false };
+          const dk = Array.isArray(d.kinds) ? d.kinds : [];
+          byId.set(id, {
+            userId: id,
+            member: mem,
+            chatId: cfg.verifiedChatId,
+            noFace: dk.includes('foto'),
+            noPres: dk.includes('presentacion'),
+            kinds: [...dk],
+            legacyActor: null,
+            partialEchar: info,
+          });
+        }
+      }
+    } catch {}
     const decisionIds = [...new Set([...members.keys(), ...byId.keys()].map(String))];
     const decisionsByUser = await store.getDecisionsFor(decisionIds);
     // El candado de última palabra se enseña en Personas, no en Hoy.
@@ -255,7 +290,7 @@ export function createWebHandler({ cfg, store, worker, now = () => new Date(), l
         // Un «echar» parcial deja la tarjeta en Hoy para poder terminar el otro grupo.
         if (last.action === 'echar' && last.outcome === 'ok' && decisionCoversKinds(last, p.kinds)) continue;
       }
-      const w = warningState({ decisions: ds, kinds: p.kinds, now: now() });
+      const w = p.partialEchar ? { hidden: false, warned: null } : warningState({ decisions: ds, kinds: p.kinds, now: now() });
       if (w.hidden) continue;
       const lockedBy = decisionLockedBy({ decisions: ds, kinds: p.kinds, legacyActor: p.legacyActor, actorId });
       // Lo decidido por Luca o Dani no sale en Hoy para otro admin: lo ve en Personas.

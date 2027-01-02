@@ -297,6 +297,8 @@ export function decisionLockedBy({ decisions = [], kinds = [], legacyActor = nul
   if (isLastWordActor(actorId)) return null;
   const latest = latestRelevantDecision(decisions, kinds);
   if (latest) {
+    // Un «Cambiar» deshace el «Se queda» anterior: no deja candado.
+    if (latest.action === 'cambiar_se_queda') return null;
     if (isLastWordActor(latest.actor_id)) {
       return latest.actor_name || (Number(latest.actor_id) === LUCA_TELEGRAM_ID ? 'Luca' : 'Dani');
     }

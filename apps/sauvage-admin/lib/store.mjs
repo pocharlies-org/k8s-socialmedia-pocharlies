@@ -388,6 +388,34 @@ export class Store {
     return map;
   }
 
+  async getDecisionsByAction(actions = []) {
+    if (!actions.length) return [];
+    const { rows } = await this.q(
+      `SELECT id, at, actor_id, actor_name, actor_username, target_user_id, action, kinds, reason, text,
+              chat_ids, outcome, error, detail
+         FROM sauvage_admin_decisions
+        WHERE action = ANY($1::text[])
+        ORDER BY at, id`,
+      [actions]
+    );
+    return rows.map(r => ({
+      id: Number(r.id),
+      at: new Date(r.at).toISOString(),
+      actor_id: Number(r.actor_id),
+      actor_name: r.actor_name,
+      actor_username: r.actor_username,
+      target_user_id: String(r.target_user_id),
+      action: r.action,
+      kinds: Array.isArray(r.kinds) ? r.kinds : [],
+      reason: r.reason,
+      text: r.text,
+      chat_ids: Array.isArray(r.chat_ids) ? r.chat_ids : [],
+      outcome: r.outcome,
+      error: r.error,
+      detail: r.detail || {},
+    }));
+  }
+
   async createDecision({ actorId, actorName = null, actorUsername = null, targetUserId, action, kinds = [], reason = null, text = null, chatIds = [] }) {
     const { rows } = await this.q(
       `INSERT INTO sauvage_admin_decisions

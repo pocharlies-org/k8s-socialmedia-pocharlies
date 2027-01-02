@@ -149,6 +149,9 @@ export function hoyPage(d) {
         const motivos = [
           p.noFace ? '<p class="pasa">No se le ve la cara en la foto.</p>' : '',
           p.noPres ? '<p class="pasa">No consta presentación.</p>' : '',
+          p.partialEchar
+            ? `<p class="pasa">Ya no está en ${esc(p.partialEchar.ok.map(chatName).join(' y '))}. Sigue en ${esc(p.partialEchar.left.map(chatName).join(' y '))}.</p>`
+            : '',
         ].join('');
         const avisoPrevio = p.warned
           ? `<p class="apoyo aviso-previa">Se le avisó hace ${p.warned.days === 1 ? '1 día' : `${p.warned.days} días`} y sigue igual.</p>`
